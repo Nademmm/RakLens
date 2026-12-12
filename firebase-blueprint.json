@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "ScanHistory": {
+      "title": "ScanHistory",
+      "description": "Ringkasan hasil pemindaian rak minimarket yang disimpan per pengguna.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID pengguna Firebase Auth pemilik riwayat."
+        },
+        "goalName": {
+          "type": "string",
+          "enum": ["PALING_HEMAT", "RENDAH_GULA", "TINGGI_PROTEIN", "PILIHAN_CERDAS"],
+          "description": "Prioritas belanja yang aktif saat disimpan."
+        },
+        "shelfSummary": {
+          "type": "string",
+          "description": "Ringkasan hasil analisis AI untuk rak tersebut."
+        },
+        "winnerName": {
+          "type": "string",
+          "description": "Nama produk pemenang peringkat #1."
+        },
+        "winnerPricePer100": {
+          "type": "number",
+          "description": "Harga per 100ml/100g/100pcs produk pemenang."
+        },
+        "winnerUnit": {
+          "type": "string",
+          "enum": ["ml", "g", "pcs"],
+          "description": "Satuan isi bersih produk pemenang."
+        },
+        "heroSavingsBadge": {
+          "type": "string",
+          "description": "Teks penghematan atau keunggulan utama pemenang."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Jumlah produk yang terdeteksi di rak (1-10)."
+        },
+        "fakePromoCount": {
+          "type": "integer",
+          "description": "Jumlah produk yang terdeteksi sebagai promo jebakan."
+        },
+        "highSugarCount": {
+          "type": "integer",
+          "description": "Jumlah produk dengan kandungan gula tinggi."
+        },
+        "summaryItems": {
+          "type": "array",
+          "description": "Daftar ringkas produk hasil scan (maksimal 10 item)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat disimpan (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat terakhir diperbarui (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "goalName",
+        "shelfSummary",
+        "winnerName",
+        "winnerPricePer100",
+        "winnerUnit",
+        "heroSavingsBadge",
+        "itemCount",
+        "fakePromoCount",
+        "highSugarCount",
+        "summaryItems",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FavoriteProduct": {
+      "title": "FavoriteProduct",
+      "description": "Produk favorit yang disimpan pengguna ke daftar belanja cloud.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID pengguna Firebase Auth pemilik favorit."
+        },
+        "productName": {
+          "type": "string",
+          "description": "Nama produk dan varian ukuran."
+        },
+        "priceIdr": {
+          "type": "number",
+          "description": "Harga produk dalam Rupiah."
+        },
+        "netContentValue": {
+          "type": "number",
+          "description": "Takaran isi bersih kemasan."
+        },
+        "netContentUnit": {
+          "type": "string",
+          "enum": ["ml", "g", "pcs"],
+          "description": "Satuan isi bersih."
+        },
+        "pricePer100Unit": {
+          "type": "number",
+          "description": "Harga per 100ml/100g/100pcs."
+        },
+        "sugarGPerPack": {
+          "type": "number",
+          "description": "Kandungan gula dalam gram per kemasan."
+        },
+        "proteinGPerPack": {
+          "type": "number",
+          "description": "Kandungan protein dalam gram per kemasan."
+        },
+        "caloriesKcalPerPack": {
+          "type": "number",
+          "description": "Energi kalori per kemasan."
+        },
+        "priceEstimated": {
+          "type": "boolean",
+          "description": "Apakah harga berasal dari estimasi AI."
+        },
+        "purchased": {
+          "type": "boolean",
+          "description": "Status checklist apakah produk sudah dibeli."
+        },
+        "note": {
+          "type": "string",
+          "description": "Catatan singkat opsional untuk daftar belanja."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat ditambahkan (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat terakhir diperbarui (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "productName",
+        "priceIdr",
+        "netContentValue",
+        "netContentUnit",
+        "pricePer100Unit",
+        "sugarGPerPack",
+        "proteinGPerPack",
+        "caloriesKcalPerPack",
+        "priceEstimated",
+        "purchased",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/scan_history/{scanId}": {
+      "schema": {
+        "$ref": "#/entities/ScanHistory"
+      },
+      "description": "Koleksi riwayat pemindaian rak milik masing-masing pengguna."
+    },
+    "/users/{userId}/favorites/{favoriteId}": {
+      "schema": {
+        "$ref": "#/entities/FavoriteProduct"
+      },
+      "description": "Koleksi daftar belanja favorit milik masing-masing pengguna."
+    }
+  }
+}

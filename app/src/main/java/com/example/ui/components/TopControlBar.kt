@@ -19,19 +19,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +60,7 @@ import com.example.ui.theme.Emerald500
 import com.example.ui.theme.Emerald700
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.Red700
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceMuted
 
@@ -58,10 +68,16 @@ import com.example.ui.theme.SurfaceMuted
 fun TopControlBar(
     selectedGoal: ShoppingGoal,
     onSelectGoal: (ShoppingGoal) -> Unit,
+    showGoalBar: Boolean,
     showRescanButton: Boolean,
     onRescanClick: () -> Unit,
+    userDisplayName: String?,
+    userEmail: String?,
+    onSignOutClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var accountMenuExpanded by remember { mutableStateOf(false) }
+
     Surface(
         color = SurfaceCard,
         modifier = modifier.fillMaxWidth()
@@ -75,11 +91,12 @@ fun TopControlBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -130,53 +147,123 @@ fun TopControlBar(
                     }
                 }
 
-                if (showRescanButton) {
-                    Surface(
-                        onClick = onRescanClick,
-                        shape = RoundedCornerShape(8.dp),
-                        color = SurfaceMuted,
-                        border = BorderStroke(1.dp, BorderHairline),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("rescan_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (showRescanButton) {
+                        Surface(
+                            onClick = onRescanClick,
+                            shape = RoundedCornerShape(8.dp),
+                            color = SurfaceMuted,
+                            border = BorderStroke(1.dp, BorderHairline),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("rescan_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Scan rak baru",
+                                    tint = InkPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Scan Ulang",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = InkPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { accountMenuExpanded = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("account_menu_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Scan rak baru",
+                                imageVector = Icons.Filled.AccountCircle,
+                                contentDescription = "Menu akun Google",
                                 tint = InkPrimary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(26.dp)
                             )
-                            Text(
-                                text = "Scan Ulang",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = InkPrimary
+                        }
+
+                        DropdownMenu(
+                            expanded = accountMenuExpanded,
+                            onDismissRequest = { accountMenuExpanded = false },
+                            containerColor = SurfaceCard
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Pengguna RakLens",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = InkPrimary
+                                )
+                                if (!userEmail.isNullOrBlank()) {
+                                    Text(
+                                        text = userEmail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkSecondary
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = BorderHairline)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Keluar Akun",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Red700
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Logout,
+                                        contentDescription = null,
+                                        tint = Red700,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    accountMenuExpanded = false
+                                    onSignOutClick()
+                                },
+                                modifier = Modifier.testTag("sign_out_menu_item")
                             )
                         }
                     }
                 }
             }
 
-            // 1-Tap Goal Selector Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ShoppingGoal.entries.forEach { goal ->
-                    val isSelected = goal == selectedGoal
-                    GoalChip(
-                        goal = goal,
-                        selected = isSelected,
-                        onClick = { onSelectGoal(goal) }
-                    )
+            if (showGoalBar) {
+                // 1-Tap Goal Selector Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ShoppingGoal.entries.forEach { goal ->
+                        val isSelected = goal == selectedGoal
+                        GoalChip(
+                            goal = goal,
+                            selected = isSelected,
+                            onClick = { onSelectGoal(goal) }
+                        )
+                    }
                 }
             }
 

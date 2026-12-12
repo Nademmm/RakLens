@@ -1,0 +1,143 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unspecified paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUnit(unit) {
+      return unit is string && unit in ['ml', 'g', 'pcs'];
+    }
+
+    function isValidGoal(goal) {
+      return goal is string && goal in ['PALING_HEMAT', 'RENDAH_GULA', 'TINGGI_PROTEIN', 'PILIHAN_CERDAS'];
+    }
+
+    function isValidScanHistory(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             isValidGoal(data.goalName) &&
+             data.shelfSummary is string && data.shelfSummary.size() <= 600 &&
+             data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 140 &&
+             data.winnerPricePer100 is number && data.winnerPricePer100 >= 0 && data.winnerPricePer100 <= 100000000 &&
+             isValidUnit(data.winnerUnit) &&
+             data.heroSavingsBadge is string && data.heroSavingsBadge.size() <= 200 &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 10 &&
+             data.fakePromoCount is int && data.fakePromoCount >= 0 && data.fakePromoCount <= 10 &&
+             data.highSugarCount is int && data.highSugarCount >= 0 && data.highSugarCount <= 10 &&
+             data.summaryItems is list && data.summaryItems.size() >= 1 && data.summaryItems.size() <= 10 &&
+             data.summaryItems[0] is map;
+    }
+
+    function isValidFavoriteProduct(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
+             data.priceIdr is number && data.priceIdr > 0 && data.priceIdr <= 100000000 &&
+             data.netContentValue is number && data.netContentValue > 0 && data.netContentValue <= 1000000 &&
+             isValidUnit(data.netContentUnit) &&
+             data.pricePer100Unit is number && data.pricePer100Unit >= 0 && data.pricePer100Unit <= 100000000 &&
+             data.sugarGPerPack is number && data.sugarGPerPack >= 0 && data.sugarGPerPack <= 10000 &&
+             data.proteinGPerPack is number && data.proteinGPerPack >= 0 && data.proteinGPerPack <= 10000 &&
+             data.caloriesKcalPerPack is number && data.caloriesKcalPerPack >= 0 && data.caloriesKcalPerPack <= 50000 &&
+             data.priceEstimated is bool &&
+             data.purchased is bool &&
+             data.note is string && data.note.size() <= 200;
+    }
+
+    match /users/{userId}/scan_history/{scanId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(scanId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(scanId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'goalName', 'shelfSummary', 'winnerName',
+                         'winnerPricePer100', 'winnerUnit', 'heroSavingsBadge',
+                         'itemCount', 'fakePromoCount', 'highSugarCount',
+                         'summaryItems', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'goalName', 'shelfSummary', 'winnerName',
+                         'winnerPricePer100', 'winnerUnit', 'heroSavingsBadge',
+                         'itemCount', 'fakePromoCount', 'highSugarCount',
+                         'summaryItems', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidScanHistory(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(scanId) &&
+                       isValidScanHistory(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'goalName', 'winnerName', 'winnerPricePer100', 'winnerUnit',
+                         'heroSavingsBadge', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(scanId);
+    }
+
+    match /users/{userId}/favorites/{favoriteId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(favoriteId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(favoriteId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'productName', 'priceIdr', 'netContentValue',
+                         'netContentUnit', 'pricePer100Unit', 'sugarGPerPack',
+                         'proteinGPerPack', 'caloriesKcalPerPack', 'priceEstimated',
+                         'purchased', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'productName', 'priceIdr', 'netContentValue',
+                         'netContentUnit', 'pricePer100Unit', 'sugarGPerPack',
+                         'proteinGPerPack', 'caloriesKcalPerPack', 'priceEstimated',
+                         'purchased', 'note', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidFavoriteProduct(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(favoriteId) &&
+                       isValidFavoriteProduct(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'purchased', 'priceIdr', 'netContentValue', 'netContentUnit',
+                         'pricePer100Unit', 'priceEstimated', 'note', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(favoriteId);
+    }
+  }
+}

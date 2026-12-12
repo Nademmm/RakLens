@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.TableRows
@@ -164,6 +166,8 @@ fun RankedProductCard(
     isSelected: Boolean,
     onClick: () -> Unit,
     onEditClick: (RawShelfProduct) -> Unit,
+    isFavorite: Boolean = false,
+    onToggleFavorite: ((RankedProduct) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val unit = item.product.netContentUnit.symbol
@@ -240,32 +244,61 @@ fun RankedProductCard(
                     }
                 }
 
-                // Quick Inline Price/Size Editor Button
-                Surface(
-                    onClick = { onEditClick(item.product) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = SurfaceMuted,
-                    border = BorderStroke(1.dp, BorderHairline),
-                    modifier = Modifier
-                        .height(36.dp)
-                        .testTag("edit_button_${item.product.id}")
+                // Action buttons: Favorite + Inline Price/Size Editor
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    if (onToggleFavorite != null) {
+                        Surface(
+                            onClick = { onToggleFavorite(item) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isFavorite) Cobalt50 else SurfaceMuted,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isFavorite) Cobalt600.copy(alpha = 0.45f) else BorderHairline
+                            ),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("favorite_button_${item.product.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = if (isFavorite) "Hapus dari favorit" else "Simpan ke favorit",
+                                    tint = if (isFavorite) Cobalt700 else InkPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = { onEditClick(item.product) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = SurfaceMuted,
+                        border = BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier
+                            .height(38.dp)
+                            .testTag("edit_button_${item.product.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Edit harga atau isi",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "Edit Harga/Isi",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = InkPrimary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit harga atau isi",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Edit Harga/Isi",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkPrimary
+                            )
+                        }
                     }
                 }
             }

@@ -14,12 +14,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +57,9 @@ import com.example.ui.theme.TabularSmallStyle
 @Composable
 fun HeroVerdictCard(
     analysis: ShelfAnalysisResult,
+    isSavingHistory: Boolean = false,
+    isSavedHistory: Boolean = false,
+    onSaveHistoryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val winner = analysis.winner ?: return
@@ -233,6 +241,53 @@ fun HeroVerdictCard(
                                 bgColor = Red50,
                                 borderColor = Red500,
                                 textColor = Red700
+                            )
+                        }
+                    }
+                }
+
+                if (onSaveHistoryClick != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onSaveHistoryClick,
+                        enabled = !isSavingHistory && !isSavedHistory,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSavedHistory) Emerald500 else BorderHairline
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isSavedHistory) Emerald50 else SurfaceSubtle,
+                            contentColor = if (isSavedHistory) Emerald700 else InkPrimary,
+                            disabledContainerColor = if (isSavedHistory) Emerald50 else SurfaceSubtle,
+                            disabledContentColor = if (isSavedHistory) Emerald700 else InkSecondary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_history_button")
+                    ) {
+                        if (isSavingHistory) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = InkPrimary
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = "Menyimpan ke Riwayat...",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isSavedHistory) Icons.Filled.CloudDone else Icons.Filled.BookmarkAdded,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text(
+                                text = if (isSavedHistory) "Tersimpan di Riwayat Cloud" else "Simpan ke Riwayat",
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
