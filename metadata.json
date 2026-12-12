@@ -1,0 +1,6 @@
+{
+  "name": "RakLens",
+  "description": "AI Minimarket Shelf Scanner untuk membandingkan harga per 100ml/100g, mendeteksi promo jebakan, dan mengecek nutrisi produk dari satu foto rak.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

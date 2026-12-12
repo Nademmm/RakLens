@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">RakLens</string>
+    <string name="tagline_subtitle">AI Minimarket Shelf Scanner</string>
+    <string name="hero_title">Scan Rak Minimarket, Temukan Pilihan Paling Untung</string>
+    <string name="hero_desc">Foto rak atau jajaran produk sekali jepret. RakLens menghitung harga per 100ml/100g, mendeteksi promo jebakan, dan mengecek kadar gula serta protein otomatis.</string>
+    <string name="btn_open_camera">Buka Kamera / Foto Rak</string>
+    <string name="btn_upload_photo">Upload Foto</string>
+    <string name="btn_scan_again">Scan Ulang</string>
+    <string name="btn_retry">Coba Lagi</string>
+    <string name="toggle_overlay">Tampilkan Overlay</string>
+    <string name="view_cards">Kartu</string>
+    <string name="view_table">Tabel</string>
+    <string name="camera_permission_rationale">Izin kamera dibutuhkan untuk memotret rak produk secara langsung. Kamu juga tetap bisa memilih foto lewat tombol Upload Foto.</string>
+</resources>

@@ -1,0 +1,230 @@
+package com.example.domain
+
+import com.example.model.RankedProduct
+import com.example.model.RawShelfProduct
+import com.example.model.ShelfAnalysisResult
+import com.example.model.ShoppingGoal
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
+import kotlin.math.roundToInt
+
+object ShelfMathEngine {
+
+    private val idLocale = Locale("id", "ID")
+    private val integerFormatter = DecimalFormat("#,##0", DecimalFormatSymbols(idLocale).apply {
+        groupingSeparator = '.'
+        decimalSeparator = ','
+    })
+    private val oneDecimalFormatter = DecimalFormat("#,##0.#", DecimalFormatSymbols(idLocale).apply {
+        groupingSeparator = '.'
+        decimalSeparator = ','
+    })
+
+    fun formatIdr(amount: Double): String {
+        val safe = if (amount.isFinite() && amount >= 0) amount else 0.0
+        return "Rp ${integerFormatter.format(safe.roundToInt())}"
+    }
+
+    fun formatDecimal(value: Double): String {
+        val safe = if (value.isFinite() && value >= 0) value else 0.0
+        return oneDecimalFormatter.format(safe)
+    }
+
+    fun formatNetContent(value: Double, unitSymbol: String): String {
+        return "${formatDecimal(value)}$unitSymbol"
+    }
+
+    fun evaluate(
+        products: List<RawShelfProduct>,
+        goal: ShoppingGoal,
+        aiShelfSummary: String
+    ): ShelfAnalysisResult {
+        if (products.isEmpty()) {
+            return ShelfAnalysisResult(
+                goal = goal,
+                rankedProducts = emptyList(),
+                winner = null,
+                worstValue = null,
+                heroSavingsBadge = "",
+                heroReasonDetail = "",
+                aiShelfSummary = aiShelfSummary,
+                fakePromoCount = 0,
+                overpricedCount = 0,
+                highSugarCount = 0,
+                maxPricePer100 = 0.0,
+                minPricePer100 = 0.0,
+                maxSugarPer100 = 0.0,
+                maxProteinPer10k = 0.0
+            )
+        }
+
+        // Compute deterministic per-item raw metrics
+        data class RawMetrics(
+            val product: RawShelfProduct,
+            val pricePer100: Double,
+            val sugarPer100: Double,
+            val proteinPer10k: Double
+        )
+
+        val metricsList = products.map { item ->
+            val safeContent = item.netContentValue.coerceAtLeast(1.0)
+            val safePrice = item.priceIdr.coerceAtLeast(100.0)
+            val pricePer100 = (safePrice / safeContent) * 100.0
+            val sugarPer100 = (item.sugarGPerPack.coerceAtLeast(0.0) / safeContent) * 100.0
+            val proteinPer10k = (item.proteinGPerPack.coerceAtLeast(0.0) / safePrice) * 10_000.0
+            RawMetrics(item, pricePer100, sugarPer100, proteinPer10k)
+        }
+
+        val minPrice = metricsList.minOf { it.pricePer100 }
+        val maxPrice = metricsList.maxOf { it.pricePer100 }
+        val minSugar = metricsList.minOf { it.sugarPer100 }
+        val maxSugar = metricsList.maxOf { it.sugarPer100 }
+        val minProtein = metricsList.minOf { it.proteinPer10k }
+        val maxProtein = metricsList.maxOf { it.proteinPer10k }
+
+        fun normalize(value: Double, min: Double, max: Double, invert: Boolean): Double {
+            if (max - min < 1e-6) return 1.0
+            val ratio = ((value - min) / (max - min)).coerceIn(0.0, 1.0)
+            return if (invert) 1.0 - ratio else ratio
+        }
+
+        val computed = metricsList.map { m ->
+            val valueScore = normalize(m.pricePer100, minPrice, maxPrice, invert = true)
+            val sugarScore = normalize(m.sugarPer100, minSugar, maxSugar, invert = true)
+            val proteinScore = normalize(m.proteinPer10k, minProtein, maxProtein, invert = false)
+            val smartScore = (valueScore * 45.0) + (sugarScore * 35.0) + (proteinScore * 20.0)
+
+            val isOverpriced = minPrice > 0.0 && m.pricePer100 > minPrice * 1.15
+            val hasPromo = !m.product.promoLabelSeen.isNullOrBlank()
+            val isFakePromo = isOverpriced && hasPromo
+            val isHighSugar = m.product.sugarGPerPack > 20.0 || m.sugarPer100 > 10.0
+            val percentMoreExpensive = if (minPrice > 0.0) {
+                (((m.pricePer100 - minPrice) / minPrice) * 100.0).roundToInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+            val isBestValue = kotlin.math.abs(m.pricePer100 - minPrice) < 0.01
+
+            RankedProduct(
+                product = m.product,
+                rank = 0, // assigned after sorting
+                pricePer100Unit = m.pricePer100,
+                sugarPer100Unit = m.sugarPer100,
+                proteinPer10kIdr = m.proteinPer10k,
+                smartScore = smartScore,
+                isWinnerForGoal = false,
+                isBestValueOverall = isBestValue,
+                isFakePromo = isFakePromo,
+                isOverpriced = isOverpriced,
+                isHighSugar = isHighSugar,
+                percentMoreExpensiveThanBest = percentMoreExpensive
+            )
+        }
+
+        val comparator: Comparator<RankedProduct> = when (goal) {
+            ShoppingGoal.PALING_HEMAT -> compareBy<RankedProduct> { it.pricePer100Unit }
+                .thenBy { it.sugarPer100Unit }
+            ShoppingGoal.RENDAH_GULA -> compareBy<RankedProduct> { it.sugarPer100Unit }
+                .thenBy { it.pricePer100Unit }
+            ShoppingGoal.TINGGI_PROTEIN -> compareByDescending<RankedProduct> { it.proteinPer10kIdr }
+                .thenBy { it.pricePer100Unit }
+            ShoppingGoal.PILIHAN_CERDAS -> compareByDescending<RankedProduct> { it.smartScore }
+                .thenBy { it.pricePer100Unit }
+        }
+
+        val sorted = computed.sortedWith(comparator).mapIndexed { idx, item ->
+            item.copy(
+                rank = idx + 1,
+                isWinnerForGoal = idx == 0
+            )
+        }
+
+        val winner = sorted.firstOrNull()
+        val worstValue = sorted.maxByOrNull { it.pricePer100Unit }
+
+        val (heroBadge, heroReason) = buildHeroVerdictCopy(goal, winner, worstValue, sorted)
+
+        return ShelfAnalysisResult(
+            goal = goal,
+            rankedProducts = sorted,
+            winner = winner,
+            worstValue = worstValue,
+            heroSavingsBadge = heroBadge,
+            heroReasonDetail = heroReason,
+            aiShelfSummary = aiShelfSummary,
+            fakePromoCount = sorted.count { it.isFakePromo },
+            overpricedCount = sorted.count { it.isOverpriced && !it.isFakePromo },
+            highSugarCount = sorted.count { it.isHighSugar },
+            maxPricePer100 = maxPrice,
+            minPricePer100 = minPrice,
+            maxSugarPer100 = maxSugar,
+            maxProteinPer10k = maxProtein
+        )
+    }
+
+    private fun buildHeroVerdictCopy(
+        goal: ShoppingGoal,
+        winner: RankedProduct?,
+        worstValue: RankedProduct?,
+        sorted: List<RankedProduct>
+    ): Pair<String, String> {
+        if (winner == null) return "" to ""
+        val unit = winner.product.netContentUnit.symbol
+        val comparableWorst = sorted
+            .filter { it.product.netContentUnit == winner.product.netContentUnit }
+            .maxByOrNull { it.pricePer100Unit }
+            ?: worstValue
+
+        return when (goal) {
+            ShoppingGoal.PALING_HEMAT -> {
+                if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
+                    val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
+                    val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
+                    val badge = "Hemat ${formatIdr(savings)} per 100$unit ($pct% lebih murah dari opsi termahal)"
+                    val reason = "${formatIdr(winner.pricePer100Unit)}/100$unit vs ${formatIdr(comparableWorst.pricePer100Unit)}/100$unit pada ${comparableWorst.product.name}."
+                    badge to reason
+                } else {
+                    "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} per 100$unit" to
+                        "Paling hemat dibandingkan seluruh produk yang terdeteksi di rak."
+                }
+            }
+            ShoppingGoal.RENDAH_GULA -> {
+                val highestSugar = sorted.maxByOrNull { it.sugarPer100Unit }
+                if (highestSugar != null && highestSugar.product.id != winner.product.id && highestSugar.sugarPer100Unit > winner.sugarPer100Unit) {
+                    val diff = highestSugar.sugarPer100Unit - winner.sugarPer100Unit
+                    val pct = ((diff / highestSugar.sugarPer100Unit) * 100.0).roundToInt()
+                    val badge = "${formatDecimal(diff)}g lebih sedikit gula per 100$unit ($pct% lebih rendah)"
+                    val reason = "Hanya ${formatDecimal(winner.sugarPer100Unit)}g gula/100$unit vs ${formatDecimal(highestSugar.sugarPer100Unit)}g pada ${highestSugar.product.name}."
+                    badge to reason
+                } else {
+                    "Kadar gula terendah: ${formatDecimal(winner.sugarPer100Unit)}g per 100$unit" to
+                        "Opsi paling aman untuk menjaga asupan gula harian."
+                }
+            }
+            ShoppingGoal.TINGGI_PROTEIN -> {
+                val lowestProt = sorted.minByOrNull { it.proteinPer10kIdr }
+                if (lowestProt != null && lowestProt.product.id != winner.product.id && winner.proteinPer10kIdr > lowestProt.proteinPer10kIdr) {
+                    val diff = winner.proteinPer10kIdr - lowestProt.proteinPer10kIdr
+                    val badge = "+${formatDecimal(diff)}g protein lebih banyak per Rp 10.000"
+                    val reason = "Menghasilkan ${formatDecimal(winner.proteinPer10kIdr)}g protein/Rp 10rb (${formatDecimal(winner.product.proteinGPerPack)}g per kemasan)."
+                    badge to reason
+                } else {
+                    "Protein paling efisien: ${formatDecimal(winner.proteinPer10kIdr)}g per Rp 10.000" to
+                        "Mengandung ${formatDecimal(winner.product.proteinGPerPack)}g protein dengan harga ${formatIdr(winner.product.priceIdr)}."
+                }
+            }
+            ShoppingGoal.PILIHAN_CERDAS -> {
+                val pctScore = winner.smartScore.roundToInt()
+                val savingsPart = if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
+                    val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
+                    val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
+                    " • Hemat $pct% per 100$unit"
+                } else ""
+                val badge = "Skor Cerdas $pctScore/100$savingsPart"
+                val reason = "${formatIdr(winner.pricePer100Unit)}/100$unit, ${formatDecimal(winner.sugarPer100Unit)}g gula/100$unit, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
+                badge to reason
+            }
+        }
+    }
+}

@@ -1,0 +1,340 @@
+package com.example.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.DrawableRes
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.ImageUtils
+import com.example.data.ShelfScannerRepository
+import com.example.domain.ShelfMathEngine
+import com.example.model.ComparisonViewMode
+import com.example.model.NetUnit
+import com.example.model.RawShelfProduct
+import com.example.model.ShelfAnalysisResult
+import com.example.model.ShoppingGoal
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private const val TAG = "RakLensViewModel"
+
+sealed interface ScanScreenState {
+    data object Idle : ScanScreenState
+    data class Loading(
+        val previewBitmap: Bitmap?,
+        val stageText: String,
+        val stageIndex: Int
+    ) : ScanScreenState
+
+    data class Success(
+        val bitmap: Bitmap,
+        val analysis: ShelfAnalysisResult
+    ) : ScanScreenState
+
+    data class Error(
+        val previewBitmap: Bitmap?,
+        val message: String,
+        val isEmptyDetection: Boolean = false
+    ) : ScanScreenState
+}
+
+data class RakLensUiState(
+    val screenState: ScanScreenState = ScanScreenState.Idle,
+    val selectedGoal: ShoppingGoal = ShoppingGoal.PALING_HEMAT,
+    val showOverlay: Boolean = true,
+    val viewMode: ComparisonViewMode = ComparisonViewMode.CARDS,
+    val selectedProductId: String? = null,
+    val editingProduct: RawShelfProduct? = null
+)
+
+class RakLensViewModel(
+    private val repository: ShelfScannerRepository = ShelfScannerRepository()
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(RakLensUiState())
+    val uiState: StateFlow<RakLensUiState> = _uiState.asStateFlow()
+
+    private var rawProducts: List<RawShelfProduct> = emptyList()
+    private var aiSummary: String = ""
+    private var lastBitmap: Bitmap? = null
+
+    fun analyzeImageUri(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    screenState = ScanScreenState.Loading(
+                        previewBitmap = null,
+                        stageText = "Memuat foto rak...",
+                        stageIndex = 0
+                    ),
+                    selectedProductId = null,
+                    editingProduct = null
+                )
+            }
+
+            try {
+                val bitmap = ImageUtils.loadOrientedBitmap(context, uri)
+                if (bitmap == null) {
+                    _uiState.update {
+                        it.copy(
+                            screenState = ScanScreenState.Error(
+                                previewBitmap = null,
+                                message = "Foto tidak dapat dibaca. Pastikan format gambar valid dan coba lagi."
+                            )
+                        )
+                    }
+                    return@launch
+                }
+                analyzeBitmapInternal(bitmap)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to load image URI", e)
+                _uiState.update {
+                    it.copy(
+                        screenState = ScanScreenState.Error(
+                            previewBitmap = lastBitmap,
+                            message = "Gagal membuka foto: ${e.localizedMessage ?: "Kesalahan file gambar."}"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncSampleGallery(context: Context) {
+        viewModelScope.launch {
+            ImageUtils.ensureSamplePhotosInGallery(context.applicationContext)
+        }
+    }
+
+    fun analyzeSampleDrawable(context: Context, @DrawableRes resId: Int) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    screenState = ScanScreenState.Loading(
+                        previewBitmap = null,
+                        stageText = "Memuat foto contoh rak...",
+                        stageIndex = 0
+                    ),
+                    selectedProductId = null,
+                    editingProduct = null
+                )
+            }
+            val bitmap = ImageUtils.loadDrawableBitmap(context, resId)
+            if (bitmap == null) {
+                _uiState.update {
+                    it.copy(
+                        screenState = ScanScreenState.Error(
+                            previewBitmap = null,
+                            message = "Foto contoh tidak dapat dimuat."
+                        )
+                    )
+                }
+                return@launch
+            }
+            analyzeBitmapInternal(bitmap)
+        }
+    }
+
+    fun retryLastAnalysis() {
+        val bitmap = lastBitmap ?: return
+        viewModelScope.launch {
+            analyzeBitmapInternal(bitmap)
+        }
+    }
+
+    private suspend fun analyzeBitmapInternal(bitmap: Bitmap) {
+        lastBitmap = bitmap
+        _uiState.update {
+            it.copy(
+                screenState = ScanScreenState.Loading(
+                    previewBitmap = bitmap,
+                    stageText = "Mendeteksi produk di rak...",
+                    stageIndex = 0
+                ),
+                selectedProductId = null,
+                editingProduct = null
+            )
+        }
+
+        try {
+            val response = repository.analyzeShelfImage(bitmap) { stage ->
+                val idx = when {
+                    stage.contains("takaran", ignoreCase = true) -> 1
+                    stage.contains("perbandingan", ignoreCase = true) -> 2
+                    else -> 0
+                }
+                _uiState.update { state ->
+                    if (state.screenState is ScanScreenState.Loading) {
+                        state.copy(
+                            screenState = state.screenState.copy(
+                                stageText = stage,
+                                stageIndex = idx
+                            )
+                        )
+                    } else state
+                }
+            }
+
+            if (response.products.isEmpty()) {
+                val detail = response.shelfSummary.takeIf { it.isNotBlank() }
+                    ?: "Tidak ada produk makanan atau minuman kemasan yang terlihat jelas di foto ini."
+                _uiState.update {
+                    it.copy(
+                        screenState = ScanScreenState.Error(
+                            previewBitmap = bitmap,
+                            message = "$detail Coba arahkan kamera lebih dekat ke kemasan produk atau unggah foto rak dari galeri.",
+                            isEmptyDetection = true
+                        )
+                    )
+                }
+                return
+            }
+
+            rawProducts = response.products
+            aiSummary = response.shelfSummary
+            val currentGoal = _uiState.value.selectedGoal
+            val evaluated = ShelfMathEngine.evaluate(rawProducts, currentGoal, aiSummary)
+
+            _uiState.update {
+                it.copy(
+                    screenState = ScanScreenState.Success(
+                        bitmap = bitmap,
+                        analysis = evaluated
+                    ),
+                    selectedProductId = evaluated.winner?.product?.id
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini analysis timed out", e)
+            _uiState.update {
+                it.copy(
+                    screenState = ScanScreenState.Error(
+                        previewBitmap = bitmap,
+                        message = "Waktu analisis habis (timeout). Periksa koneksi internet dan coba lagi."
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini analysis failed", e)
+            val friendlyMsg = mapFriendlyError(e)
+            _uiState.update {
+                it.copy(
+                    screenState = ScanScreenState.Error(
+                        previewBitmap = bitmap,
+                        message = friendlyMsg
+                    )
+                )
+            }
+        }
+    }
+
+    private fun mapFriendlyError(e: Exception): String {
+        val raw = e.localizedMessage.orEmpty()
+        return when {
+            "403" in raw || "app check" in raw.lowercase() ->
+                "Akses AI belum terverifikasi (App Check 403). Coba tutup dan buka ulang aplikasi."
+            "429" in raw || "quota" in raw.lowercase() ->
+                "Server AI sedang sibuk (batas kuota). Tunggu sebentar lalu ketuk Coba Lagi."
+            "unable to resolve host" in raw.lowercase() || "network" in raw.lowercase() ->
+                "Koneksi internet terputus. Pastikan perangkat terhubung ke internet lalu coba lagi."
+            raw.isNotBlank() -> raw
+            else -> "Gagal menganalisis foto rak. Silakan coba foto ulang dengan cahaya lebih terang."
+        }
+    }
+
+    fun selectGoal(goal: ShoppingGoal) {
+        _uiState.update { state ->
+            val currentScreen = state.screenState
+            if (currentScreen is ScanScreenState.Success && rawProducts.isNotEmpty()) {
+                val reEvaluated = ShelfMathEngine.evaluate(rawProducts, goal, aiSummary)
+                state.copy(
+                    selectedGoal = goal,
+                    screenState = currentScreen.copy(analysis = reEvaluated)
+                )
+            } else {
+                state.copy(selectedGoal = goal)
+            }
+        }
+    }
+
+    fun setOverlayVisible(visible: Boolean) {
+        _uiState.update { it.copy(showOverlay = visible) }
+    }
+
+    fun setViewMode(mode: ComparisonViewMode) {
+        _uiState.update { it.copy(viewMode = mode) }
+    }
+
+    fun selectProduct(productId: String?) {
+        _uiState.update { it.copy(selectedProductId = productId) }
+    }
+
+    fun openEditor(product: RawShelfProduct) {
+        _uiState.update { it.copy(editingProduct = product) }
+    }
+
+    fun dismissEditor() {
+        _uiState.update { it.copy(editingProduct = null) }
+    }
+
+    fun saveProductEdit(
+        productId: String,
+        newPriceIdr: Double,
+        newNetValue: Double,
+        newUnit: NetUnit
+    ) {
+        if (newPriceIdr <= 0.0 || newNetValue <= 0.0) return
+
+        rawProducts = rawProducts.map { item ->
+            if (item.id == productId) {
+                item.copy(
+                    priceIdr = newPriceIdr,
+                    isPriceEstimated = false,
+                    netContentValue = newNetValue,
+                    netContentUnit = newUnit,
+                    isUserEdited = true
+                )
+            } else {
+                item
+            }
+        }
+
+        _uiState.update { state ->
+            val currentScreen = state.screenState
+            if (currentScreen is ScanScreenState.Success) {
+                val updated = ShelfMathEngine.evaluate(rawProducts, state.selectedGoal, aiSummary)
+                state.copy(
+                    screenState = currentScreen.copy(analysis = updated),
+                    editingProduct = null,
+                    selectedProductId = productId
+                )
+            } else {
+                state.copy(editingProduct = null)
+            }
+        }
+    }
+
+    fun resetToCapture() {
+        rawProducts = emptyList()
+        aiSummary = ""
+        lastBitmap = null
+        _uiState.update {
+            it.copy(
+                screenState = ScanScreenState.Idle,
+                selectedProductId = null,
+                editingProduct = null
+            )
+        }
+    }
+}
