@@ -7,24 +7,23 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.DropdownMenu
@@ -44,25 +43,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.ShoppingGoal
-import com.example.ui.theme.BorderHairline
-import com.example.ui.theme.Cobalt50
-import com.example.ui.theme.Cobalt600
-import com.example.ui.theme.Cobalt700
-import com.example.ui.theme.Emerald50
-import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Emerald700
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.Red700
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.SurfaceMuted
+import com.example.ui.theme.RakLensThemeTokens
 
 @Composable
 fun TopControlBar(
@@ -73,13 +63,16 @@ fun TopControlBar(
     onRescanClick: () -> Unit,
     userDisplayName: String?,
     userEmail: String?,
+    darkTheme: Boolean,
+    onToggleDarkTheme: (Boolean) -> Unit,
     onSignOutClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     var accountMenuExpanded by remember { mutableStateOf(false) }
 
     Surface(
-        color = SurfaceCard,
+        color = colors.surfaceCard,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -104,43 +97,26 @@ fun TopControlBar(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(InkPrimary),
+                            .background(colors.ctaContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CenterFocusStrong,
                             contentDescription = "Ikon RakLens",
-                            tint = Emerald500,
+                            tint = colors.emeraldAccent,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "RakLens",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = InkPrimary
-                            )
-                            Surface(
-                                color = Emerald50,
-                                shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = "AI SCANNER",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Emerald700,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = "RakLens",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colors.inkPrimary
+                        )
                         Text(
                             text = "Bandingkan harga & gizi rak minimarket",
                             style = MaterialTheme.typography.bodySmall,
-                            color = InkSecondary,
+                            color = colors.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -155,27 +131,27 @@ fun TopControlBar(
                         Surface(
                             onClick = onRescanClick,
                             shape = RoundedCornerShape(8.dp),
-                            color = SurfaceMuted,
-                            border = BorderStroke(1.dp, BorderHairline),
+                            color = colors.surfaceMuted,
+                            border = BorderStroke(1.dp, colors.borderHairline),
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
+                                .height(44.dp)
                                 .testTag("rescan_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
                                     contentDescription = "Scan rak baru",
-                                    tint = InkPrimary,
+                                    tint = colors.inkPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "Scan Ulang",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
+                                    color = colors.inkPrimary
                                 )
                             }
                         }
@@ -191,7 +167,7 @@ fun TopControlBar(
                             Icon(
                                 imageVector = Icons.Filled.AccountCircle,
                                 contentDescription = "Menu akun Google",
-                                tint = InkPrimary,
+                                tint = colors.inkPrimary,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -199,7 +175,7 @@ fun TopControlBar(
                         DropdownMenu(
                             expanded = accountMenuExpanded,
                             onDismissRequest = { accountMenuExpanded = false },
-                            containerColor = SurfaceCard
+                            containerColor = colors.surfaceCard
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -208,30 +184,52 @@ fun TopControlBar(
                                 Text(
                                     text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Pengguna RakLens",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = InkPrimary
+                                    color = colors.inkPrimary
                                 )
                                 if (!userEmail.isNullOrBlank()) {
                                     Text(
                                         text = userEmail,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = InkSecondary
+                                        color = colors.inkSecondary
                                     )
                                 }
                             }
-                            HorizontalDivider(color = BorderHairline)
+                            HorizontalDivider(color = colors.borderHairline)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (darkTheme) "Ganti ke Mode Terang" else "Ganti ke Mode Gelap",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                        contentDescription = null,
+                                        tint = colors.cobaltAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    accountMenuExpanded = false
+                                    onToggleDarkTheme(!darkTheme)
+                                },
+                                modifier = Modifier.testTag("theme_toggle_menu_item")
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = "Keluar Akun",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = Red700
+                                        color = colors.redText
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Filled.Logout,
+                                        imageVector = Icons.AutoMirrored.Filled.Logout,
                                         contentDescription = null,
-                                        tint = Red700,
+                                        tint = colors.redText,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
@@ -267,7 +265,7 @@ fun TopControlBar(
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = BorderHairline)
+            HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
         }
     }
 }
@@ -278,25 +276,28 @@ private fun GoalChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = RakLensThemeTokens.colors
+    // Each icon maps directly to the shopper's decision criterion (price, sugar, protein, balanced score).
     val icon: ImageVector = when (goal) {
         ShoppingGoal.PALING_HEMAT -> Icons.Filled.LocalOffer
         ShoppingGoal.RENDAH_GULA -> Icons.Filled.WaterDrop
         ShoppingGoal.TINGGI_PROTEIN -> Icons.Filled.FitnessCenter
-        ShoppingGoal.PILIHAN_CERDAS -> Icons.Filled.AutoAwesome
+        ShoppingGoal.PILIHAN_CERDAS -> Icons.Filled.Balance
     }
 
-    val containerColor = if (selected) Cobalt50 else SurfaceCard
-    val contentColor = if (selected) Cobalt700 else InkSecondary
-    val borderColor = if (selected) Cobalt600 else BorderHairline
+    val containerColor = if (selected) colors.cobaltBg else colors.surfaceCard
+    val contentColor = if (selected) colors.cobaltText else colors.inkSecondary
+    val borderColor = if (selected) colors.cobaltAccent else colors.borderHairline
 
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(10.dp),
         color = containerColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         modifier = Modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Tab, onClick = onClick)
             .testTag("goal_chip_${goal.name.lowercase()}")
     ) {
         Row(
@@ -307,8 +308,8 @@ private fun GoalChip(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) Cobalt600 else InkSecondary,
-                modifier = Modifier.size(15.dp)
+                tint = if (selected) colors.cobaltAccent else colors.inkSecondary,
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = goal.title,

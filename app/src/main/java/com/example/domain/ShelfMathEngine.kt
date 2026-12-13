@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.model.NetUnit
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
@@ -7,28 +8,39 @@ import com.example.model.ShoppingGoal
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 object ShelfMathEngine {
 
-    private val idLocale = Locale("id", "ID")
-    private val integerFormatter = DecimalFormat("#,##0", DecimalFormatSymbols(idLocale).apply {
-        groupingSeparator = '.'
-        decimalSeparator = ','
-    })
-    private val oneDecimalFormatter = DecimalFormat("#,##0.#", DecimalFormatSymbols(idLocale).apply {
-        groupingSeparator = '.'
-        decimalSeparator = ','
-    })
+    private val idLocale: Locale = Locale.Builder()
+        .setLanguage("id")
+        .setRegion("ID")
+        .build()
+
+    // DecimalFormat is not thread-safe; keep one instance per thread.
+    private val integerFormatter = ThreadLocal.withInitial {
+        DecimalFormat("#,##0", DecimalFormatSymbols(idLocale).apply {
+            groupingSeparator = '.'
+            decimalSeparator = ','
+        })
+    }
+
+    private val oneDecimalFormatter = ThreadLocal.withInitial {
+        DecimalFormat("#,##0.#", DecimalFormatSymbols(idLocale).apply {
+            groupingSeparator = '.'
+            decimalSeparator = ','
+        })
+    }
 
     fun formatIdr(amount: Double): String {
-        val safe = if (amount.isFinite() && amount >= 0) amount else 0.0
-        return "Rp ${integerFormatter.format(safe.roundToInt())}"
+        val safe = if (amount.isFinite() && amount >= 0.0) amount else 0.0
+        return "Rp ${integerFormatter.get()!!.format(safe.roundToInt())}"
     }
 
     fun formatDecimal(value: Double): String {
-        val safe = if (value.isFinite() && value >= 0) value else 0.0
-        return oneDecimalFormatter.format(safe)
+        val safe = if (value.isFinite() && value >= 0.0) value else 0.0
+        return oneDecimalFormatter.get()!!.format(safe)
     }
 
     fun formatNetContent(value: Double, unitSymbol: String): String {
@@ -55,11 +67,11 @@ object ShelfMathEngine {
                 maxPricePer100 = 0.0,
                 minPricePer100 = 0.0,
                 maxSugarPer100 = 0.0,
-                maxProteinPer10k = 0.0
+                maxProteinPer10k = 0.0,
+                hasMixedUnits = false
             )
         }
 
-        // Compute deterministic per-item raw metrics
         data class RawMetrics(
             val product: RawShelfProduct,
             val pricePer100: Double,
@@ -68,18 +80,42 @@ object ShelfMathEngine {
         )
 
         val metricsList = products.map { item ->
-            val safeContent = item.netContentValue.coerceAtLeast(1.0)
-            val safePrice = item.priceIdr.coerceAtLeast(100.0)
+            val safeContent = if (item.netContentValue.isFinite()) {
+                item.netContentValue.coerceAtLeast(1.0)
+            } else 1.0
+            val safePrice = if (item.priceIdr.isFinite()) {
+                item.priceIdr.coerceAtLeast(100.0)
+            } else 100.0
+            val safeSugar = if (item.sugarGPerPack.isFinite()) {
+                item.sugarGPerPack.coerceAtLeast(0.0)
+            } else 0.0
+            val safeProtein = if (item.proteinGPerPack.isFinite()) {
+                item.proteinGPerPack.coerceAtLeast(0.0)
+            } else 0.0
+
             val pricePer100 = (safePrice / safeContent) * 100.0
-            val sugarPer100 = (item.sugarGPerPack.coerceAtLeast(0.0) / safeContent) * 100.0
-            val proteinPer10k = (item.proteinGPerPack.coerceAtLeast(0.0) / safePrice) * 10_000.0
+            val sugarPer100 = (safeSugar / safeContent) * 100.0
+            val proteinPer10k = (safeProtein / safePrice) * 10_000.0
             RawMetrics(item, pricePer100, sugarPer100, proteinPer10k)
         }
 
-        val minPrice = metricsList.minOf { it.pricePer100 }
-        val maxPrice = metricsList.maxOf { it.pricePer100 }
-        val minSugar = metricsList.minOf { it.sugarPer100 }
-        val maxSugar = metricsList.maxOf { it.sugarPer100 }
+        val distinctUnits = metricsList.map { it.product.netContentUnit }.toSet()
+        val hasMixedUnits = distinctUnits.size > 1
+
+        // Compare unit prices and sugar density within the same NetUnit cohort so mixed-unit photos
+        // (e.g. drinks in ml next to snacks in g) never trigger false overpriced or fake-promo flags.
+        val cohortBoundsByUnit = metricsList.groupBy { it.product.netContentUnit }.mapValues { (_, group) ->
+            UnitBounds(
+                minPrice = group.minOf { it.pricePer100 },
+                maxPrice = group.maxOf { it.pricePer100 },
+                minSugar = group.minOf { it.sugarPer100 },
+                maxSugar = group.maxOf { it.sugarPer100 }
+            )
+        }
+
+        val globalMinPrice = metricsList.minOf { it.pricePer100 }
+        val globalMaxPrice = metricsList.maxOf { it.pricePer100 }
+        val globalMaxSugar = metricsList.maxOf { it.sugarPer100 }
         val minProtein = metricsList.minOf { it.proteinPer10k }
         val maxProtein = metricsList.maxOf { it.proteinPer10k }
 
@@ -90,25 +126,35 @@ object ShelfMathEngine {
         }
 
         val computed = metricsList.map { m ->
-            val valueScore = normalize(m.pricePer100, minPrice, maxPrice, invert = true)
-            val sugarScore = normalize(m.sugarPer100, minSugar, maxSugar, invert = true)
+            val bounds = cohortBoundsByUnit.getValue(m.product.netContentUnit)
+            val valueScore = normalize(m.pricePer100, bounds.minPrice, bounds.maxPrice, invert = true)
+            val sugarScore = normalize(m.sugarPer100, bounds.minSugar, bounds.maxSugar, invert = true)
             val proteinScore = normalize(m.proteinPer10k, minProtein, maxProtein, invert = false)
             val smartScore = (valueScore * 45.0) + (sugarScore * 35.0) + (proteinScore * 20.0)
 
-            val isOverpriced = minPrice > 0.0 && m.pricePer100 > minPrice * 1.15
+            val isOverpriced = bounds.minPrice > 0.0 && m.pricePer100 > bounds.minPrice * 1.15
             val hasPromo = !m.product.promoLabelSeen.isNullOrBlank()
             val isFakePromo = isOverpriced && hasPromo
-            val isHighSugar = m.product.sugarGPerPack > 20.0 || m.sugarPer100 > 10.0
-            val percentMoreExpensive = if (minPrice > 0.0) {
-                (((m.pricePer100 - minPrice) / minPrice) * 100.0).roundToInt().coerceAtLeast(0)
+
+            // For PCS items, dividing sugar by piece count * 100 inflates small snacks (e.g. 3g/1pcs -> 300g/100pcs).
+            // Apply per-100 density threshold only to ML and G; use per-pack threshold for PCS.
+            val isHighSugar = when (m.product.netContentUnit) {
+                NetUnit.ML, NetUnit.G -> m.product.sugarGPerPack > 20.0 || m.sugarPer100 > 10.0
+                NetUnit.PCS -> m.product.sugarGPerPack > 20.0
+            }
+
+            val percentMoreExpensive = if (bounds.minPrice > 0.0) {
+                (((m.pricePer100 - bounds.minPrice) / bounds.minPrice) * 100.0)
+                    .roundToInt()
+                    .coerceAtLeast(0)
             } else {
                 0
             }
-            val isBestValue = kotlin.math.abs(m.pricePer100 - minPrice) < 0.01
+            val isBestValue = abs(m.pricePer100 - bounds.minPrice) < 0.01
 
             RankedProduct(
                 product = m.product,
-                rank = 0, // assigned after sorting
+                rank = 0,
                 pricePer100Unit = m.pricePer100,
                 sugarPer100Unit = m.sugarPer100,
                 proteinPer10kIdr = m.proteinPer10k,
@@ -156,12 +202,20 @@ object ShelfMathEngine {
             fakePromoCount = sorted.count { it.isFakePromo },
             overpricedCount = sorted.count { it.isOverpriced && !it.isFakePromo },
             highSugarCount = sorted.count { it.isHighSugar },
-            maxPricePer100 = maxPrice,
-            minPricePer100 = minPrice,
-            maxSugarPer100 = maxSugar,
-            maxProteinPer10k = maxProtein
+            maxPricePer100 = globalMaxPrice,
+            minPricePer100 = globalMinPrice,
+            maxSugarPer100 = globalMaxSugar,
+            maxProteinPer10k = maxProtein,
+            hasMixedUnits = hasMixedUnits
         )
     }
+
+    private data class UnitBounds(
+        val minPrice: Double,
+        val maxPrice: Double,
+        val minSugar: Double,
+        val maxSugar: Double
+    )
 
     private fun buildHeroVerdictCopy(
         goal: ShoppingGoal,
@@ -171,10 +225,8 @@ object ShelfMathEngine {
     ): Pair<String, String> {
         if (winner == null) return "" to ""
         val unit = winner.product.netContentUnit.symbol
-        val comparableWorst = sorted
-            .filter { it.product.netContentUnit == winner.product.netContentUnit }
-            .maxByOrNull { it.pricePer100Unit }
-            ?: worstValue
+        val sameUnitPeers = sorted.filter { it.product.netContentUnit == winner.product.netContentUnit }
+        val comparableWorst = sameUnitPeers.maxByOrNull { it.pricePer100Unit } ?: worstValue
 
         return when (goal) {
             ShoppingGoal.PALING_HEMAT -> {
@@ -190,7 +242,8 @@ object ShelfMathEngine {
                 }
             }
             ShoppingGoal.RENDAH_GULA -> {
-                val highestSugar = sorted.maxByOrNull { it.sugarPer100Unit }
+                val highestSugar = sameUnitPeers.maxByOrNull { it.sugarPer100Unit }
+                    ?: sorted.maxByOrNull { it.sugarPer100Unit }
                 if (highestSugar != null && highestSugar.product.id != winner.product.id && highestSugar.sugarPer100Unit > winner.sugarPer100Unit) {
                     val diff = highestSugar.sugarPer100Unit - winner.sugarPer100Unit
                     val pct = ((diff / highestSugar.sugarPer100Unit) * 100.0).roundToInt()

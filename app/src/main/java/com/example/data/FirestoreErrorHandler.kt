@@ -63,7 +63,7 @@ fun mapFriendlyFirestoreMessage(error: Throwable, fallback: String): String {
     val msg = (root?.message ?: error.message).orEmpty().lowercase()
     return when {
         code == FirebaseFirestoreException.Code.PERMISSION_DENIED || "permission" in msg ->
-            "Akses data cloud ditolak. Pastikan Anda sudah masuk dengan akun Google yang benar."
+            "Akses data cloud ditolak. Pastikan kamu sudah masuk dengan akun Google yang benar."
         code == FirebaseFirestoreException.Code.UNAVAILABLE || "offline" in msg || "network" in msg ->
             "Koneksi ke cloud terganggu. Perubahan akan disinkronkan saat internet kembali aktif."
         code == FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED || "quota" in msg ->

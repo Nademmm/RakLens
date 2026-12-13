@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +40,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,18 +51,13 @@ import androidx.compose.ui.zIndex
 import com.example.model.RankedProduct
 import com.example.model.ShoppingGoal
 import com.example.ui.theme.Amber500
-import com.example.ui.theme.Amber700
-import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.Cobalt600
 import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Emerald700
 import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.Red500
-import com.example.ui.theme.Red700
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.SurfaceMuted
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpatialShelfViewer(
     bitmap: Bitmap,
@@ -70,6 +69,7 @@ fun SpatialShelfViewer(
     onSelectProduct: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val aspectRatio = remember(bitmap) {
         (bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.45f, 2.2f)
@@ -77,8 +77,8 @@ fun SpatialShelfViewer(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, BorderHairline),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderHairline),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -91,20 +91,21 @@ fun SpatialShelfViewer(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Layers,
                         contentDescription = null,
-                        tint = Cobalt600,
+                        tint = colors.cobaltAccent,
                         modifier = Modifier.size(18.dp)
                     )
                     Column {
                         Text(
                             text = "Peta Produk Rak (${rankedProducts.size} item)",
                             style = MaterialTheme.typography.titleSmall,
-                            color = InkPrimary
+                            color = colors.inkPrimary
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -113,13 +114,15 @@ fun SpatialShelfViewer(
                             Icon(
                                 imageVector = Icons.Filled.TouchApp,
                                 contentDescription = null,
-                                tint = InkSecondary,
+                                tint = colors.inkSecondary,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = "Ketuk kotak pada foto untuk detail",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = InkSecondary
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -130,30 +133,30 @@ fun SpatialShelfViewer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Tampilkan Overlay",
+                        text = "Overlay",
                         style = MaterialTheme.typography.labelMedium,
-                        color = InkPrimary
+                        color = colors.inkPrimary
                     )
                     Switch(
                         checked = showOverlay,
                         onCheckedChange = onToggleOverlay,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = Emerald500,
-                            uncheckedThumbColor = InkSecondary,
-                            uncheckedTrackColor = SurfaceMuted
+                            checkedTrackColor = colors.emeraldAccent,
+                            uncheckedThumbColor = colors.inkSecondary,
+                            uncheckedTrackColor = colors.surfaceMuted
                         ),
                         modifier = Modifier.testTag("overlay_toggle_switch")
                     )
                 }
             }
 
-            // Tightly-wrapped image container so bounding boxes NEVER drift
+            // Tightly-wrapped image container so bounding boxes never drift
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(aspectRatio)
-                    .background(SurfaceMuted)
+                    .background(colors.surfaceMuted)
                     .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
             ) {
                 val containerW = maxWidth
@@ -173,7 +176,6 @@ fun SpatialShelfViewer(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // Draw non-selected items first, winner & selected on top via zIndex
                         rankedProducts.forEach { item ->
                             val isSelected = item.product.id == selectedProductId
                             val box = item.product.box2d
@@ -183,15 +185,15 @@ fun SpatialShelfViewer(
                                 item.isFakePromo || item.isHighSugar -> Red500
                                 item.isOverpriced -> Amber500
                                 isSelected -> Cobalt600
-                                else -> Color.White.copy(alpha = 0.9f)
+                                else -> Color.White.copy(alpha = 0.92f)
                             }
 
                             val pillBgColor = when {
-                                item.isWinnerForGoal -> Emerald500
-                                item.isFakePromo || item.isHighSugar -> Red500
-                                item.isOverpriced -> Amber500
+                                item.isWinnerForGoal -> Color(0xFF047857)
+                                item.isFakePromo || item.isHighSugar -> Color(0xFFB91C1C)
+                                item.isOverpriced -> Color(0xFFB45309)
                                 isSelected -> Cobalt600
-                                else -> InkPrimary.copy(alpha = 0.88f)
+                                else -> InkPrimary.copy(alpha = 0.90f)
                             }
 
                             val pillText = when {
@@ -203,16 +205,18 @@ fun SpatialShelfViewer(
                             }
 
                             val fillColor = when {
-                                isSelected -> borderColor.copy(alpha = 0.22f)
+                                isSelected -> borderColor.copy(alpha = 0.24f)
                                 item.isWinnerForGoal -> Emerald500.copy(alpha = 0.12f)
                                 item.isFakePromo || item.isHighSugar -> Red500.copy(alpha = 0.10f)
                                 else -> Color.Transparent
                             }
 
-                            val boxWidth = (containerW * box.widthFraction).coerceAtLeast(28.dp)
-                            val boxHeight = (containerH * box.heightFraction).coerceAtLeast(28.dp)
-                            val offsetX = containerW * box.leftFraction
-                            val offsetY = containerH * box.topFraction
+                            val boxWidth = (containerW * box.widthFraction).coerceIn(32.dp, containerW)
+                            val boxHeight = (containerH * box.heightFraction).coerceIn(32.dp, containerH)
+                            val maxOffsetX = (containerW - boxWidth).coerceAtLeast(0.dp)
+                            val maxOffsetY = (containerH - boxHeight).coerceAtLeast(0.dp)
+                            val offsetX = (containerW * box.leftFraction).coerceIn(0.dp, maxOffsetX)
+                            val offsetY = (containerH * box.topFraction).coerceIn(0.dp, maxOffsetY)
 
                             val zOrder = when {
                                 isSelected -> 3f
@@ -232,7 +236,10 @@ fun SpatialShelfViewer(
                                         color = borderColor,
                                         shape = RoundedCornerShape(6.dp)
                                     )
-                                    .clickable { onSelectProduct(item.product.id) }
+                                    .semantics {
+                                        contentDescription = "Peringkat ${item.rank}, ${item.product.name}, $pillText"
+                                    }
+                                    .clickable(role = Role.Button) { onSelectProduct(item.product.id) }
                                     .testTag("bbox_${item.product.id}")
                             ) {
                                 Surface(
@@ -256,17 +263,17 @@ fun SpatialShelfViewer(
                 }
             }
 
-            // Compact Color Legend Bar
-            Row(
+            // Compact Color Legend Bar (wraps cleanly on narrow phones)
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                LegendDot(color = Emerald500, textColor = Emerald700, label = "Terbaik")
-                LegendDot(color = Amber500, textColor = Amber700, label = "Kurang Hemat")
-                LegendDot(color = Red500, textColor = Red700, label = "Jebakan / Gula Tinggi")
+                LegendDot(color = colors.emeraldAccent, textColor = colors.emeraldText, label = "Terbaik")
+                LegendDot(color = colors.amberAccent, textColor = colors.amberText, label = "Kurang Hemat")
+                LegendDot(color = colors.redAccent, textColor = colors.redText, label = "Jebakan / Gula Tinggi")
             }
         }
     }

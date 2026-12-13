@@ -16,6 +16,7 @@ import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,9 +65,11 @@ class RakLensViewModel(
     private var rawProducts: List<RawShelfProduct> = emptyList()
     private var aiSummary: String = ""
     private var lastBitmap: Bitmap? = null
+    private var activeAnalysisJob: Job? = null
 
     fun analyzeImageUri(context: Context, uri: Uri) {
-        viewModelScope.launch {
+        activeAnalysisJob?.cancel()
+        activeAnalysisJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     screenState = ScanScreenState.Loading(
@@ -116,7 +119,8 @@ class RakLensViewModel(
     }
 
     fun analyzeSampleDrawable(context: Context, @DrawableRes resId: Int) {
-        viewModelScope.launch {
+        activeAnalysisJob?.cancel()
+        activeAnalysisJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     screenState = ScanScreenState.Loading(
@@ -146,7 +150,8 @@ class RakLensViewModel(
 
     fun retryLastAnalysis() {
         val bitmap = lastBitmap ?: return
-        viewModelScope.launch {
+        activeAnalysisJob?.cancel()
+        activeAnalysisJob = viewModelScope.launch {
             analyzeBitmapInternal(bitmap)
         }
     }
@@ -326,6 +331,8 @@ class RakLensViewModel(
     }
 
     fun resetToCapture() {
+        activeAnalysisJob?.cancel()
+        activeAnalysisJob = null
         rawProducts = emptyList()
         aiSummary = ""
         lastBitmap = null

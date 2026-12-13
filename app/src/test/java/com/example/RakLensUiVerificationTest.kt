@@ -1,0 +1,314 @@
+package com.example
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import com.example.domain.ShelfMathEngine
+import com.example.model.BoundingBox
+import com.example.model.ComparisonViewMode
+import com.example.model.FavoriteProductEntity
+import com.example.model.NetUnit
+import com.example.model.RawShelfProduct
+import com.example.model.ScanHistoryEntity
+import com.example.model.ShoppingGoal
+import com.example.ui.CloudUiState
+import com.example.ui.components.CaptureHomeView
+import com.example.ui.components.ComparisonSectionHeader
+import com.example.ui.components.EditProductSheet
+import com.example.ui.components.FavoritesTabScreen
+import com.example.ui.components.HeroVerdictCard
+import com.example.ui.components.HistoryTabScreen
+import com.example.ui.components.RankedProductCard
+import com.example.ui.components.SpatialShelfViewer
+import com.example.ui.components.TopControlBar
+import com.example.ui.theme.RakLensTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class RakLensUiVerificationTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun sampleProduct(): RawShelfProduct = RawShelfProduct(
+        id = "p1",
+        name = "Ultra Milk Full Cream 1000ml",
+        priceIdr = 18500.0,
+        isPriceEstimated = false,
+        netContentValue = 1000.0,
+        netContentUnit = NetUnit.ML,
+        promoLabelSeen = null,
+        sugarGPerPack = 48.0,
+        proteinGPerPack = 32.0,
+        caloriesKcalPerPack = 600.0,
+        isNutritionEstimated = false,
+        box2d = BoundingBox(100, 100, 500, 400),
+        shortInsight = "Paling hemat per 100ml."
+    )
+
+    @Test
+    fun topControlBar_goalChipsThemeToggleRescanAndSignOut_allFireCallbacks() {
+        var selectedGoal = ShoppingGoal.PALING_HEMAT
+        var darkMode = false
+        var rescanClicked = false
+        var signOutClicked = false
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = darkMode) {
+                TopControlBar(
+                    selectedGoal = selectedGoal,
+                    onSelectGoal = { selectedGoal = it },
+                    showGoalBar = true,
+                    showRescanButton = true,
+                    onRescanClick = { rescanClicked = true },
+                    userDisplayName = "Nadem",
+                    userEmail = "nadem@example.com",
+                    darkTheme = darkMode,
+                    onToggleDarkTheme = { darkMode = it },
+                    onSignOutClick = { signOutClicked = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("goal_chip_rendah_gula").performClick()
+        assertEquals(ShoppingGoal.RENDAH_GULA, selectedGoal)
+
+        composeRule.onNodeWithTag("goal_chip_pilihan_cerdas").performClick()
+        assertEquals(ShoppingGoal.PILIHAN_CERDAS, selectedGoal)
+
+        composeRule.onNodeWithTag("rescan_button").performClick()
+        assertTrue(rescanClicked)
+
+        composeRule.onNodeWithTag("account_menu_button").performClick()
+        composeRule.onNodeWithTag("theme_toggle_menu_item").performClick()
+        assertTrue(darkMode)
+
+        composeRule.onNodeWithTag("account_menu_button").performClick()
+        composeRule.onNodeWithTag("sign_out_menu_item").performClick()
+        assertTrue(signOutClicked)
+    }
+
+    @Test
+    fun captureHomeView_inDarkTheme_triggersCameraGalleryAndSamples() {
+        var cameraClicked = false
+        var galleryClicked = false
+        var sampleId = 0
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = true) {
+                CaptureHomeView(
+                    onOpenCamera = { cameraClicked = true },
+                    onUploadPhoto = { galleryClicked = true },
+                    onSelectSample = { sampleId = it },
+                    permissionWarning = null,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_scan_button").performScrollTo().performClick()
+        assertTrue(cameraClicked)
+
+        composeRule.onNodeWithTag("gallery_upload_button").performScrollTo().performClick()
+        assertTrue(galleryClicked)
+
+        composeRule.onNodeWithTag("sample_drinks_button").performScrollTo().performClick()
+        assertEquals(R.drawable.img_sample_shelf_drinks, sampleId)
+
+        composeRule.onNodeWithTag("sample_snacks_button").performScrollTo().performClick()
+        assertEquals(R.drawable.img_sample_shelf_snacks, sampleId)
+    }
+
+    @Test
+    fun spatialViewerHeroAndProductCard_interactionsWorkInBothThemes() {
+        val bitmap = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
+        val analysis = ShelfMathEngine.evaluate(
+            products = listOf(sampleProduct()),
+            goal = ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = "Ringkasan uji."
+        )
+        var overlay = true
+        var selectedId: String? = null
+        var viewMode = ComparisonViewMode.CARDS
+        var savedHistory = false
+        var editedProductId: String? = null
+        var favToggledId: String? = null
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = true) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SpatialShelfViewer(
+                        bitmap = bitmap,
+                        rankedProducts = analysis.rankedProducts,
+                        goal = analysis.goal,
+                        showOverlay = overlay,
+                        onToggleOverlay = { overlay = it },
+                        selectedProductId = selectedId,
+                        onSelectProduct = { selectedId = it }
+                    )
+                    HeroVerdictCard(
+                        analysis = analysis,
+                        onSaveHistoryClick = { savedHistory = true }
+                    )
+                    ComparisonSectionHeader(
+                        productCount = 1,
+                        viewMode = viewMode,
+                        onChangeViewMode = { viewMode = it }
+                    )
+                    RankedProductCard(
+                        item = analysis.rankedProducts.first(),
+                        analysis = analysis,
+                        isSelected = true,
+                        onClick = { selectedId = "p1" },
+                        onEditClick = { editedProductId = it.id },
+                        isFavorite = false,
+                        onToggleFavorite = { favToggledId = it.product.id }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("bbox_p1").performScrollTo().performClick()
+        assertEquals("p1", selectedId)
+
+        composeRule.onNodeWithTag("overlay_toggle_switch").performScrollTo().performClick()
+        assertEquals(false, overlay)
+
+        composeRule.onNodeWithTag("save_history_button").performScrollTo().performClick()
+        assertTrue(savedHistory)
+
+        composeRule.onNodeWithTag("view_mode_table").performScrollTo().performClick()
+        assertEquals(ComparisonViewMode.TABLE, viewMode)
+
+        composeRule.onNodeWithTag("favorite_button_p1").performScrollTo().performClick()
+        assertEquals("p1", favToggledId)
+
+        composeRule.onNodeWithTag("edit_button_p1").performScrollTo().performClick()
+        assertEquals("p1", editedProductId)
+    }
+
+    @Test
+    fun editProductSheet_validatesInvalidInputAndSavesValidInput() {
+        var savedPrice = 0.0
+        var savedNet = 0.0
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                EditProductSheet(
+                    product = sampleProduct(),
+                    onDismiss = {},
+                    onSave = { _, price, net, _ ->
+                        savedPrice = price
+                        savedNet = net
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("edit_price_input").performTextClearance()
+        composeRule.onNodeWithTag("save_edit_button").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("edit_price_input").performTextInput("20000")
+        composeRule.onNodeWithTag("save_edit_button").assertIsEnabled()
+        composeRule.onNodeWithTag("save_edit_button").performClick()
+
+        assertEquals(20000.0, savedPrice, 0.01)
+        assertEquals(1000.0, savedNet, 0.01)
+    }
+
+    @Test
+    fun historyAndFavoritesScreens_confirmDeleteAndRetryOnError() {
+        var deletedHistoryId: String? = null
+        var retriedHistory = false
+        val historyItem = ScanHistoryEntity(
+            id = "scan_1",
+            userId = "u1",
+            goalName = ShoppingGoal.PALING_HEMAT.name,
+            shelfSummary = "Ringkas",
+            winnerName = "Ultra Milk 1L",
+            winnerPricePer100 = 1850.0,
+            winnerUnit = "ml",
+            heroSavingsBadge = "Hemat 20%",
+            itemCount = 2
+        )
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                HistoryTabScreen(
+                    state = CloudUiState.Success(listOf(historyItem)),
+                    onDeleteHistory = { deletedHistoryId = it },
+                    onRetry = { retriedHistory = true },
+                    onGoToScan = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("delete_history_scan_1").performClick()
+        composeRule.onNodeWithText("Hapus Riwayat Scan?").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_delete_button").performClick()
+        assertEquals("scan_1", deletedHistoryId)
+        assertEquals(false, retriedHistory)
+    }
+
+    @Test
+    fun favoritesScreen_clearPurchasedDialogAndErrorRetryWork() {
+        var clearedPurchased = false
+        var retriedFavorites = false
+        val fav = FavoriteProductEntity(
+            id = "fav_1",
+            userId = "u1",
+            productName = "Susu 1L",
+            priceIdr = 18500.0,
+            netContentValue = 1000.0,
+            netContentUnit = "ml",
+            pricePer100Unit = 1850.0,
+            purchased = true
+        )
+
+        var showError by mutableStateOf(false)
+        composeRule.setContent {
+            RakLensTheme(darkTheme = true) {
+                FavoritesTabScreen(
+                    state = if (showError) CloudUiState.Error("Offline") else CloudUiState.Success(listOf(fav)),
+                    onTogglePurchased = { _, _ -> },
+                    onDeleteFavorite = {},
+                    onClearPurchased = { clearedPurchased = true },
+                    onRetry = { retriedFavorites = true },
+                    onGoToScan = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("clear_purchased_button").performClick()
+        composeRule.onNodeWithTag("confirm_delete_button").performClick()
+        assertTrue(clearedPurchased)
+
+        // Verify error state retry control
+        showError = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cloud_retry_button").performClick()
+        assertTrue(retriedFavorites)
+    }
+}

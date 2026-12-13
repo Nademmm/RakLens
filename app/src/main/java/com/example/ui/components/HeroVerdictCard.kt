@@ -35,21 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
 import com.example.model.ShelfAnalysisResult
-import com.example.ui.theme.Amber50
-import com.example.ui.theme.Amber500
-import com.example.ui.theme.Amber700
-import com.example.ui.theme.BorderHairline
-import com.example.ui.theme.Emerald100
-import com.example.ui.theme.Emerald50
-import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Emerald700
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.Red50
-import com.example.ui.theme.Red500
-import com.example.ui.theme.Red700
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.SurfaceSubtle
+import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
 import com.example.ui.theme.TabularSmallStyle
 
@@ -63,12 +49,13 @@ fun HeroVerdictCard(
     modifier: Modifier = Modifier
 ) {
     val winner = analysis.winner ?: return
+    val colors = RakLensThemeTokens.colors
     val unit = winner.product.netContentUnit.symbol
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.5.dp, Emerald500),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.5.dp, colors.emeraldAccent),
         modifier = modifier
             .fillMaxWidth()
             .testTag("hero_verdict_card")
@@ -78,25 +65,26 @@ fun HeroVerdictCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Emerald50)
+                    .background(colors.emeraldBg)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
                         contentDescription = null,
-                        tint = Emerald700,
+                        tint = colors.emeraldText,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "REKOMENDASI TERBAIK • ${analysis.goal.winnerBadge}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Emerald700
+                        color = colors.emeraldText
                     )
                 }
 
@@ -104,12 +92,12 @@ fun HeroVerdictCard(
                     Text(
                         text = "Estimasi harga",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Emerald700
+                        color = colors.emeraldText
                     )
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = Emerald100)
+            HorizontalDivider(thickness = 1.dp, color = colors.emeraldDivider)
 
             Column(
                 modifier = Modifier
@@ -126,7 +114,7 @@ fun HeroVerdictCard(
                         Text(
                             text = winner.product.name,
                             style = MaterialTheme.typography.titleLarge,
-                            color = InkPrimary
+                            color = colors.inkPrimary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -137,7 +125,7 @@ fun HeroVerdictCard(
                                 )
                             }",
                             style = TabularSmallStyle,
-                            color = InkSecondary
+                            color = colors.inkSecondary
                         )
                     }
 
@@ -145,12 +133,12 @@ fun HeroVerdictCard(
                         Text(
                             text = ShelfMathEngine.formatIdr(winner.pricePer100Unit),
                             style = TabularDisplayStyle,
-                            color = Emerald700
+                            color = colors.emeraldText
                         )
                         Text(
                             text = "per 100$unit",
                             style = MaterialTheme.typography.labelSmall,
-                            color = InkSecondary
+                            color = colors.inkSecondary
                         )
                     }
                 }
@@ -160,15 +148,15 @@ fun HeroVerdictCard(
                 // Exact Savings / Advantage Pill
                 if (analysis.heroSavingsBadge.isNotBlank()) {
                     Surface(
-                        color = Emerald50,
+                        color = colors.emeraldBg,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.4f)),
+                        border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = analysis.heroSavingsBadge,
                             style = MaterialTheme.typography.labelLarge,
-                            color = Emerald700,
+                            color = colors.emeraldText,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                         )
                     }
@@ -179,17 +167,35 @@ fun HeroVerdictCard(
                     Text(
                         text = analysis.heroReasonDetail,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = InkSecondary
+                        color = colors.inkSecondary
                     )
+                }
+
+                // Mixed-unit transparency note
+                if (analysis.hasMixedUnits) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = colors.cobaltBg,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, colors.cobaltAccent.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Foto berisi satuan berbeda (ml/g/pcs). Status hemat dan promo jebakan dibandingkan per kelompok satuan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.cobaltText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
                 }
 
                 // AI Shelf Summary Box
                 if (analysis.aiShelfSummary.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
-                        color = SurfaceSubtle,
+                        color = colors.surfaceSubtle,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, BorderHairline),
+                        border = BorderStroke(1.dp, colors.borderHairline),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -200,13 +206,13 @@ fun HeroVerdictCard(
                             Icon(
                                 imageVector = Icons.Filled.Info,
                                 contentDescription = null,
-                                tint = InkSecondary,
+                                tint = colors.inkSecondary,
                                 modifier = Modifier.size(16.dp).padding(top = 1.dp)
                             )
                             Text(
                                 text = analysis.aiShelfSummary,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = InkPrimary
+                                color = colors.inkPrimary
                             )
                         }
                     }
@@ -222,25 +228,25 @@ fun HeroVerdictCard(
                         if (analysis.fakePromoCount > 0) {
                             AlertPill(
                                 text = "${analysis.fakePromoCount} Promo Jebakan",
-                                bgColor = Red50,
-                                borderColor = Red500,
-                                textColor = Red700
+                                bgColor = colors.redBg,
+                                borderColor = colors.redAccent,
+                                textColor = colors.redText
                             )
                         }
                         if (analysis.overpricedCount > 0) {
                             AlertPill(
                                 text = "${analysis.overpricedCount} Kurang Hemat",
-                                bgColor = Amber50,
-                                borderColor = Amber500,
-                                textColor = Amber700
+                                bgColor = colors.amberBg,
+                                borderColor = colors.amberAccent,
+                                textColor = colors.amberText
                             )
                         }
                         if (analysis.highSugarCount > 0) {
                             AlertPill(
                                 text = "${analysis.highSugarCount} Gula Tinggi",
-                                bgColor = Red50,
-                                borderColor = Red500,
-                                textColor = Red700
+                                bgColor = colors.redBg,
+                                borderColor = colors.redAccent,
+                                textColor = colors.redText
                             )
                         }
                     }
@@ -254,13 +260,13 @@ fun HeroVerdictCard(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (isSavedHistory) Emerald500 else BorderHairline
+                            if (isSavedHistory) colors.emeraldAccent else colors.borderHairline
                         ),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isSavedHistory) Emerald50 else SurfaceSubtle,
-                            contentColor = if (isSavedHistory) Emerald700 else InkPrimary,
-                            disabledContainerColor = if (isSavedHistory) Emerald50 else SurfaceSubtle,
-                            disabledContentColor = if (isSavedHistory) Emerald700 else InkSecondary
+                            containerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
+                            contentColor = if (isSavedHistory) colors.emeraldText else colors.inkPrimary,
+                            disabledContainerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
+                            disabledContentColor = if (isSavedHistory) colors.emeraldText else colors.inkSecondary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -271,7 +277,7 @@ fun HeroVerdictCard(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = InkPrimary
+                                color = colors.inkPrimary
                             )
                             Spacer(modifier = Modifier.size(8.dp))
                             Text(
@@ -306,7 +312,7 @@ private fun AlertPill(
 ) {
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(6.dp),
         border = BorderStroke(1.dp, borderColor.copy(alpha = 0.45f))
     ) {
         Row(

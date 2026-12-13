@@ -1,14 +1,29 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+
+val LocalRakLensColors = staticCompositionLocalOf { LightRakLensColors }
+
+object RakLensThemeTokens {
+    val colors: RakLensColors
+        @Composable
+        get() = LocalRakLensColors.current
+}
 
 private val LightColorScheme = lightColorScheme(
     primary = InkPrimary,
@@ -38,18 +53,18 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color.White,
-    onPrimary = DarkCanvas,
-    primaryContainer = Cobalt700,
-    onPrimaryContainer = Color.White,
-    secondary = Cobalt600,
-    onSecondary = Color.White,
+    primary = DarkInk,
+    onPrimary = InkPrimary,
+    primaryContainer = Color(0xFF172554),
+    onPrimaryContainer = Color(0xFF93C5FD),
+    secondary = Color(0xFF60A5FA),
+    onSecondary = InkPrimary,
     secondaryContainer = DarkMuted,
     onSecondaryContainer = DarkInk,
-    tertiary = Emerald500,
-    onTertiary = DarkCanvas,
-    tertiaryContainer = Emerald700,
-    onTertiaryContainer = Emerald50,
+    tertiary = Color(0xFF34D399),
+    onTertiary = InkPrimary,
+    tertiaryContainer = Color(0xFF064E3B),
+    onTertiaryContainer = Color(0xFF6EE7B7),
     background = DarkCanvas,
     onBackground = DarkInk,
     surface = DarkCard,
@@ -57,11 +72,11 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = DarkMuted,
     onSurfaceVariant = DarkInkSecondary,
     outline = DarkBorder,
-    outlineVariant = Color(0xFF334155),
-    error = Red500,
-    onError = Color.White,
-    errorContainer = Red700,
-    onErrorContainer = Red50
+    outlineVariant = DarkBorderStrong,
+    error = Color(0xFFF87171),
+    onError = InkPrimary,
+    errorContainer = Color(0xFF450A0A),
+    onErrorContainer = Color(0xFFFCA5A5)
 )
 
 val RakLensShapes = Shapes(
@@ -72,17 +87,36 @@ val RakLensShapes = Shapes(
     extraLarge = RoundedCornerShape(20.dp)
 )
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun RakLensTheme(
-    darkTheme: Boolean = false, // Swiss-grid light canvas by default per design spec; supports explicit dark if toggled
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val rakLensColors = if (darkTheme) DarkRakLensColors else LightRakLensColors
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = RakLensTypography,
-        shapes = RakLensShapes,
-        content = content
-    )
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
+    CompositionLocalProvider(LocalRakLensColors provides rakLensColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = RakLensTypography,
+            shapes = RakLensShapes,
+            content = content
+        )
+    }
 }

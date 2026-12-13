@@ -21,7 +21,7 @@ class ShelfMathEngineTest {
             netContentValue = 1000.0,
             netContentUnit = NetUnit.ML,
             promoLabelSeen = null,
-            sugarGPerPack = 48.0, // 4.8g per 100ml (<=10g/100ml, >20g pack -> high sugar per pack)
+            sugarGPerPack = 48.0,
             proteinGPerPack = 32.0,
             caloriesKcalPerPack = 600.0,
             isNutritionEstimated = false,
@@ -31,12 +31,12 @@ class ShelfMathEngineTest {
         RawShelfProduct(
             id = "p2",
             name = "Minuman Teh Manis Promo 250ml",
-            priceIdr = 7500.0, // Rp 3.000 / 100ml (> 15% over Rp 1.850 -> fake promo!)
+            priceIdr = 7500.0,
             isPriceEstimated = false,
             netContentValue = 250.0,
             netContentUnit = NetUnit.ML,
             promoLabelSeen = "Hemat Rp 500!",
-            sugarGPerPack = 28.0, // 11.2g per 100ml -> high sugar!
+            sugarGPerPack = 28.0,
             proteinGPerPack = 0.0,
             caloriesKcalPerPack = 120.0,
             isNutritionEstimated = false,
@@ -46,13 +46,13 @@ class ShelfMathEngineTest {
         RawShelfProduct(
             id = "p3",
             name = "Susu Kedelai Tanpa Gula 300ml",
-            priceIdr = 9000.0, // Rp 3.000 / 100ml
+            priceIdr = 9000.0,
             isPriceEstimated = true,
             netContentValue = 300.0,
             netContentUnit = NetUnit.ML,
             promoLabelSeen = null,
-            sugarGPerPack = 3.0, // 1.0g per 100ml -> lowest sugar!
-            proteinGPerPack = 18.0, // 20g per Rp 10.000 -> highest protein per Rp 10k!
+            sugarGPerPack = 3.0,
+            proteinGPerPack = 18.0,
             caloriesKcalPerPack = 130.0,
             isNutritionEstimated = true,
             box2d = BoundingBox(100, 600, 500, 850),
@@ -75,6 +75,7 @@ class ShelfMathEngineTest {
             aiShelfSummary = "Pilih kemasan 1L untuk penghematan maksimal."
         )
 
+        assertFalse(result.hasMixedUnits)
         assertEquals("p1", result.winner?.product?.id)
         assertEquals(1850.0, result.winner!!.pricePer100Unit, 0.01)
         assertTrue(result.heroSavingsBadge.contains("Hemat Rp 1.150 per 100ml"))
@@ -109,5 +110,97 @@ class ShelfMathEngineTest {
         )
         assertEquals("p3", highProteinResult.winner?.product?.id)
         assertEquals(20.0, highProteinResult.winner!!.proteinPer10kIdr, 0.01)
+    }
+
+    @Test
+    fun evaluate_mixedUnits_comparesValueWithinUnitCohortsOnly() {
+        val mixed = listOf(
+            RawShelfProduct(
+                id = "drink_1",
+                name = "Air Mineral 600ml",
+                priceIdr = 4200.0, // Rp 700 / 100ml
+                isPriceEstimated = false,
+                netContentValue = 600.0,
+                netContentUnit = NetUnit.ML,
+                promoLabelSeen = null,
+                sugarGPerPack = 0.0,
+                proteinGPerPack = 0.0,
+                caloriesKcalPerPack = 0.0,
+                isNutritionEstimated = false,
+                box2d = BoundingBox(100, 100, 500, 300),
+                shortInsight = "Air mineral standar."
+            ),
+            RawShelfProduct(
+                id = "snack_1",
+                name = "Keripik Kentang 68g",
+                priceIdr = 11500.0, // Rp 16.912 / 100g (cheapest in g cohort!)
+                isPriceEstimated = false,
+                netContentValue = 68.0,
+                netContentUnit = NetUnit.G,
+                promoLabelSeen = "Promo Serba Hemat",
+                sugarGPerPack = 2.0,
+                proteinGPerPack = 4.0,
+                caloriesKcalPerPack = 350.0,
+                isNutritionEstimated = false,
+                box2d = BoundingBox(100, 400, 500, 700),
+                shortInsight = "Snack promo."
+            )
+        )
+
+        val result = ShelfMathEngine.evaluate(mixed, ShoppingGoal.PALING_HEMAT, "Campuran")
+        assertTrue(result.hasMixedUnits)
+
+        val snack = result.rankedProducts.first { it.product.id == "snack_1" }
+        assertFalse("Snack should not be falsely flagged overpriced vs a drink in ml", snack.isOverpriced)
+        assertFalse("Snack should not be falsely flagged fake promo vs a drink in ml", snack.isFakePromo)
+        assertTrue(snack.isBestValueOverall)
+    }
+
+    @Test
+    fun evaluate_pcsItemWithLowSugar_doesNotTriggerHighSugarFalsePositive() {
+        val pcsItem = RawShelfProduct(
+            id = "pcs_1",
+            name = "Biskuit Sachet 1 pcs",
+            priceIdr = 2500.0,
+            isPriceEstimated = false,
+            netContentValue = 1.0,
+            netContentUnit = NetUnit.PCS,
+            promoLabelSeen = null,
+            sugarGPerPack = 3.0,
+            proteinGPerPack = 2.0,
+            caloriesKcalPerPack = 80.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 100, 400, 400),
+            shortInsight = "Ringan."
+        )
+
+        val result = ShelfMathEngine.evaluate(listOf(pcsItem), ShoppingGoal.RENDAH_GULA, "Ringkas")
+        val ranked = result.rankedProducts.single()
+        assertFalse(ranked.isHighSugar)
+        assertEquals(0, result.highSugarCount)
+    }
+
+    @Test
+    fun evaluate_nonFiniteAndNegativeInputs_remainSafe() {
+        val bad = RawShelfProduct(
+            id = "bad_1",
+            name = "Produk Uji",
+            priceIdr = Double.NaN,
+            isPriceEstimated = true,
+            netContentValue = -5.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = null,
+            sugarGPerPack = Double.POSITIVE_INFINITY,
+            proteinGPerPack = -2.0,
+            caloriesKcalPerPack = Double.NaN,
+            isNutritionEstimated = true,
+            box2d = BoundingBox(100, 100, 300, 300),
+            shortInsight = "Uji."
+        )
+
+        val result = ShelfMathEngine.evaluate(listOf(bad), ShoppingGoal.PILIHAN_CERDAS, "Uji")
+        val ranked = result.rankedProducts.single()
+        assertTrue(ranked.pricePer100Unit.isFinite())
+        assertTrue(ranked.smartScore.isFinite())
     }
 }

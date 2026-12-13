@@ -1,8 +1,14 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.MediaStore
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -41,6 +47,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -58,6 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -81,16 +91,13 @@ import com.example.ui.components.ScanErrorView
 import com.example.ui.components.SpatialShelfViewer
 import com.example.ui.components.StagedLoadingView
 import com.example.ui.components.TopControlBar
-import com.example.ui.theme.BorderHairline
-import com.example.ui.theme.Cobalt50
-import com.example.ui.theme.Cobalt700
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.SurfaceCanvas
-import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.RakLensThemeTokens
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 private enum class RakLensTab(val label: String) {
     SCAN("Scan Rak"),
@@ -99,32 +106,46 @@ private enum class RakLensTab(val label: String) {
 }
 
 @Composable
-fun RakLensApp() {
+fun RakLensApp(
+    darkTheme: Boolean = false,
+    onToggleDarkTheme: (Boolean) -> Unit = {}
+) {
     val currentUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = {})
+        AuthScreen(
+            onAuthSuccess = {},
+            darkTheme = darkTheme,
+            onToggleDarkTheme = onToggleDarkTheme
+        )
     } else {
         key(user.uid) {
-            AuthenticatedRakLensShell(user = user)
+            AuthenticatedRakLensShell(
+                user = user,
+                darkTheme = darkTheme,
+                onToggleDarkTheme = onToggleDarkTheme
+            )
         }
     }
 }
 
 @Composable
 private fun AuthenticatedRakLensShell(
-    user: FirebaseUser
+    user: FirebaseUser,
+    darkTheme: Boolean,
+    onToggleDarkTheme: (Boolean) -> Unit
 ) {
+    val colors = RakLensThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val cloudRepository = remember(user.uid, context) { ShelfCloudRepository(context) }
 
-    val scannerViewModel: RakLensViewModel = viewModel(key = user.uid)
+    val scannerViewModel: RakLensViewModel = viewModel(key = "scanner_${user.uid}")
     val cloudViewModel: CloudHistoryViewModel = viewModel(
-        key = user.uid,
+        key = "cloud_${user.uid}",
         factory = viewModelFactory {
             initializer {
                 CloudHistoryViewModel(
@@ -158,13 +179,77 @@ private fun AuthenticatedRakLensShell(
         }
     }
 
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var awaitingCameraReturn by rememberSaveable { mutableStateOf(false) }
     var permissionWarning by remember { mutableStateOf<String?>(null) }
     val rationaleText = stringResource(R.string.camera_permission_rationale)
 
+    val photoPickerContract = remember { ActivityResultContracts.PickVisualMedia() }
+    val cameraCaptureContract = remember { ActivityResultContracts.StartActivityForResult() }
+    val cameraPermissionContract = remember { ActivityResultContracts.RequestPermission() }
+
+    fun consumeCameraResult(source: String, resultCode: Int?, resultData: Intent?) {
+        val uriString = pendingCameraUriString
+        val filePath = pendingCameraFilePath
+        if (uriString == null && filePath == null && resultData?.data == null) {
+            awaitingCameraReturn = false
+            return
+        }
+
+        val outputFile = filePath?.let(::File)
+        val fileWritten = outputFile != null && outputFile.exists() && outputFile.length() > 0L
+        val capturedUri = when {
+            fileWritten && uriString != null -> Uri.parse(uriString)
+            resultCode == Activity.RESULT_OK && resultData?.data != null -> resultData.data
+            resultCode == Activity.RESULT_OK && uriString != null -> Uri.parse(uriString)
+            else -> null
+        }
+
+        Log.d(
+            "RakLensCamera",
+            "consumeCameraResult(source=$source, resultCode=$resultCode, fileWritten=$fileWritten, size=${outputFile?.length() ?: -1}, uri=$capturedUri)"
+        )
+
+        awaitingCameraReturn = false
+        pendingCameraUriString = null
+        pendingCameraFilePath = null
+
+        if (capturedUri != null) {
+            permissionWarning = null
+            selectedTab = RakLensTab.SCAN
+            scannerViewModel.analyzeImageUri(context, capturedUri)
+        } else if (outputFile != null && outputFile.exists() && outputFile.length() == 0L) {
+            outputFile.delete()
+        }
+    }
+
+    // Fallback for OEM camera apps (e.g. HyperOS/MIUI) that write EXTRA_OUTPUT but drop ActivityResult.
+    // Yield briefly so standard activityResult always takes priority before checking disk fallback.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && awaitingCameraReturn) {
+                scope.launch {
+                    delay(350L)
+                    if (awaitingCameraReturn) {
+                        consumeCameraResult(
+                            source = "onResumeFallback",
+                            resultCode = null,
+                            resultData = null
+                        )
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = photoPickerContract
     ) { uri ->
+        Log.d("RakLensCamera", "photoPickerLauncher result uri=$uri")
         if (uri != null) {
             permissionWarning = null
             selectedTab = RakLensTab.SCAN
@@ -173,14 +258,13 @@ private fun AuthenticatedRakLensShell(
     }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val uri = pendingCameraUri
-        if (success && uri != null) {
-            permissionWarning = null
-            selectedTab = RakLensTab.SCAN
-            scannerViewModel.analyzeImageUri(context, uri)
-        }
+        contract = cameraCaptureContract
+    ) { result ->
+        consumeCameraResult(
+            source = "activityResult",
+            resultCode = result.resultCode,
+            resultData = result.data
+        )
     }
 
     fun launchCameraCapture() {
@@ -190,12 +274,41 @@ private fun AuthenticatedRakLensShell(
             "${context.packageName}.fileprovider",
             outputFile
         )
-        pendingCameraUri = uri
-        takePictureLauncher.launch(uri)
+        val captureIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            clipData = ClipData.newRawUri("camera_output", uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val resolveInfos = context.packageManager.queryIntentActivities(
+            captureIntent,
+            PackageManager.MATCH_DEFAULT_ONLY
+        )
+        for (info in resolveInfos) {
+            context.grantUriPermission(
+                info.activityInfo.packageName,
+                uri,
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+
+        pendingCameraUriString = uri.toString()
+        pendingCameraFilePath = outputFile.absolutePath
+        awaitingCameraReturn = true
+        Log.d("RakLensCamera", "Launching camera capture to ${outputFile.absolutePath}")
+        try {
+            takePictureLauncher.launch(captureIntent)
+        } catch (e: ActivityNotFoundException) {
+            Log.e("RakLensCamera", "No camera app available on device", e)
+            awaitingCameraReturn = false
+            pendingCameraUriString = null
+            pendingCameraFilePath = null
+            if (outputFile.exists()) outputFile.delete()
+            permissionWarning = "Aplikasi kamera tidak ditemukan di perangkat ini. Kamu tetap bisa unggah foto dari galeri."
+        }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
+        contract = cameraPermissionContract
     ) { granted ->
         if (granted) {
             permissionWarning = null
@@ -234,7 +347,7 @@ private fun AuthenticatedRakLensShell(
     }
 
     Scaffold(
-        containerColor = SurfaceCanvas,
+        containerColor = colors.surfaceCanvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -246,6 +359,8 @@ private fun AuthenticatedRakLensShell(
                 onRescanClick = scannerViewModel::resetToCapture,
                 userDisplayName = user.displayName,
                 userEmail = user.email,
+                darkTheme = darkTheme,
+                onToggleDarkTheme = onToggleDarkTheme,
                 onSignOutClick = {
                     signOut(credentialManager = credentialManager, scope = scope)
                 }
@@ -253,16 +368,16 @@ private fun AuthenticatedRakLensShell(
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(thickness = 1.dp, color = BorderHairline)
+                HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
                 NavigationBar(
-                    containerColor = SurfaceCard
+                    containerColor = colors.surfaceCard
                 ) {
                     val navColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Cobalt700,
-                        selectedTextColor = Cobalt700,
-                        indicatorColor = Cobalt50,
-                        unselectedIconColor = InkSecondary,
-                        unselectedTextColor = InkSecondary
+                        selectedIconColor = colors.cobaltText,
+                        selectedTextColor = colors.cobaltText,
+                        indicatorColor = colors.cobaltBg,
+                        unselectedIconColor = colors.inkSecondary,
+                        unselectedTextColor = colors.inkSecondary
                     )
 
                     NavigationBarItem(
@@ -337,6 +452,7 @@ private fun AuthenticatedRakLensShell(
                     HistoryTabScreen(
                         state = historyState,
                         onDeleteHistory = cloudViewModel::deleteHistory,
+                        onRetry = cloudViewModel::retryHistory,
                         onGoToScan = { selectedTab = RakLensTab.SCAN }
                     )
                 }
@@ -346,6 +462,8 @@ private fun AuthenticatedRakLensShell(
                         state = favoritesState,
                         onTogglePurchased = cloudViewModel::toggleFavoritePurchased,
                         onDeleteFavorite = cloudViewModel::deleteFavorite,
+                        onClearPurchased = cloudViewModel::clearPurchasedFavorites,
+                        onRetry = cloudViewModel::retryFavorites,
                         onGoToScan = { selectedTab = RakLensTab.SCAN }
                     )
                 }

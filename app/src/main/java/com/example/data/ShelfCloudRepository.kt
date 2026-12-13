@@ -262,6 +262,27 @@ class ShelfCloudRepository(
         }
     }
 
+    suspend fun deleteFavorites(favoriteIds: List<String>): Result<Unit> {
+        val cleanIds = favoriteIds.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/favorites"
+        return try {
+            val uid = requireUserId()
+            val collection = db.collection("users").document(uid).collection("favorites")
+            cleanIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id -> batch.delete(collection.document(id)) }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun Double.safeBounded(min: Double, max: Double): Double {
         return if (isFinite()) coerceIn(min, max) else min
     }

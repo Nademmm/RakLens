@@ -27,11 +27,13 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingBag
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,8 +41,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -60,22 +65,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.FavoriteProductEntity
 import com.example.model.ScanHistoryEntity
 import com.example.ui.CloudUiState
-import com.example.ui.theme.BorderHairline
-import com.example.ui.theme.Cobalt50
-import com.example.ui.theme.Cobalt600
-import com.example.ui.theme.Cobalt700
-import com.example.ui.theme.Emerald50
-import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Emerald700
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.Red50
-import com.example.ui.theme.Red500
-import com.example.ui.theme.Red700
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.SurfaceMuted
-import com.example.ui.theme.SurfaceSubtle
+import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
 import com.example.ui.theme.TabularMetricStyle
 import com.example.ui.theme.TabularSmallStyle
@@ -83,22 +73,31 @@ import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-private val idDateFormat by lazy {
-    SimpleDateFormat("dd MMM yyyy • HH:mm", Locale("id", "ID"))
+private val idLocale: Locale = Locale.Builder()
+    .setLanguage("id")
+    .setRegion("ID")
+    .build()
+
+private val idDateFormat = ThreadLocal.withInitial {
+    SimpleDateFormat("dd MMM yyyy • HH:mm", idLocale)
 }
 
 private fun formatTimestampId(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return "Baru saja disinkronkan"
-    return idDateFormat.format(date)
+    return idDateFormat.get()!!.format(date)
 }
 
 @Composable
 fun HistoryTabScreen(
     state: CloudUiState<List<ScanHistoryEntity>>,
     onDeleteHistory: (String) -> Unit,
+    onRetry: () -> Unit,
     onGoToScan: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
+    var pendingDeleteEntry by remember { mutableStateOf<ScanHistoryEntity?>(null) }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -108,7 +107,7 @@ fun HistoryTabScreen(
                 CloudLoadingBox(label = "Memuat riwayat scan dari cloud...")
             }
             is CloudUiState.Error -> {
-                CloudErrorBox(message = state.message)
+                CloudErrorBox(message = state.message, onRetry = onRetry)
             }
             is CloudUiState.Success -> {
                 val items = state.data
@@ -116,7 +115,7 @@ fun HistoryTabScreen(
                     CloudEmptyBox(
                         icon = Icons.Filled.History,
                         title = "Belum Ada Riwayat Scan",
-                        description = "Setelah memindai rak minimarket, ketuk tombol \"Simpan ke Riwayat\" untuk menyimpan hasil perbandingan ke akun Google Anda.",
+                        description = "Setelah memindai rak minimarket, ketuk tombol \"Simpan ke Riwayat\" untuk menyimpan hasil perbandingan ke akun Google kamu.",
                         actionLabel = "Mulai Scan Rak",
                         onAction = onGoToScan,
                         testTag = "history_empty_state"
@@ -140,12 +139,12 @@ fun HistoryTabScreen(
                                     Text(
                                         text = "Riwayat Scan Rak (${items.size})",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = InkPrimary
+                                        color = colors.inkPrimary
                                     )
                                     Text(
-                                        text = "Tersinkronisasi otomatis ke akun Google Anda",
+                                        text = "Tersinkronisasi otomatis ke akun Google kamu",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = InkSecondary
+                                        color = colors.inkSecondary
                                     )
                                 }
                             }
@@ -157,7 +156,7 @@ fun HistoryTabScreen(
                         ) { entry ->
                             ScanHistoryCard(
                                 entry = entry,
-                                onDelete = { onDeleteHistory(entry.id) }
+                                onDelete = { pendingDeleteEntry = entry }
                             )
                         }
 
@@ -169,6 +168,20 @@ fun HistoryTabScreen(
             }
         }
     }
+
+    val entryToDelete = pendingDeleteEntry
+    if (entryToDelete != null) {
+        ConfirmDeleteDialog(
+            title = "Hapus Riwayat Scan?",
+            message = "Riwayat \"${entryToDelete.winnerName}\" (${entryToDelete.itemCount} produk) akan dihapus permanen dari cloud.",
+            confirmLabel = "Hapus",
+            onDismiss = { pendingDeleteEntry = null },
+            onConfirm = {
+                onDeleteHistory(entryToDelete.id)
+                pendingDeleteEntry = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -177,13 +190,14 @@ private fun ScanHistoryCard(
     entry: ScanHistoryEntity,
     onDelete: () -> Unit
 ) {
+    val colors = RakLensThemeTokens.colors
     var expanded by remember(entry.id) { mutableStateOf(false) }
     val goal = entry.safeGoal()
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, BorderHairline),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderHairline),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("history_card_${entry.id}")
@@ -203,21 +217,21 @@ private fun ScanHistoryCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            color = Cobalt50,
+                            color = colors.cobaltBg,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, Cobalt600.copy(alpha = 0.3f))
+                            border = BorderStroke(1.dp, colors.cobaltAccent.copy(alpha = 0.35f))
                         ) {
                             Text(
                                 text = goal.title.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Cobalt700,
+                                color = colors.cobaltText,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                         Text(
                             text = formatTimestampId(entry.createdAt),
                             style = MaterialTheme.typography.bodySmall,
-                            color = InkMuted,
+                            color = colors.inkMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -226,13 +240,13 @@ private fun ScanHistoryCard(
                     Text(
                         text = entry.winnerName,
                         style = MaterialTheme.typography.titleMedium,
-                        color = InkPrimary
+                        color = colors.inkPrimary
                     )
 
                     Text(
                         text = "Pemenang: ${ShelfMathEngine.formatIdr(entry.winnerPricePer100)} / 100${entry.winnerUnit} • ${entry.itemCount} produk",
                         style = TabularSmallStyle,
-                        color = Emerald700
+                        color = colors.emeraldText
                     )
                 }
 
@@ -245,7 +259,7 @@ private fun ScanHistoryCard(
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
                         contentDescription = "Hapus riwayat ${entry.winnerName}",
-                        tint = InkSecondary
+                        tint = colors.inkSecondary
                     )
                 }
             }
@@ -253,15 +267,15 @@ private fun ScanHistoryCard(
             if (entry.heroSavingsBadge.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    color = Emerald50,
+                    color = colors.emeraldBg,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f)),
+                    border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = entry.heroSavingsBadge,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Emerald700,
+                        color = colors.emeraldText,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -272,7 +286,7 @@ private fun ScanHistoryCard(
                 Text(
                     text = entry.shelfSummary,
                     style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    color = colors.inkSecondary
                 )
             }
 
@@ -285,17 +299,17 @@ private fun ScanHistoryCard(
                     if (entry.fakePromoCount > 0) {
                         SmallTagPill(
                             text = "${entry.fakePromoCount} Promo Jebakan",
-                            bg = Red50,
-                            textColor = Red700,
-                            border = Red500.copy(alpha = 0.4f)
+                            bg = colors.redBg,
+                            textColor = colors.redText,
+                            border = colors.redAccent.copy(alpha = 0.45f)
                         )
                     }
                     if (entry.highSugarCount > 0) {
                         SmallTagPill(
                             text = "${entry.highSugarCount} Gula Tinggi",
-                            bg = Red50,
-                            textColor = Red700,
-                            border = Red500.copy(alpha = 0.4f)
+                            bg = colors.redBg,
+                            textColor = colors.redText,
+                            border = colors.redAccent.copy(alpha = 0.45f)
                         )
                     }
                 }
@@ -304,18 +318,19 @@ private fun ScanHistoryCard(
             if (entry.summaryItems.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
-                    color = SurfaceSubtle,
+                    color = colors.surfaceSubtle,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, BorderHairline),
+                    border = BorderStroke(1.dp, colors.borderHairline),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(44.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { expanded = !expanded }
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -323,12 +338,12 @@ private fun ScanHistoryCard(
                             text = if (expanded) "Tutup rincian ${entry.summaryItems.size} produk"
                             else "Lihat rincian ${entry.summaryItems.size} produk",
                             style = MaterialTheme.typography.labelMedium,
-                            color = InkPrimary
+                            color = colors.inkPrimary
                         )
                         Icon(
                             imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                             contentDescription = null,
-                            tint = InkSecondary,
+                            tint = colors.inkSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -343,9 +358,9 @@ private fun ScanHistoryCard(
                     ) {
                         entry.summaryItems.forEachIndexed { index, item ->
                             Surface(
-                                color = SurfaceSubtle,
+                                color = colors.surfaceSubtle,
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, BorderHairline),
+                                border = BorderStroke(1.dp, colors.borderHairline),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
@@ -357,13 +372,13 @@ private fun ScanHistoryCard(
                                         Text(
                                             text = "#${index + 1} ${item.name}",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = InkPrimary,
+                                            color = colors.inkPrimary,
                                             modifier = Modifier.weight(1f).padding(end = 8.dp)
                                         )
                                         Text(
                                             text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}/100${item.netContentUnit}",
                                             style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
-                                            color = if (index == 0) Emerald700 else InkPrimary
+                                            color = if (index == 0) colors.emeraldText else colors.inkPrimary
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
@@ -374,7 +389,7 @@ private fun ScanHistoryCard(
                                             ShelfMathEngine.formatDecimal(item.proteinGPerPack)
                                         }g • ${item.caloriesKcalPerPack.toInt()} kkal",
                                         style = TabularSmallStyle,
-                                        color = InkSecondary
+                                        color = colors.inkSecondary
                                     )
                                 }
                             }
@@ -391,9 +406,15 @@ fun FavoritesTabScreen(
     state: CloudUiState<List<FavoriteProductEntity>>,
     onTogglePurchased: (String, Boolean) -> Unit,
     onDeleteFavorite: (String) -> Unit,
+    onClearPurchased: () -> Unit,
+    onRetry: () -> Unit,
     onGoToScan: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
+    var pendingDeleteFav by remember { mutableStateOf<FavoriteProductEntity?>(null) }
+    var showClearPurchasedDialog by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -403,7 +424,7 @@ fun FavoritesTabScreen(
                 CloudLoadingBox(label = "Memuat daftar belanja favorit...")
             }
             is CloudUiState.Error -> {
-                CloudErrorBox(message = state.message)
+                CloudErrorBox(message = state.message, onRetry = onRetry)
             }
             is CloudUiState.Success -> {
                 val items = state.data
@@ -411,7 +432,7 @@ fun FavoritesTabScreen(
                     CloudEmptyBox(
                         icon = Icons.Filled.BookmarkBorder,
                         title = "Daftar Belanja Favorit Kosong",
-                        description = "Ketuk ikon simpan di kartu produk hasil scan untuk memasukkannya ke daftar belanja cloud yang dapat diceklis saat di minimarket.",
+                        description = "Ketuk ikon simpan di kartu produk hasil scan untuk memasukkannya ke daftar belanja cloud yang bisa kamu centang saat di minimarket.",
                         actionLabel = "Scan Rak Sekarang",
                         onAction = onGoToScan,
                         testTag = "favorites_empty_state"
@@ -432,52 +453,85 @@ fun FavoritesTabScreen(
                         item(key = "favorites_summary") {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = SurfaceCard,
-                                border = BorderStroke(1.dp, BorderHairline),
+                                color = colors.surfaceCard,
+                                border = BorderStroke(1.dp, colors.borderHairline),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.ShoppingBag,
-                                                contentDescription = null,
-                                                tint = Cobalt600,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ShoppingBag,
+                                                    contentDescription = null,
+                                                    tint = colors.cobaltAccent,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Checklist Belanja (${items.size})",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = colors.inkPrimary
+                                                )
+                                            }
                                             Text(
-                                                text = "Checklist Belanja (${items.size})",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = InkPrimary
+                                                text = "$purchasedCount sudah dibeli • ${remainingItems.size} belum dibeli",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.inkSecondary
                                             )
                                         }
-                                        Text(
-                                            text = "$purchasedCount sudah dibeli • ${remainingItems.size} belum dibeli",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = InkSecondary
-                                        )
+
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "Sisa Estimasi",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.inkMuted
+                                            )
+                                            Text(
+                                                text = ShelfMathEngine.formatIdr(remainingTotal),
+                                                style = TabularDisplayStyle,
+                                                color = colors.cobaltText
+                                            )
+                                        }
                                     }
 
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "Sisa Estimasi",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = InkMuted
-                                        )
-                                        Text(
-                                            text = ShelfMathEngine.formatIdr(remainingTotal),
-                                            style = TabularDisplayStyle,
-                                            color = Cobalt700
-                                        )
+                                    if (purchasedCount > 0) {
+                                        HorizontalDivider(color = colors.borderHairline)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            TextButton(
+                                                onClick = { showClearPurchasedDialog = true },
+                                                modifier = Modifier.testTag("clear_purchased_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.DeleteSweep,
+                                                    contentDescription = null,
+                                                    tint = colors.redText,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.size(6.dp))
+                                                Text(
+                                                    text = "Hapus $purchasedCount yang Sudah Dibeli",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colors.redText
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -492,7 +546,7 @@ fun FavoritesTabScreen(
                                 onTogglePurchased = {
                                     onTogglePurchased(fav.id, !fav.purchased)
                                 },
-                                onDelete = { onDeleteFavorite(fav.id) }
+                                onDelete = { pendingDeleteFav = fav }
                             )
                         }
 
@@ -504,6 +558,34 @@ fun FavoritesTabScreen(
             }
         }
     }
+
+    val favToDelete = pendingDeleteFav
+    if (favToDelete != null) {
+        ConfirmDeleteDialog(
+            title = "Hapus dari Favorit?",
+            message = "\"${favToDelete.productName}\" akan dihapus dari daftar belanja favorit kamu.",
+            confirmLabel = "Hapus",
+            onDismiss = { pendingDeleteFav = null },
+            onConfirm = {
+                onDeleteFavorite(favToDelete.id)
+                pendingDeleteFav = null
+            }
+        )
+    }
+
+    if (showClearPurchasedDialog) {
+        val count = (state as? CloudUiState.Success)?.data?.count { it.purchased } ?: 0
+        ConfirmDeleteDialog(
+            title = "Bersihkan Item Sudah Dibeli?",
+            message = "$count produk yang sudah dicentang akan dihapus dari daftar belanja cloud kamu.",
+            confirmLabel = "Bersihkan",
+            onDismiss = { showClearPurchasedDialog = false },
+            onConfirm = {
+                onClearPurchased()
+                showClearPurchasedDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -512,8 +594,9 @@ private fun FavoriteChecklistCard(
     onTogglePurchased: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val borderColor = if (item.purchased) Emerald500.copy(alpha = 0.45f) else BorderHairline
-    val bgColor = if (item.purchased) Emerald50.copy(alpha = 0.4f) else SurfaceCard
+    val colors = RakLensThemeTokens.colors
+    val borderColor = if (item.purchased) colors.emeraldAccent.copy(alpha = 0.5f) else colors.borderHairline
+    val bgColor = if (item.purchased) colors.emeraldBg.copy(alpha = 0.45f) else colors.surfaceCard
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -541,7 +624,7 @@ private fun FavoriteChecklistCard(
                 Icon(
                     imageVector = if (item.purchased) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
                     contentDescription = if (item.purchased) "Tandai belum dibeli" else "Tandai sudah dibeli",
-                    tint = if (item.purchased) Emerald700 else InkSecondary
+                    tint = if (item.purchased) colors.emeraldText else colors.inkSecondary
                 )
             }
 
@@ -554,7 +637,7 @@ private fun FavoriteChecklistCard(
                     style = MaterialTheme.typography.titleMedium.copy(
                         textDecoration = if (item.purchased) TextDecoration.LineThrough else TextDecoration.None
                     ),
-                    color = if (item.purchased) InkSecondary else InkPrimary
+                    color = if (item.purchased) colors.inkSecondary else colors.inkPrimary
                 )
 
                 Row(
@@ -564,14 +647,14 @@ private fun FavoriteChecklistCard(
                     Text(
                         text = ShelfMathEngine.formatIdr(item.priceIdr),
                         style = TabularMetricStyle,
-                        color = InkPrimary
+                        color = colors.inkPrimary
                     )
                     Text(
                         text = "• ${ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)} (${
                             ShelfMathEngine.formatIdr(item.pricePer100Unit)
                         }/100${item.netContentUnit})",
                         style = TabularSmallStyle,
-                        color = Emerald700
+                        color = colors.emeraldText
                     )
                 }
 
@@ -580,14 +663,14 @@ private fun FavoriteChecklistCard(
                         ShelfMathEngine.formatDecimal(item.proteinGPerPack)
                     }g • ${item.caloriesKcalPerPack.toInt()} kkal",
                     style = TabularSmallStyle,
-                    color = InkMuted
+                    color = colors.inkMuted
                 )
 
                 if (item.note.isNotBlank()) {
                     Text(
                         text = item.note,
                         style = MaterialTheme.typography.bodySmall,
-                        color = InkSecondary
+                        color = colors.inkSecondary
                     )
                 }
 
@@ -595,17 +678,17 @@ private fun FavoriteChecklistCard(
                     if (item.purchased) {
                         SmallTagPill(
                             text = "SUDAH DIBELI",
-                            bg = Emerald50,
-                            textColor = Emerald700,
-                            border = Emerald500.copy(alpha = 0.4f)
+                            bg = colors.emeraldBg,
+                            textColor = colors.emeraldText,
+                            border = colors.emeraldAccent.copy(alpha = 0.45f)
                         )
                     }
                     if (item.priceEstimated) {
                         SmallTagPill(
                             text = "Estimasi harga",
-                            bg = SurfaceMuted,
-                            textColor = InkSecondary,
-                            border = BorderHairline
+                            bg = colors.surfaceMuted,
+                            textColor = colors.inkSecondary,
+                            border = colors.borderHairline
                         )
                     }
                 }
@@ -620,11 +703,47 @@ private fun FavoriteChecklistCard(
                 Icon(
                     imageVector = Icons.Filled.DeleteOutline,
                     contentDescription = "Hapus ${item.productName}",
-                    tint = InkSecondary
+                    tint = colors.inkSecondary
                 )
             }
         }
     }
+}
+
+@Composable
+private fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val colors = RakLensThemeTokens.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceCard,
+        titleContentColor = colors.inkPrimary,
+        textContentColor = colors.inkSecondary,
+        title = {
+            Text(text = title, style = MaterialTheme.typography.titleLarge)
+        },
+        text = {
+            Text(text = message, style = MaterialTheme.typography.bodyMedium)
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = colors.inkSecondary)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.testTag("confirm_delete_button")
+            ) {
+                Text(confirmLabel, color = colors.redText, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable
@@ -636,7 +755,7 @@ private fun SmallTagPill(
 ) {
     Surface(
         color = bg,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(6.dp),
         border = BorderStroke(1.dp, border)
     ) {
         Text(
@@ -650,6 +769,7 @@ private fun SmallTagPill(
 
 @Composable
 private fun CloudLoadingBox(label: String) {
+    val colors = RakLensThemeTokens.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -657,18 +777,22 @@ private fun CloudLoadingBox(label: String) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        CircularProgressIndicator(color = Cobalt600)
+        CircularProgressIndicator(color = colors.cobaltAccent)
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = InkSecondary
+            color = colors.inkSecondary
         )
     }
 }
 
 @Composable
-private fun CloudErrorBox(message: String) {
+private fun CloudErrorBox(
+    message: String,
+    onRetry: () -> Unit
+) {
+    val colors = RakLensThemeTokens.colors
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -677,30 +801,56 @@ private fun CloudErrorBox(message: String) {
     ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = Red50,
-            border = BorderStroke(1.dp, Red500.copy(alpha = 0.45f)),
+            color = colors.redBg,
+            border = BorderStroke(1.dp, colors.redAccent.copy(alpha = 0.45f)),
             modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth()
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.CloudOff,
-                    contentDescription = null,
-                    tint = Red700
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Gangguan Sinkronisasi Cloud",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Red700
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudOff,
+                        contentDescription = null,
+                        tint = colors.redText
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Gangguan Sinkronisasi Cloud",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.redText
+                        )
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.redText
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onRetry,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, colors.redAccent.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("cloud_retry_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        tint = colors.redText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
                     Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Red700
+                        text = "Coba Muat Ulang",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.redText
                     )
                 }
             }
@@ -710,13 +860,14 @@ private fun CloudErrorBox(message: String) {
 
 @Composable
 private fun CloudEmptyBox(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     description: String,
     actionLabel: String,
     onAction: () -> Unit,
     testTag: String
 ) {
+    val colors = RakLensThemeTokens.colors
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -726,8 +877,8 @@ private fun CloudEmptyBox(
     ) {
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = SurfaceCard,
-            border = BorderStroke(1.dp, BorderHairline),
+            color = colors.surfaceCard,
+            border = BorderStroke(1.dp, colors.borderHairline),
             modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
         ) {
             Column(
@@ -736,16 +887,16 @@ private fun CloudEmptyBox(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    color = SurfaceSubtle,
+                    color = colors.surfaceSubtle,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, BorderHairline),
+                    border = BorderStroke(1.dp, colors.borderHairline),
                     modifier = Modifier.size(52.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = InkSecondary,
+                            tint = colors.inkSecondary,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -753,20 +904,20 @@ private fun CloudEmptyBox(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = InkPrimary
+                    color = colors.inkPrimary
                 )
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    color = colors.inkSecondary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
                     onClick = onAction,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = InkPrimary,
-                        contentColor = Color.White
+                        containerColor = colors.ctaContainer,
+                        contentColor = colors.ctaContent
                     ),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {

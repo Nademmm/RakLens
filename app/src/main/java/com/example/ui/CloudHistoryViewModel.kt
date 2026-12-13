@@ -10,13 +10,17 @@ import com.example.model.ScanHistoryEntity
 import com.example.model.ShelfAnalysisResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface CloudUiState<out T> {
@@ -25,29 +29,38 @@ sealed interface CloudUiState<out T> {
     data class Error(val message: String) : CloudUiState<Nothing>
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CloudHistoryViewModel(
     private val repository: ShelfCloudRepository,
     private val currentUserId: String
 ) : ViewModel() {
 
+    private val historyRetryTrigger = MutableStateFlow(0)
+    private val favoritesRetryTrigger = MutableStateFlow(0)
+    private val pendingFavoriteKeys = mutableSetOf<String>()
+
     val historyState: StateFlow<CloudUiState<List<ScanHistoryEntity>>> =
-        repository.observeScanHistory(currentUserId)
-            .map<List<ScanHistoryEntity>, CloudUiState<List<ScanHistoryEntity>>> {
-                CloudUiState.Success(it)
-            }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                emit(
-                    CloudUiState.Error(
-                        mapFriendlyFirestoreMessage(
-                            error = firestoreError ?: error,
-                            fallback = "Gagal memuat riwayat scan dari cloud."
+        historyRetryTrigger
+            .flatMapLatest {
+                repository.observeScanHistory(currentUserId)
+                    .map<List<ScanHistoryEntity>, CloudUiState<List<ScanHistoryEntity>>> {
+                        CloudUiState.Success(it)
+                    }
+                    .onStart { emit(CloudUiState.Loading) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(
+                            CloudUiState.Error(
+                                mapFriendlyFirestoreMessage(
+                                    error = firestoreError ?: error,
+                                    fallback = "Gagal memuat riwayat scan dari cloud."
+                                )
+                            )
                         )
-                    )
-                )
+                    }
             }
             .stateIn(
                 scope = viewModelScope,
@@ -56,23 +69,27 @@ class CloudHistoryViewModel(
             )
 
     val favoritesState: StateFlow<CloudUiState<List<FavoriteProductEntity>>> =
-        repository.observeFavorites(currentUserId)
-            .map<List<FavoriteProductEntity>, CloudUiState<List<FavoriteProductEntity>>> {
-                CloudUiState.Success(it)
-            }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                emit(
-                    CloudUiState.Error(
-                        mapFriendlyFirestoreMessage(
-                            error = firestoreError ?: error,
-                            fallback = "Gagal memuat daftar favorit dari cloud."
+        favoritesRetryTrigger
+            .flatMapLatest {
+                repository.observeFavorites(currentUserId)
+                    .map<List<FavoriteProductEntity>, CloudUiState<List<FavoriteProductEntity>>> {
+                        CloudUiState.Success(it)
+                    }
+                    .onStart { emit(CloudUiState.Loading) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(
+                            CloudUiState.Error(
+                                mapFriendlyFirestoreMessage(
+                                    error = firestoreError ?: error,
+                                    fallback = "Gagal memuat daftar favorit dari cloud."
+                                )
+                            )
                         )
-                    )
-                )
+                    }
             }
             .stateIn(
                 scope = viewModelScope,
@@ -102,6 +119,14 @@ class CloudHistoryViewModel(
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    fun retryHistory() {
+        historyRetryTrigger.update { it + 1 }
+    }
+
+    fun retryFavorites() {
+        favoritesRetryTrigger.update { it + 1 }
+    }
 
     fun buildScanSignature(analysis: ShelfAnalysisResult): String {
         val ids = analysis.rankedProducts.joinToString(",") {
@@ -134,42 +159,48 @@ class CloudHistoryViewModel(
     }
 
     fun toggleFavoriteProduct(item: RankedProduct) {
-        val currentFavorites = (favoritesState.value as? CloudUiState.Success)?.data.orEmpty()
         val normalized = item.product.name.trim().lowercase()
+        if (!pendingFavoriteKeys.add(normalized)) return
+
+        val currentFavorites = (favoritesState.value as? CloudUiState.Success)?.data.orEmpty()
         val existing = currentFavorites.firstOrNull {
             it.productName.trim().lowercase() == normalized
         }
 
         viewModelScope.launch {
-            if (existing != null) {
-                val result = repository.deleteFavorite(existing.id)
-                result.fold(
-                    onSuccess = {
-                        _actionMessage.value = "${item.product.name} dihapus dari Favorit."
-                    },
-                    onFailure = { error ->
-                        _actionMessage.value = mapFriendlyFirestoreMessage(
-                            error = error,
-                            fallback = "Gagal menghapus produk dari Favorit."
-                        )
-                    }
-                )
-            } else {
-                val result = repository.addFavorite(
-                    item = item,
-                    note = item.product.shortInsight
-                )
-                result.fold(
-                    onSuccess = {
-                        _actionMessage.value = "${item.product.name} ditambahkan ke Favorit."
-                    },
-                    onFailure = { error ->
-                        _actionMessage.value = mapFriendlyFirestoreMessage(
-                            error = error,
-                            fallback = "Gagal menambahkan produk ke Favorit."
-                        )
-                    }
-                )
+            try {
+                if (existing != null) {
+                    val result = repository.deleteFavorite(existing.id)
+                    result.fold(
+                        onSuccess = {
+                            _actionMessage.value = "${item.product.name} dihapus dari Favorit."
+                        },
+                        onFailure = { error ->
+                            _actionMessage.value = mapFriendlyFirestoreMessage(
+                                error = error,
+                                fallback = "Gagal menghapus produk dari Favorit."
+                            )
+                        }
+                    )
+                } else {
+                    val result = repository.addFavorite(
+                        item = item,
+                        note = item.product.shortInsight
+                    )
+                    result.fold(
+                        onSuccess = {
+                            _actionMessage.value = "${item.product.name} ditambahkan ke Favorit."
+                        },
+                        onFailure = { error ->
+                            _actionMessage.value = mapFriendlyFirestoreMessage(
+                                error = error,
+                                fallback = "Gagal menambahkan produk ke Favorit."
+                            )
+                        }
+                    )
+                }
+            } finally {
+                pendingFavoriteKeys.remove(normalized)
             }
         }
     }
@@ -183,6 +214,30 @@ class CloudHistoryViewModel(
                     fallback = "Gagal memperbarui status belanja."
                 )
             }
+        }
+    }
+
+    fun clearPurchasedFavorites() {
+        val purchasedIds = (favoritesState.value as? CloudUiState.Success)
+            ?.data
+            ?.filter { it.purchased }
+            ?.map { it.id }
+            .orEmpty()
+        if (purchasedIds.isEmpty()) return
+
+        viewModelScope.launch {
+            val result = repository.deleteFavorites(purchasedIds)
+            result.fold(
+                onSuccess = {
+                    _actionMessage.value = "${purchasedIds.size} item yang sudah dibeli dihapus."
+                },
+                onFailure = { error ->
+                    _actionMessage.value = mapFriendlyFirestoreMessage(
+                        error = error,
+                        fallback = "Gagal membersihkan item yang sudah dibeli."
+                    )
+                }
+            )
         }
     }
 

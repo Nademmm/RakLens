@@ -112,7 +112,8 @@ data class ShelfAnalysisResult(
     val maxPricePer100: Double,
     val minPricePer100: Double,
     val maxSugarPer100: Double,
-    val maxProteinPer10k: Double
+    val maxProteinPer10k: Double,
+    val hasMixedUnits: Boolean = false
 )
 
 enum class ComparisonViewMode {

@@ -23,10 +23,24 @@ private const val TAG = "ImageUtils"
 object ImageUtils {
 
     private const val MAX_DIMENSION_PX = 1600
+    private const val MAX_CACHED_CAMERA_FILES = 5
 
     fun createCameraOutputFile(context: Context): File {
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+        pruneOldCameraFiles(dir)
         return File(dir, "shelf_scan_${System.currentTimeMillis()}.jpg")
+    }
+
+    private fun pruneOldCameraFiles(dir: File) {
+        val files = dir.listFiles()?.filter { it.isFile } ?: return
+        if (files.size < MAX_CACHED_CAMERA_FILES) return
+        files.sortedByDescending { it.lastModified() }
+            .drop(MAX_CACHED_CAMERA_FILES - 1)
+            .forEach { old ->
+                if (!old.delete()) {
+                    Log.w(TAG, "Could not delete old camera cache file: ${old.name}")
+                }
+            }
     }
 
     suspend fun loadOrientedBitmap(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {

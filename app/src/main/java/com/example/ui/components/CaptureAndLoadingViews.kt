@@ -58,21 +58,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.theme.BorderHairline
-import com.example.ui.theme.Cobalt50
-import com.example.ui.theme.Cobalt600
-import com.example.ui.theme.Cobalt700
-import com.example.ui.theme.Emerald50
-import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Emerald700
-import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.Red50
-import com.example.ui.theme.Red500
-import com.example.ui.theme.Red700
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.SurfaceMuted
+import com.example.ui.theme.RakLensThemeTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,14 +70,16 @@ fun CaptureHomeView(
     permissionWarning: String?,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = SurfaceCard,
-            border = BorderStroke(1.dp, BorderHairline),
+            color = colors.surfaceCard,
+            border = BorderStroke(1.dp, colors.borderHairline),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -108,13 +97,13 @@ fun CaptureHomeView(
                     Text(
                         text = "Scan Rak Minimarket, Temukan Pilihan Paling Untung",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = InkPrimary
+                        color = colors.inkPrimary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Ambil 1 foto rak produk beserta label harganya. RakLens otomatis menghitung harga per 100ml/100g, mendeteksi promo jebakan, dan mengecek gula serta protein.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = InkSecondary
+                        color = colors.inkSecondary
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -135,8 +124,8 @@ fun CaptureHomeView(
                         onClick = onOpenCamera,
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = InkPrimary,
-                            contentColor = Color.White
+                            containerColor = colors.ctaContainer,
+                            contentColor = colors.ctaContent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -146,7 +135,7 @@ fun CaptureHomeView(
                         Icon(
                             imageVector = Icons.Filled.CameraAlt,
                             contentDescription = null,
-                            tint = Emerald500,
+                            tint = colors.emeraldAccent,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -162,10 +151,10 @@ fun CaptureHomeView(
                     OutlinedButton(
                         onClick = onUploadPhoto,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, BorderHairline),
+                        border = BorderStroke(1.dp, colors.borderHairline),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = SurfaceCard,
-                            contentColor = InkPrimary
+                            containerColor = colors.surfaceCard,
+                            contentColor = colors.inkPrimary
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -175,7 +164,7 @@ fun CaptureHomeView(
                         Icon(
                             imageVector = Icons.Filled.PhotoLibrary,
                             contentDescription = null,
-                            tint = Cobalt600,
+                            tint = colors.cobaltAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -188,15 +177,15 @@ fun CaptureHomeView(
                     if (!permissionWarning.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Surface(
-                            color = Red50,
+                            color = colors.redBg,
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, Red500.copy(alpha = 0.35f)),
+                            border = BorderStroke(1.dp, colors.redAccent.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = permissionWarning,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Red700,
+                                color = colors.redText,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -208,21 +197,21 @@ fun CaptureHomeView(
         // Sample Shelf Photos Section (Real Gemini Vision Scan + Synced to Gallery)
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = SurfaceCard,
-            border = BorderStroke(1.dp, BorderHairline),
+            color = colors.surfaceCard,
+            border = BorderStroke(1.dp, colors.borderHairline),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
                     text = "Contoh Foto Rak (Siap Tes)",
                     style = MaterialTheme.typography.titleSmall,
-                    color = InkPrimary
+                    color = colors.inkPrimary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Ketuk untuk langsung uji analisis AI, atau pilih lewat tombol Upload Foto karena sudah otomatis tersimpan di Galeri (Pictures/RakLens).",
+                    text = "Ketuk untuk langsung uji analisis, atau pilih lewat tombol Upload Foto karena sudah tersimpan di Galeri (Pictures/RakLens).",
                     style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    color = colors.inkSecondary
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -253,8 +242,8 @@ fun CaptureHomeView(
         // Practical Minimarket Tips Card
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = Cobalt50.copy(alpha = 0.65f),
-            border = BorderStroke(1.dp, Cobalt600.copy(alpha = 0.25f)),
+            color = colors.cobaltBg,
+            border = BorderStroke(1.dp, colors.cobaltAccent.copy(alpha = 0.3f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -265,20 +254,20 @@ fun CaptureHomeView(
                 Icon(
                     imageVector = Icons.Filled.TipsAndUpdates,
                     contentDescription = null,
-                    tint = Cobalt700,
+                    tint = colors.cobaltText,
                     modifier = Modifier.size(18.dp)
                 )
                 Column {
                     Text(
                         text = "Tips Hasil Scan Paling Akurat",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Cobalt700
+                        color = colors.cobaltText
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "Pastikan kemasan produk dan label harga rak terlihat cukup jelas. Jika tidak ada label harga di foto, kamu tetap bisa mengedit harga langsung di hasil scan.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = InkPrimary
+                        color = colors.inkPrimary
                     )
                 }
             }
@@ -288,15 +277,16 @@ fun CaptureHomeView(
 
 @Composable
 private fun FeatureTag(label: String) {
+    val colors = RakLensThemeTokens.colors
     Surface(
-        color = Emerald50,
+        color = colors.emeraldBg,
         shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.3f))
+        border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.35f))
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Emerald700,
+            color = colors.emeraldText,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
@@ -311,10 +301,11 @@ private fun SampleShelfTile(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, BorderHairline),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderHairline),
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
@@ -333,12 +324,12 @@ private fun SampleShelfTile(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
-                    color = InkPrimary
+                    color = colors.inkPrimary
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = InkSecondary
+                    color = colors.inkSecondary
                 )
             }
         }
@@ -352,12 +343,14 @@ fun StagedLoadingView(
     stageIndex: Int,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     val stages = listOf(
         "Mendeteksi produk di rak...",
         "Membaca harga & takaran bersih...",
         "Menghitung perbandingan per 100ml/g..."
     )
 
+    // Active progress feedback while Vision model streams structured JSON; stops immediately once complete.
     val infiniteTransition = rememberInfiniteTransition(label = "scan_line")
     val scanFraction by infiniteTransition.animateFloat(
         initialValue = 0.05f,
@@ -379,8 +372,8 @@ fun StagedLoadingView(
             }
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = SurfaceCard,
-                border = BorderStroke(1.dp, BorderHairline),
+                color = colors.surfaceCard,
+                border = BorderStroke(1.dp, colors.borderHairline),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 BoxWithConstraints(
@@ -400,7 +393,6 @@ fun StagedLoadingView(
                             .fillMaxSize()
                             .background(InkPrimary.copy(alpha = 0.28f))
                     )
-                    // Sweeping Emerald Laser Line
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -410,9 +402,9 @@ fun StagedLoadingView(
                                 Brush.horizontalGradient(
                                     listOf(
                                         Color.Transparent,
-                                        Emerald500,
+                                        colors.emeraldAccent,
                                         Color.White,
-                                        Emerald500,
+                                        colors.emeraldAccent,
                                         Color.Transparent
                                     )
                                 )
@@ -424,8 +416,8 @@ fun StagedLoadingView(
 
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = SurfaceCard,
-            border = BorderStroke(1.dp, BorderHairline),
+            color = colors.surfaceCard,
+            border = BorderStroke(1.dp, colors.borderHairline),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("loading_stage_card")
@@ -439,14 +431,14 @@ fun StagedLoadingView(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CircularProgressIndicator(
-                        color = Emerald500,
+                        color = colors.emeraldAccent,
                         strokeWidth = 2.5.dp,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = stageText,
                         style = MaterialTheme.typography.titleSmall,
-                        color = InkPrimary
+                        color = colors.inkPrimary
                     )
                 }
 
@@ -461,9 +453,9 @@ fun StagedLoadingView(
                             imageVector = if (isDone) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                             contentDescription = null,
                             tint = when {
-                                isDone -> Emerald500
-                                isActive -> Cobalt600
-                                else -> InkMuted.copy(alpha = 0.5f)
+                                isDone -> colors.emeraldAccent
+                                isActive -> colors.cobaltAccent
+                                else -> colors.inkMuted.copy(alpha = 0.5f)
                             },
                             modifier = Modifier.size(16.dp)
                         )
@@ -473,9 +465,9 @@ fun StagedLoadingView(
                                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
                             ),
                             color = when {
-                                isDone -> Emerald700
-                                isActive -> InkPrimary
-                                else -> InkMuted
+                                isDone -> colors.emeraldText
+                                isActive -> colors.inkPrimary
+                                else -> colors.inkMuted
                             }
                         )
                     }
@@ -494,12 +486,13 @@ fun ScanErrorView(
     onChooseAnotherPhoto: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SurfaceCard,
+        color = colors.surfaceCard,
         border = BorderStroke(
             1.dp,
-            if (isEmptyDetection) Cobalt600.copy(alpha = 0.45f) else Red500.copy(alpha = 0.45f)
+            if (isEmptyDetection) colors.cobaltAccent.copy(alpha = 0.45f) else colors.redAccent.copy(alpha = 0.45f)
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -530,13 +523,13 @@ fun ScanErrorView(
                 Icon(
                     imageVector = if (isEmptyDetection) Icons.Filled.TipsAndUpdates else Icons.Filled.ErrorOutline,
                     contentDescription = null,
-                    tint = if (isEmptyDetection) Cobalt700 else Red700,
+                    tint = if (isEmptyDetection) colors.cobaltText else colors.redText,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = if (isEmptyDetection) "Produk Belum Terdeteksi" else "Analisis Foto Gagal",
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (isEmptyDetection) Cobalt700 else Red700
+                    color = if (isEmptyDetection) colors.cobaltText else colors.redText
                 )
             }
 
@@ -545,7 +538,7 @@ fun ScanErrorView(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = InkPrimary
+                color = colors.inkPrimary
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -557,20 +550,20 @@ fun ScanErrorView(
                 OutlinedButton(
                     onClick = onChooseAnotherPhoto,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, BorderHairline),
+                    border = BorderStroke(1.dp, colors.borderHairline),
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("Pilih Foto Lain", color = InkPrimary)
+                    Text("Pilih Foto Lain", color = colors.inkPrimary)
                 }
 
                 Button(
                     onClick = onRetry,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = InkPrimary,
-                        contentColor = Color.White
+                        containerColor = colors.ctaContainer,
+                        contentColor = colors.ctaContent
                     ),
                     modifier = Modifier
                         .weight(1f)

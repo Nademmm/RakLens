@@ -136,7 +136,9 @@ class ShelfScannerRepository {
             text(promptText)
         }
 
-        val jsonText = runWithFallback { model ->
+        val jsonText = runWithFallback(onFallback = {
+            onStageText("Server utama sibuk, beralih ke model cepat...")
+        }) { model ->
             onStageText("Mendeteksi produk di rak...")
             val buffer = StringBuilder()
             var stageUpdatedToRead = false
@@ -167,13 +169,16 @@ class ShelfScannerRepository {
         return parseResponse(jsonText)
     }
 
-    private fun parseResponse(jsonString: String): GeminiShelfResponse {
+    internal fun parseResponse(jsonString: String): GeminiShelfResponse {
         Log.d(TAG, "Gemini JSON response (${jsonString.length} chars)")
-        val root = JSONObject(jsonString)
+        val cleaned = extractJsonObject(jsonString)
+        val root = JSONObject(cleaned)
         val summary = root.optString(
             "shelf_summary",
             "Tidak ada produk kemasan yang terdeteksi pada foto ini."
-        )
+        ).trim().ifBlank {
+            "Tidak ada produk kemasan yang terdeteksi pada foto ini."
+        }
         val arr = root.optJSONArray("products")
         if (arr == null || arr.length() == 0) {
             return GeminiShelfResponse(
@@ -183,36 +188,63 @@ class ShelfScannerRepository {
         }
 
         val items = mutableListOf<RawShelfProduct>()
+        val seenIds = mutableSetOf<String>()
+
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            val id = obj.optString("id").ifBlank { "prod_${i + 1}" }
-            val name = obj.optString("name").ifBlank { "Produk ${i + 1}" }
+            val rawId = obj.optString("id").trim().ifBlank { "prod_${i + 1}" }
+            val uniqueId = deduplicateId(rawId, seenIds)
+            val name = obj.optString("name").trim().ifBlank { "Produk ${i + 1}" }
 
             val rawPrice = if (obj.isNull("price_idr")) 0.0 else obj.optDouble("price_idr", 0.0)
-            val isPriceEstimated = obj.optBoolean("is_price_estimated", rawPrice <= 0.0) || rawPrice <= 0.0
-            val safePrice = if (rawPrice > 0.0) rawPrice else 10000.0
+            val validPrice = rawPrice.isFinite() && rawPrice > 0.0
+            val isPriceEstimated = obj.optBoolean("is_price_estimated", !validPrice) || !validPrice
+            val safePrice = if (validPrice) rawPrice else 10000.0
 
-            val netValue = obj.optDouble("net_content_value", 250.0).let {
-                if (it > 0.0) it else 250.0
+            val rawUnitStr = obj.optString("net_content_unit", "ml").trim().lowercase()
+            val netUnit = NetUnit.fromRaw(rawUnitStr)
+            val rawNetValue = obj.optDouble("net_content_value", 250.0).let {
+                if (it.isFinite() && it > 0.0) it else 250.0
             }
-            val netUnit = NetUnit.fromRaw(obj.optString("net_content_unit", "ml"))
-            val promoSeen = if (obj.isNull("promo_label_seen")) null else obj.optString("promo_label_seen").takeIf { it.isNotBlank() }
+            // Convert liter/kg values (e.g. 1.5 l -> 1500 ml, 0.5 kg -> 500 g) so unit pricing stays accurate.
+            val netValue = when {
+                (rawUnitStr == "l" || rawUnitStr == "liter") && rawNetValue < 25.0 -> rawNetValue * 1000.0
+                rawUnitStr == "kg" && rawNetValue < 25.0 -> rawNetValue * 1000.0
+                else -> rawNetValue
+            }
 
-            val sugar = obj.optDouble("sugar_g_per_pack", 0.0).coerceAtLeast(0.0)
-            val protein = obj.optDouble("protein_g_per_pack", 0.0).coerceAtLeast(0.0)
-            val calories = obj.optDouble("calories_kcal_per_pack", 0.0).coerceAtLeast(0.0)
+            val promoSeen = if (obj.isNull("promo_label_seen")) {
+                null
+            } else {
+                obj.optString("promo_label_seen").trim().takeIf {
+                    it.isNotBlank() && !it.equals("null", ignoreCase = true)
+                }
+            }
+
+            val sugar = obj.optDouble("sugar_g_per_pack", 0.0).let {
+                if (it.isFinite()) it.coerceAtLeast(0.0) else 0.0
+            }
+            val protein = obj.optDouble("protein_g_per_pack", 0.0).let {
+                if (it.isFinite()) it.coerceAtLeast(0.0) else 0.0
+            }
+            val calories = obj.optDouble("calories_kcal_per_pack", 0.0).let {
+                if (it.isFinite()) it.coerceAtLeast(0.0) else 0.0
+            }
             val isNutritionEstimated = obj.optBoolean("is_nutrition_estimated", true)
 
             val boxArr = obj.optJSONArray("box_2d")
             val box = if (boxArr != null && boxArr.length() >= 4) {
+                val y1 = boxArr.optInt(0, 100)
+                val x1 = boxArr.optInt(1, 100)
+                val y2 = boxArr.optInt(2, 400)
+                val x2 = boxArr.optInt(3, 400)
                 BoundingBox(
-                    ymin = boxArr.optInt(0, 100),
-                    xmin = boxArr.optInt(1, 100),
-                    ymax = boxArr.optInt(2, 400),
-                    xmax = boxArr.optInt(3, 400)
+                    ymin = minOf(y1, y2),
+                    xmin = minOf(x1, x2),
+                    ymax = maxOf(y1, y2),
+                    xmax = maxOf(x1, x2)
                 )
             } else {
-                // Reasonable non-overlapping fallback grid if a box array is malformed
                 val col = i % 3
                 val row = i / 3
                 BoundingBox(
@@ -223,13 +255,13 @@ class ShelfScannerRepository {
                 )
             }
 
-            val shortInsight = obj.optString("short_insight").ifBlank {
+            val shortInsight = obj.optString("short_insight").trim().ifBlank {
                 "Perbandingan unit dihitung otomatis."
             }
 
             items.add(
                 RawShelfProduct(
-                    id = id,
+                    id = uniqueId,
                     name = name,
                     priceIdr = safePrice,
                     isPriceEstimated = isPriceEstimated,
@@ -252,6 +284,36 @@ class ShelfScannerRepository {
         )
     }
 
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim().removePrefix("\uFEFF")
+        val withoutFence = if (trimmed.startsWith("```")) {
+            trimmed
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+        } else {
+            trimmed
+        }
+        val firstBrace = withoutFence.indexOf('{')
+        val lastBrace = withoutFence.lastIndexOf('}')
+        return if (firstBrace >= 0 && lastBrace > firstBrace) {
+            withoutFence.substring(firstBrace, lastBrace + 1)
+        } else {
+            withoutFence
+        }
+    }
+
+    private fun deduplicateId(rawId: String, seenIds: MutableSet<String>): String {
+        if (seenIds.add(rawId)) return rawId
+        var suffix = 2
+        while (!seenIds.add("${rawId}_$suffix")) {
+            suffix++
+        }
+        return "${rawId}_$suffix"
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
@@ -268,6 +330,7 @@ class ShelfScannerRepository {
     }
 
     private suspend fun <T> runWithFallback(
+        onFallback: () -> Unit,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
@@ -283,6 +346,7 @@ class ShelfScannerRepository {
             }
             Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
+        onFallback()
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 }

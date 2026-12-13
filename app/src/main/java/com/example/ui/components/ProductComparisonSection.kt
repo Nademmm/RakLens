@@ -36,7 +36,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,25 +53,7 @@ import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
-import com.example.ui.theme.Amber50
-import com.example.ui.theme.Amber500
-import com.example.ui.theme.Amber700
-import com.example.ui.theme.BorderHairline
-import com.example.ui.theme.Cobalt50
-import com.example.ui.theme.Cobalt600
-import com.example.ui.theme.Cobalt700
-import com.example.ui.theme.Emerald50
-import com.example.ui.theme.Emerald500
-import com.example.ui.theme.Emerald700
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.Red50
-import com.example.ui.theme.Red500
-import com.example.ui.theme.Red700
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.SurfaceMuted
-import com.example.ui.theme.SurfaceSubtle
+import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
 import com.example.ui.theme.TabularSmallStyle
 
@@ -78,30 +64,31 @@ fun ComparisonSectionHeader(
     onChangeViewMode: (ComparisonViewMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 text = "Perbandingan Produk ($productCount)",
                 style = MaterialTheme.typography.titleMedium,
-                color = InkPrimary
+                color = colors.inkPrimary
             )
             Text(
                 text = "Ketuk kartu untuk sorot di foto, atau edit harga/isi",
                 style = MaterialTheme.typography.bodySmall,
-                color = InkSecondary
+                color = colors.inkSecondary
             )
         }
 
         Surface(
             shape = RoundedCornerShape(8.dp),
-            color = SurfaceMuted,
-            border = BorderStroke(1.dp, BorderHairline)
+            color = colors.surfaceMuted,
+            border = BorderStroke(1.dp, colors.borderHairline)
         ) {
-            Row(modifier = Modifier.padding(3.dp)) {
+            Row(modifier = Modifier.padding(2.dp)) {
                 ViewToggleButton(
                     icon = Icons.Filled.GridView,
                     label = "Kartu",
@@ -123,19 +110,21 @@ fun ComparisonSectionHeader(
 
 @Composable
 private fun ViewToggleButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String
 ) {
+    val colors = RakLensThemeTokens.colors
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = if (selected) SurfaceCard else Color.Transparent,
+        color = if (selected) colors.surfaceCard else Color.Transparent,
         modifier = Modifier
-            .height(36.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Tab, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
@@ -146,13 +135,13 @@ private fun ViewToggleButton(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) InkPrimary else InkSecondary,
-                modifier = Modifier.size(14.dp)
+                tint = if (selected) colors.inkPrimary else colors.inkSecondary,
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) InkPrimary else InkSecondary
+                color = if (selected) colors.inkPrimary else colors.inkSecondary
             )
         }
     }
@@ -170,26 +159,27 @@ fun RankedProductCard(
     onToggleFavorite: ((RankedProduct) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     val unit = item.product.netContentUnit.symbol
     val borderColor = when {
-        isSelected -> Cobalt600
-        item.isWinnerForGoal -> Emerald500
-        item.isFakePromo -> Red500.copy(alpha = 0.55f)
-        else -> BorderHairline
+        isSelected -> colors.cobaltAccent
+        item.isWinnerForGoal -> colors.emeraldAccent
+        item.isFakePromo -> colors.redAccent.copy(alpha = 0.6f)
+        else -> colors.borderHairline
     }
     val borderWidth = if (isSelected || item.isWinnerForGoal) 1.5.dp else 1.dp
 
     val barProgress = computeRelativeProgress(item, analysis)
     val barColor = when {
-        item.isWinnerForGoal -> Emerald500
-        item.isFakePromo || item.isHighSugar -> Red500
-        item.isOverpriced -> Amber500
-        else -> Cobalt600
+        item.isWinnerForGoal -> colors.emeraldAccent
+        item.isFakePromo || item.isHighSugar -> colors.redAccent
+        item.isOverpriced -> colors.amberAccent
+        else -> colors.cobaltAccent
     }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SurfaceCard,
+        color = colors.surfaceCard,
         border = BorderStroke(borderWidth, borderColor),
         modifier = modifier
             .fillMaxWidth()
@@ -198,22 +188,26 @@ fun RankedProductCard(
             .testTag("product_card_${item.product.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            // Top Row: Rank + Title + Edit Price/Size CTA
+            // Top Row: Rank + Title + Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val rankBg = when {
-                        item.isWinnerForGoal -> Emerald500
-                        item.isFakePromo || item.isHighSugar -> Red500
-                        item.isOverpriced -> Amber500
-                        else -> InkPrimary
+                        item.isWinnerForGoal -> Color(0xFF047857)
+                        item.isFakePromo || item.isHighSugar -> Color(0xFFB91C1C)
+                        item.isOverpriced -> Color(0xFFB45309)
+                        else -> colors.ctaContainer
+                    }
+                    val rankContentColor = when {
+                        item.isWinnerForGoal || item.isFakePromo || item.isHighSugar || item.isOverpriced -> Color.White
+                        else -> colors.ctaContent
                     }
                     Surface(
                         color = rankBg,
@@ -222,7 +216,7 @@ fun RankedProductCard(
                         Text(
                             text = "#${item.rank}",
                             style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
+                            color = rankContentColor,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
@@ -231,20 +225,20 @@ fun RankedProductCard(
                         Text(
                             text = item.product.name,
                             style = MaterialTheme.typography.titleMedium,
-                            color = InkPrimary
+                            color = colors.inkPrimary
                         )
                         if (!item.product.promoLabelSeen.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = "Tag promo: \"${item.product.promoLabelSeen}\"",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (item.isFakePromo) Red700 else Cobalt700
+                                color = if (item.isFakePromo) colors.redText else colors.cobaltText
                             )
                         }
                     }
                 }
 
-                // Action buttons: Favorite + Inline Price/Size Editor
+                // Action buttons with 44dp minimum tap target
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -253,21 +247,21 @@ fun RankedProductCard(
                         Surface(
                             onClick = { onToggleFavorite(item) },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isFavorite) Cobalt50 else SurfaceMuted,
+                            color = if (isFavorite) colors.cobaltBg else colors.surfaceMuted,
                             border = BorderStroke(
                                 1.dp,
-                                if (isFavorite) Cobalt600.copy(alpha = 0.45f) else BorderHairline
+                                if (isFavorite) colors.cobaltAccent.copy(alpha = 0.5f) else colors.borderHairline
                             ),
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(44.dp)
                                 .testTag("favorite_button_${item.product.id}")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                     contentDescription = if (isFavorite) "Hapus dari favorit" else "Simpan ke favorit",
-                                    tint = if (isFavorite) Cobalt700 else InkPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = if (isFavorite) colors.cobaltText else colors.inkPrimary,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -276,27 +270,27 @@ fun RankedProductCard(
                     Surface(
                         onClick = { onEditClick(item.product) },
                         shape = RoundedCornerShape(8.dp),
-                        color = SurfaceMuted,
-                        border = BorderStroke(1.dp, BorderHairline),
+                        color = colors.surfaceMuted,
+                        border = BorderStroke(1.dp, colors.borderHairline),
                         modifier = Modifier
-                            .height(38.dp)
+                            .height(44.dp)
                             .testTag("edit_button_${item.product.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Edit,
                                 contentDescription = "Edit harga atau isi",
-                                tint = InkPrimary,
-                                modifier = Modifier.size(13.dp)
+                                tint = colors.inkPrimary,
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Edit Harga/Isi",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = InkPrimary
+                                text = "Edit",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.inkPrimary
                             )
                         }
                     }
@@ -313,55 +307,55 @@ fun RankedProductCard(
                 if (item.isWinnerForGoal) {
                     BadgePill(
                         text = analysis.goal.winnerBadge,
-                        bgColor = Emerald50,
-                        textColor = Emerald700,
-                        borderColor = Emerald500.copy(alpha = 0.4f)
+                        bgColor = colors.emeraldBg,
+                        textColor = colors.emeraldText,
+                        borderColor = colors.emeraldAccent.copy(alpha = 0.45f)
                     )
                 }
                 if (item.isFakePromo) {
                     BadgePill(
                         text = "PROMO JEBAKAN (+${item.percentMoreExpensiveThanBest}%)",
-                        bgColor = Red50,
-                        textColor = Red700,
-                        borderColor = Red500.copy(alpha = 0.4f)
+                        bgColor = colors.redBg,
+                        textColor = colors.redText,
+                        borderColor = colors.redAccent.copy(alpha = 0.45f)
                     )
                 } else if (item.isOverpriced) {
                     BadgePill(
                         text = "KURANG HEMAT (+${item.percentMoreExpensiveThanBest}%)",
-                        bgColor = Amber50,
-                        textColor = Amber700,
-                        borderColor = Amber500.copy(alpha = 0.4f)
+                        bgColor = colors.amberBg,
+                        textColor = colors.amberText,
+                        borderColor = colors.amberAccent.copy(alpha = 0.45f)
                     )
                 }
                 if (item.isHighSugar) {
                     BadgePill(
                         text = "GULA TINGGI",
-                        bgColor = Red50,
-                        textColor = Red700,
-                        borderColor = Red500.copy(alpha = 0.4f)
+                        bgColor = colors.redBg,
+                        textColor = colors.redText,
+                        borderColor = colors.redAccent.copy(alpha = 0.45f)
                     )
                 }
                 if (item.product.isUserEdited) {
                     BadgePill(
                         text = "Diedit manual",
-                        bgColor = Cobalt50,
-                        textColor = Cobalt700,
-                        borderColor = Cobalt600.copy(alpha = 0.35f)
+                        bgColor = colors.cobaltBg,
+                        textColor = colors.cobaltText,
+                        borderColor = colors.cobaltAccent.copy(alpha = 0.4f)
                     )
                 } else if (item.product.isPriceEstimated) {
                     BadgePill(
                         text = "Estimasi harga pasar",
-                        bgColor = SurfaceMuted,
-                        textColor = InkSecondary,
-                        borderColor = BorderHairline
+                        bgColor = colors.surfaceMuted,
+                        textColor = colors.inkSecondary,
+                        borderColor = colors.borderHairline
                     )
                 }
                 if (item.product.isNutritionEstimated) {
                     BadgePill(
                         text = "Estimasi gizi",
-                        bgColor = SurfaceMuted,
-                        textColor = InkSecondary,
-                        borderColor = BorderHairline
+                        bgColor = colors.surfaceMuted,
+                        textColor = colors.inkSecondary,
+                        borderColor = colors.borderHairline
                     )
                 }
             }
@@ -371,8 +365,8 @@ fun RankedProductCard(
             // 3-Column Swiss-Grid Metrics Strip
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = SurfaceSubtle,
-                border = BorderStroke(1.dp, BorderHairline),
+                color = colors.surfaceSubtle,
+                border = BorderStroke(1.dp, colors.borderHairline),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -385,10 +379,10 @@ fun RankedProductCard(
                         label = "Harga / 100$unit",
                         value = ShelfMathEngine.formatIdr(item.pricePer100Unit),
                         valueColor = when {
-                            item.isWinnerForGoal -> Emerald700
-                            item.isFakePromo -> Red700
-                            item.isOverpriced -> Amber700
-                            else -> InkPrimary
+                            item.isWinnerForGoal -> colors.emeraldText
+                            item.isFakePromo -> colors.redText
+                            item.isOverpriced -> colors.amberText
+                            else -> colors.inkPrimary
                         },
                         modifier = Modifier.weight(1.1f)
                     )
@@ -397,7 +391,7 @@ fun RankedProductCard(
                         value = "${ShelfMathEngine.formatIdr(item.product.priceIdr)} / ${
                             ShelfMathEngine.formatNetContent(item.product.netContentValue, unit)
                         }",
-                        valueColor = InkPrimary,
+                        valueColor = colors.inkPrimary,
                         modifier = Modifier.weight(1.1f)
                     )
                     MetricColumn(
@@ -405,7 +399,7 @@ fun RankedProductCard(
                         value = "${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g • ${
                             ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)
                         }g • ${item.product.caloriesKcalPerPack.toInt()}",
-                        valueColor = if (item.isHighSugar) Red700 else InkPrimary,
+                        valueColor = if (item.isHighSugar) colors.redText else colors.inkPrimary,
                         modifier = Modifier.weight(1.2f)
                     )
                 }
@@ -419,7 +413,7 @@ fun RankedProductCard(
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(SurfaceMuted)
+                    .background(colors.surfaceMuted)
             ) {
                 Box(
                     modifier = Modifier
@@ -435,7 +429,7 @@ fun RankedProductCard(
             Text(
                 text = item.product.shortInsight,
                 style = MaterialTheme.typography.bodySmall,
-                color = InkSecondary
+                color = colors.inkSecondary
             )
         }
     }
@@ -445,15 +439,15 @@ private fun computeRelativeProgress(
     item: RankedProduct,
     analysis: ShelfAnalysisResult
 ): Float {
+    val peers = analysis.rankedProducts.filter { it.product.netContentUnit == item.product.netContentUnit }
     return when (analysis.goal) {
         ShoppingGoal.PALING_HEMAT -> {
-            // Best value = full emerald bar; expensive = shorter bar
-            val max = analysis.maxPricePer100.coerceAtLeast(1.0)
-            val min = analysis.minPricePer100.coerceAtLeast(1.0)
+            val max = (peers.maxOfOrNull { it.pricePer100Unit } ?: analysis.maxPricePer100).coerceAtLeast(1.0)
+            val min = (peers.minOfOrNull { it.pricePer100Unit } ?: analysis.minPricePer100).coerceAtLeast(1.0)
             if (max - min < 1.0) 1f else (1f - ((item.pricePer100Unit - min) / (max - min)).toFloat() * 0.78f)
         }
         ShoppingGoal.RENDAH_GULA -> {
-            val max = analysis.maxSugarPer100.coerceAtLeast(0.1)
+            val max = (peers.maxOfOrNull { it.sugarPer100Unit } ?: analysis.maxSugarPer100).coerceAtLeast(0.1)
             (1f - (item.sugarPer100Unit / max).toFloat() * 0.8f)
         }
         ShoppingGoal.TINGGI_PROTEIN -> {
@@ -473,11 +467,12 @@ private fun MetricColumn(
     valueColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     Column(modifier = modifier.padding(end = 6.dp)) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = InkMuted,
+            color = colors.inkMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -501,7 +496,7 @@ private fun BadgePill(
 ) {
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(6.dp),
         border = BorderStroke(1.dp, borderColor)
     ) {
         Text(
@@ -521,12 +516,13 @@ fun CompactComparisonTable(
     onEditClick: (RawShelfProduct) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = RakLensThemeTokens.colors
     val scrollState = rememberScrollState()
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = SurfaceCard,
-        border = BorderStroke(1.dp, BorderHairline),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderHairline),
         modifier = modifier
             .fillMaxWidth()
             .testTag("comparison_table")
@@ -535,7 +531,7 @@ fun CompactComparisonTable(
             // Table Header
             Row(
                 modifier = Modifier
-                    .background(SurfaceMuted)
+                    .background(colors.surfaceMuted)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -546,31 +542,31 @@ fun CompactComparisonTable(
                 TableCell("Gula", 58.dp, isHeader = true, alignEnd = true)
                 TableCell("Prot", 58.dp, isHeader = true, alignEnd = true)
                 TableCell("Kal", 56.dp, isHeader = true, alignEnd = true)
-                TableCell("Edit", 48.dp, isHeader = true, alignEnd = true)
+                TableCell("Edit", 52.dp, isHeader = true, alignEnd = true)
             }
 
-            analysis.rankedProducts.forEachIndexed { idx, item ->
+            analysis.rankedProducts.forEach { item ->
                 val isSelected = item.product.id == selectedProductId
                 val rowBg = when {
-                    isSelected -> Cobalt50
-                    item.isWinnerForGoal -> Emerald50.copy(alpha = 0.55f)
-                    else -> SurfaceCard
+                    isSelected -> colors.cobaltBg
+                    item.isWinnerForGoal -> colors.emeraldBg.copy(alpha = 0.55f)
+                    else -> colors.surfaceCard
                 }
                 val unit = item.product.netContentUnit.symbol
 
-                HorizontalDivider(thickness = 1.dp, color = BorderHairline)
+                HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
                 Row(
                     modifier = Modifier
                         .background(rowBg)
                         .clickable { onSelectProduct(item.product.id) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.width(160.dp).padding(end = 8.dp)) {
                         Text(
                             text = "#${item.rank} ${item.product.name}",
                             style = MaterialTheme.typography.labelLarge,
-                            color = InkPrimary,
+                            color = colors.inkPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -578,7 +574,7 @@ fun CompactComparisonTable(
                             Text(
                                 text = if (item.isFakePromo) "Promo Jebakan" else "Gula Tinggi",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Red700
+                                color = colors.redText
                             )
                         }
                     }
@@ -587,20 +583,22 @@ fun CompactComparisonTable(
                         text = ShelfMathEngine.formatIdr(item.product.priceIdr),
                         width = 88.dp,
                         alignEnd = true,
-                        isTabular = true
+                        isTabular = true,
+                        color = colors.inkPrimary
                     )
                     TableCell(
                         text = ShelfMathEngine.formatNetContent(item.product.netContentValue, unit),
                         width = 68.dp,
                         alignEnd = true,
-                        isTabular = true
+                        isTabular = true,
+                        color = colors.inkPrimary
                     )
                     TableCell(
                         text = ShelfMathEngine.formatIdr(item.pricePer100Unit),
                         width = 92.dp,
                         alignEnd = true,
                         isTabular = true,
-                        color = if (item.isWinnerForGoal) Emerald700 else if (item.isOverpriced) Red700 else InkPrimary,
+                        color = if (item.isWinnerForGoal) colors.emeraldText else if (item.isOverpriced) colors.redText else colors.inkPrimary,
                         bold = item.isWinnerForGoal
                     )
                     TableCell(
@@ -608,33 +606,35 @@ fun CompactComparisonTable(
                         width = 58.dp,
                         alignEnd = true,
                         isTabular = true,
-                        color = if (item.isHighSugar) Red700 else InkPrimary
+                        color = if (item.isHighSugar) colors.redText else colors.inkPrimary
                     )
                     TableCell(
                         text = "${ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)}g",
                         width = 58.dp,
                         alignEnd = true,
-                        isTabular = true
+                        isTabular = true,
+                        color = colors.inkPrimary
                     )
                     TableCell(
                         text = "${item.product.caloriesKcalPerPack.toInt()}",
                         width = 56.dp,
                         alignEnd = true,
-                        isTabular = true
+                        isTabular = true,
+                        color = colors.inkPrimary
                     )
                     Box(
-                        modifier = Modifier.width(48.dp),
+                        modifier = Modifier.width(52.dp),
                         contentAlignment = Alignment.CenterEnd
                     ) {
                         IconButton(
                             onClick = { onEditClick(item.product) },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Edit,
                                 contentDescription = "Edit ${item.product.name}",
-                                tint = InkSecondary,
-                                modifier = Modifier.size(16.dp)
+                                tint = colors.inkSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -651,22 +651,24 @@ private fun TableCell(
     isHeader: Boolean = false,
     alignEnd: Boolean = false,
     isTabular: Boolean = false,
-    color: Color = InkPrimary,
+    color: Color? = null,
     bold: Boolean = false
 ) {
+    val colors = RakLensThemeTokens.colors
+    val resolvedColor = color ?: if (isHeader) colors.inkSecondary else colors.inkPrimary
     val style = when {
-        isHeader -> MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
+        isHeader -> MaterialTheme.typography.labelSmall.copy(color = colors.inkSecondary)
         isTabular -> TabularSmallStyle.copy(
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
-            color = color
+            color = resolvedColor
         )
-        else -> MaterialTheme.typography.bodySmall.copy(color = color)
+        else -> MaterialTheme.typography.bodySmall.copy(color = resolvedColor)
     }
 
     Text(
         text = text,
         style = style,
-        color = if (isHeader) InkSecondary else color,
+        color = resolvedColor,
         textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
