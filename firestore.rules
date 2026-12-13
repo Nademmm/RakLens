@@ -1,5 +1,40 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model (RakLens)
+// ===============================================================
+//
+// Collection: product_catalog/{skuId}
+//   Public read-only product catalog (no PII). Managed exclusively via Admin SDK.
+//   Supports Guest Mode shelf scanning (`get` with valid ID, `list`).
+//
+// Collection: users/{userId}/scan_history/{scanId}
+//   User-owned shelf scan history. Owner-only read/create/update/delete.
+//
+// Collection: users/{userId}/favorites/{favoriteId}
+//   User-owned favorite products. Owner-only read/create/update/delete.
+//
+// Collection: users/{userId}/nutrition_submissions/{submissionId}
+//   User-owned nutrition label verification submissions. Immutable after create.
+//   Owner-only list/get/create/delete; updates denied.
+//   Fields (exact allowlist):
+//     - userId: string (== userId)
+//     - productName: string (1..140 chars)
+//     - brand: string (0..100 chars)
+//     - netContentValue: number (> 0 && <= 1000000)
+//     - netContentUnit: string ('ml' | 'g' | 'pcs')
+//     - sugarGPerPack: number (0..10000)
+//     - proteinGPerPack: number (0..10000)
+//     - caloriesKcalPerPack: number (0..50000)
+//     - fatGPerPack: number (0..10000)
+//     - carbsGPerPack: number (0..10000)
+//     - sodiumMgPerPack: number (0..100000)
+//     - ingredientsText: string (0..1200 chars)
+//     - servingInfo: string (0..120 chars)
+//     - createdAt: timestamp (<= request.time)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -66,6 +101,32 @@ service cloud.firestore {
              data.priceEstimated is bool &&
              data.purchased is bool &&
              data.note is string && data.note.size() <= 200;
+    }
+
+    function isValidNutritionSubmission(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140 &&
+             data.brand is string && data.brand.size() <= 100 &&
+             data.netContentValue is number && data.netContentValue > 0 && data.netContentValue <= 1000000 &&
+             isValidUnit(data.netContentUnit) &&
+             data.sugarGPerPack is number && data.sugarGPerPack >= 0 && data.sugarGPerPack <= 10000 &&
+             data.proteinGPerPack is number && data.proteinGPerPack >= 0 && data.proteinGPerPack <= 10000 &&
+             data.caloriesKcalPerPack is number && data.caloriesKcalPerPack >= 0 && data.caloriesKcalPerPack <= 50000 &&
+             data.fatGPerPack is number && data.fatGPerPack >= 0 && data.fatGPerPack <= 10000 &&
+             data.carbsGPerPack is number && data.carbsGPerPack >= 0 && data.carbsGPerPack <= 10000 &&
+             data.sodiumMgPerPack is number && data.sodiumMgPerPack >= 0 && data.sodiumMgPerPack <= 100000 &&
+             data.ingredientsText is string && data.ingredientsText.size() <= 1200 &&
+             data.servingInfo is string && data.servingInfo.size() <= 120;
+    }
+
+    // Public read-only Cloud Product Catalog (supports Guest Mode shelf scanning; Admin SDK writes only)
+    match /product_catalog/{skuId} {
+      allow list: if true;
+      allow get: if isValidId(skuId);
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
     }
 
     match /users/{userId}/scan_history/{scanId} {
@@ -138,6 +199,34 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(favoriteId);
+    }
+
+    match /users/{userId}/nutrition_submissions/{submissionId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(submissionId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(submissionId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'productName', 'brand', 'netContentValue',
+                         'netContentUnit', 'sugarGPerPack', 'proteinGPerPack',
+                         'caloriesKcalPerPack', 'fatGPerPack', 'carbsGPerPack',
+                         'sodiumMgPerPack', 'ingredientsText', 'servingInfo',
+                         'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'productName', 'brand', 'netContentValue',
+                         'netContentUnit', 'sugarGPerPack', 'proteinGPerPack',
+                         'caloriesKcalPerPack', 'fatGPerPack', 'carbsGPerPack',
+                         'sodiumMgPerPack', 'ingredientsText', 'servingInfo',
+                         'createdAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       isValidNutritionSubmission(incoming(), userId);
+
+      allow update: if false;
+
+      allow delete: if isOwner(userId) && isValidId(submissionId);
     }
   }
 }

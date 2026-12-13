@@ -3,6 +3,7 @@ package com.example.domain
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
 import com.example.model.NetUnit
+import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
 import kotlin.math.abs
@@ -94,11 +95,12 @@ object ShelfProductPostProcessor {
 
     fun process(
         rawProducts: List<RawShelfProduct>,
-        reportedSkippedObscured: Int = 0
+        reportedSkippedObscured: Int = 0,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
     ): ProcessedShelf {
         var skippedCount = reportedSkippedObscured.coerceAtLeast(0)
 
-        // Step 1: Anti-hallucination filter & price OCR reconciliation
+        // Step 1: Anti-hallucination filter, price OCR reconciliation, category & BPOM calibration
         val filtered = mutableListOf<RawShelfProduct>()
         for (item in rawProducts) {
             if (isLikelyHallucinatedOrObscured(item)) {
@@ -107,7 +109,7 @@ object ShelfProductPostProcessor {
             }
             val reconciledPrice = reconcilePriceWithEvidence(item)
             val categorized = classifyCategory(reconciledPrice)
-            val calibratedNutrition = calibrateAndValidateNutrition(categorized)
+            val calibratedNutrition = calibrateAndValidateNutrition(categorized, cloudProfiles)
             filtered.add(calibratedNutrition)
         }
 
@@ -320,7 +322,10 @@ object ShelfProductPostProcessor {
         }
     }
 
-    internal fun calibrateAndValidateNutrition(item: RawShelfProduct): RawShelfProduct {
+    internal fun calibrateAndValidateNutrition(
+        item: RawShelfProduct,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
+    ): RawShelfProduct {
         // Non-food products (shampoo, soap, detergent, tissue, etc.) have no nutritional values.
         if (!item.category.supportsNutrition) {
             return item.copy(
@@ -328,12 +333,13 @@ object ShelfProductPostProcessor {
                 proteinGPerPack = 0.0,
                 caloriesKcalPerPack = 0.0,
                 isNutritionEstimated = false,
-                isNutritionVerified = false
+                isNutritionVerified = false,
+                nutritionSource = NutritionSource.NOT_APPLICABLE
             )
         }
 
-        // 1. Try verified Indonesian retail BPOM nutrition catalog first
-        val calibrated = IndonesianProductCatalog.calibrate(item)
+        // 1. Try Cloud Firestore `/product_catalog` + bundled Indonesian BPOM nutrition catalog
+        val calibrated = IndonesianProductCatalog.calibrate(item, cloudProfiles)
         if (calibrated.isNutritionVerified) return calibrated
 
         // 2. Fallback: apply physical sanity bounds to AI-reported per-pack nutrition
@@ -372,7 +378,8 @@ object ShelfProductPostProcessor {
         return item.copy(
             sugarGPerPack = (sugar * 10.0).roundToInt() / 10.0,
             proteinGPerPack = (protein * 10.0).roundToInt() / 10.0,
-            caloriesKcalPerPack = calories.roundToInt().toDouble()
+            caloriesKcalPerPack = calories.roundToInt().toDouble(),
+            nutritionSource = NutritionSource.AI_ESTIMATE
         )
     }
 

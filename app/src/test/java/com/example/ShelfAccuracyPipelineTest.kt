@@ -6,11 +6,13 @@ import com.example.domain.ShelfProductPostProcessor
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
 import com.example.model.NetUnit
+import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
 import com.example.model.ShoppingGoal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -320,5 +322,43 @@ class ShelfAccuracyPipelineTest {
         assertFalse(mixedLowSugar.isAllNonFood)
         assertEquals(1, mixedLowSugar.nonFoodCount)
         assertEquals("d1", mixedLowSugar.winner?.product?.id)
+    }
+
+    @Test
+    fun cloudCatalogOverridesBundledBpomAndPopulatesExtendedNutritionDetails() {
+        val bundledProduct = product(
+            id = "c1",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 250ml",
+            price = 7000.0,
+            netValue = 250.0
+        )
+        // Bundled BPOM check: must populate NutritionDetails + ingredients + CLOUD_CATALOG source
+        val fromBundled = IndonesianProductCatalog.calibrate(bundledProduct)
+        assertEquals(NutritionSource.CLOUD_CATALOG, fromBundled.nutritionSource)
+        assertNotNull(fromBundled.nutritionDetails.fatGPerPack)
+        assertNotNull(fromBundled.nutritionDetails.ingredientsText)
+        assertTrue(fromBundled.nutritionDetails.hasExtendedMacros)
+
+        // Cloud override check: updated cloud profile takes priority over bundled values
+        val cloudOverride = IndonesianProductCatalog.NutritionProfile(
+            canonicalName = "Ultra Milk Full Cream (Cloud Rev 2026)",
+            requiredTokens = listOf("ultra", "full", "cream"),
+            unit = NetUnit.ML,
+            sugarPer100 = 4.0,
+            proteinPer100 = 3.5,
+            caloriesPer100 = 62.0,
+            fatPer100 = 3.2,
+            sodiumMgPer100 = 40.0,
+            ingredientsText = "Susu Sapi Segar 100% (Cloud Verified)",
+            barcode = "8998009010200",
+            sourceNote = "Katalog Cloud Firestore BPOM 2026"
+        )
+        val fromCloud = IndonesianProductCatalog.calibrate(bundledProduct, cloudEntries = listOf(cloudOverride))
+        assertEquals(NutritionSource.CLOUD_CATALOG, fromCloud.nutritionSource)
+        assertEquals(10.0, fromCloud.sugarGPerPack, 0.01) // 4.0 * 2.5
+        assertEquals(8.8, fromCloud.proteinGPerPack, 0.1) // 3.5 * 2.5 = 8.75 -> 8.8
+        assertEquals("8998009010200", fromCloud.nutritionDetails.barcode)
+        assertEquals("Susu Sapi Segar 100% (Cloud Verified)", fromCloud.nutritionDetails.ingredientsText)
     }
 }

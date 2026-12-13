@@ -8,10 +8,13 @@ import androidx.annotation.DrawableRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ImageUtils
+import com.example.data.ProductCatalogRepository
 import com.example.data.ShelfScannerRepository
+import com.example.domain.IndonesianProductCatalog
 import com.example.domain.ShelfMathEngine
 import com.example.model.ComparisonViewMode
 import com.example.model.NetUnit
+import com.example.model.NutritionSource
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
@@ -52,11 +55,15 @@ data class RakLensUiState(
     val showOverlay: Boolean = true,
     val viewMode: ComparisonViewMode = ComparisonViewMode.CARDS,
     val selectedProductId: String? = null,
-    val editingProduct: RawShelfProduct? = null
+    val editingProduct: RawShelfProduct? = null,
+    val detailProductId: String? = null,
+    val isScanningNutritionLabel: Boolean = false,
+    val nutritionScanError: String? = null
 )
 
 class RakLensViewModel(
-    private val repository: ShelfScannerRepository = ShelfScannerRepository()
+    private val repository: ShelfScannerRepository = ShelfScannerRepository(),
+    private val catalogRepository: ProductCatalogRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RakLensUiState())
@@ -67,7 +74,9 @@ class RakLensViewModel(
     private var lastDuplicateMergedCount: Int = 0
     private var lastSkippedObscuredCount: Int = 0
     private var lastBitmap: Bitmap? = null
+    private var cachedCloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
     private var activeAnalysisJob: Job? = null
+    private var labelScanJob: Job? = null
 
     fun analyzeImageUri(context: Context, uri: Uri) {
         activeAnalysisJob?.cancel()
@@ -173,10 +182,19 @@ class RakLensViewModel(
         }
 
         try {
-            val response = repository.analyzeShelfImage(bitmap) { stage ->
+            if (cachedCloudProfiles.isEmpty() && catalogRepository != null) {
+                cachedCloudProfiles = catalogRepository.getCloudProfiles()
+            }
+
+            val response = repository.analyzeShelfImage(
+                bitmap = bitmap,
+                cloudProfiles = cachedCloudProfiles
+            ) { stage ->
                 val idx = when {
                     stage.contains("label harga", ignoreCase = true) || stage.contains("takaran", ignoreCase = true) -> 1
-                    stage.contains("duplikat", ignoreCase = true) || stage.contains("perbandingan", ignoreCase = true) -> 2
+                    stage.contains("duplikat", ignoreCase = true) ||
+                        stage.contains("perbandingan", ignoreCase = true) ||
+                        stage.contains("Open Food Facts", ignoreCase = true) -> 2
                     else -> 0
                 }
                 _uiState.update { state ->
@@ -309,6 +327,102 @@ class RakLensViewModel(
         _uiState.update { it.copy(editingProduct = null) }
     }
 
+    fun openProductDetail(productId: String) {
+        _uiState.update {
+            it.copy(
+                detailProductId = productId,
+                selectedProductId = productId,
+                nutritionScanError = null
+            )
+        }
+    }
+
+    fun dismissProductDetail() {
+        labelScanJob?.cancel()
+        labelScanJob = null
+        _uiState.update {
+            it.copy(
+                detailProductId = null,
+                isScanningNutritionLabel = false,
+                nutritionScanError = null
+            )
+        }
+    }
+
+    fun scanNutritionLabelUri(
+        context: Context,
+        productId: String,
+        uri: Uri,
+        onVerified: (RawShelfProduct) -> Unit = {}
+    ) {
+        val target = rawProducts.firstOrNull { it.id == productId } ?: return
+        labelScanJob?.cancel()
+        labelScanJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(isScanningNutritionLabel = true, nutritionScanError = null)
+            }
+            try {
+                val bitmap = ImageUtils.loadOrientedBitmap(context, uri)
+                    ?: throw IllegalStateException("Foto tabel gizi tidak dapat dibaca.")
+                val scanned = repository.analyzeNutritionLabelImage(bitmap, target.name)
+
+                var updatedProduct: RawShelfProduct? = null
+                rawProducts = rawProducts.map { item ->
+                    if (item.id == productId) {
+                        val merged = item.copy(
+                            sugarGPerPack = scanned.sugarGPerPack,
+                            proteinGPerPack = scanned.proteinGPerPack,
+                            caloriesKcalPerPack = scanned.caloriesKcalPerPack,
+                            isNutritionEstimated = false,
+                            isNutritionVerified = true,
+                            nutritionSource = NutritionSource.SCANNED_LABEL,
+                            nutritionDetails = scanned.details.copy(
+                                barcode = item.nutritionDetails.barcode
+                            )
+                        )
+                        updatedProduct = merged
+                        merged
+                    } else {
+                        item
+                    }
+                }
+
+                _uiState.update { state ->
+                    val currentScreen = state.screenState
+                    val nextScreen = if (currentScreen is ScanScreenState.Success) {
+                        val reEvaluated = ShelfMathEngine.evaluate(
+                            products = rawProducts,
+                            goal = state.selectedGoal,
+                            aiShelfSummary = aiSummary,
+                            duplicateMergedCount = lastDuplicateMergedCount,
+                            skippedObscuredCount = lastSkippedObscuredCount
+                        )
+                        currentScreen.copy(analysis = reEvaluated)
+                    } else {
+                        currentScreen
+                    }
+                    state.copy(
+                        screenState = nextScreen,
+                        isScanningNutritionLabel = false,
+                        nutritionScanError = null
+                    )
+                }
+
+                updatedProduct?.let(onVerified)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Nutrition label OCR failed", e)
+                _uiState.update {
+                    it.copy(
+                        isScanningNutritionLabel = false,
+                        nutritionScanError = mapFriendlyError(e)
+                    )
+                }
+            }
+        }
+    }
+
     fun saveProductEdit(
         productId: String,
         newPriceIdr: Double,
@@ -328,7 +442,7 @@ class RakLensViewModel(
                 )
                 // Re-calibrate BPOM nutrition automatically if user changed the net content size on edible products
                 if (edited.category.supportsNutrition) {
-                    com.example.domain.IndonesianProductCatalog.calibrate(edited)
+                    IndonesianProductCatalog.calibrate(edited, cachedCloudProfiles)
                 } else {
                     edited
                 }
@@ -361,6 +475,8 @@ class RakLensViewModel(
     fun resetToCapture() {
         activeAnalysisJob?.cancel()
         activeAnalysisJob = null
+        labelScanJob?.cancel()
+        labelScanJob = null
         rawProducts = emptyList()
         aiSummary = ""
         lastDuplicateMergedCount = 0
@@ -370,7 +486,10 @@ class RakLensViewModel(
             it.copy(
                 screenState = ScanScreenState.Idle,
                 selectedProductId = null,
-                editingProduct = null
+                editingProduct = null,
+                detailProductId = null,
+                isScanningNutritionLabel = false,
+                nutritionScanError = null
             )
         }
     }

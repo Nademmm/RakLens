@@ -2,11 +2,14 @@ package com.example.data
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.domain.IndonesianProductCatalog
 import com.example.domain.ShelfProductPostProcessor
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
 import com.example.model.GeminiShelfResponse
 import com.example.model.NetUnit
+import com.example.model.NutritionDetails
+import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
 import com.google.firebase.Firebase
@@ -22,16 +25,25 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
+import kotlin.math.roundToInt
 
 private const val TAG = "ShelfScannerRepo"
 private const val PRIMARY_TIMEOUT_MS = 35_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val RETRY_BACKOFF_MS = 1_200L
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
@@ -43,9 +55,26 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "rate limit",
     "too many requests",
     "deadline exceeded",
+    "timeout",
+    "timed out",
+    "connection abort",
+    "connection reset",
+    "broken pipe",
+    "socket",
+    "eof",
+    "internal error"
 )
 
-class ShelfScannerRepository {
+data class ScannedNutritionLabel(
+    val sugarGPerPack: Double,
+    val proteinGPerPack: Double,
+    val caloriesKcalPerPack: Double,
+    val details: NutritionDetails
+)
+
+class ShelfScannerRepository(
+    private val openFoodFactsClient: OpenFoodFactsClient = OpenFoodFactsClient()
+) {
 
     private val productItemSchema = Schema.obj(
         properties = mapOf(
@@ -131,8 +160,56 @@ class ShelfScannerRepository {
         )
     }
 
+    private val nutritionLabelSchema = Schema.obj(
+        properties = mapOf(
+            "label_readable" to Schema.boolean(description = "True ONLY if a real nutrition facts table (Informasi Nilai Gizi) is clearly readable in the photo"),
+            "serving_size_text" to Schema.string(description = "Exact serving size text read from label, e.g. '250 ml' or '20 g'", nullable = true),
+            "servings_per_pack" to Schema.double(description = "Exact number of servings per pack (Sajian per kemasan) read from label; default 1 if single-serve"),
+            "calories_per_serving" to Schema.double(description = "Energy in kcal per serving read from table"),
+            "sugar_g_per_serving" to Schema.double(description = "Sugar in grams per serving read from table"),
+            "protein_g_per_serving" to Schema.double(description = "Protein in grams per serving read from table"),
+            "fat_g_per_serving" to Schema.double(description = "Total fat in grams per serving, or null if not visible", nullable = true),
+            "saturated_fat_g_per_serving" to Schema.double(description = "Saturated fat in grams per serving, or null if not visible", nullable = true),
+            "carbs_g_per_serving" to Schema.double(description = "Total carbohydrate in grams per serving, or null if not visible", nullable = true),
+            "sodium_mg_per_serving" to Schema.double(description = "Sodium/Natrium in mg per serving, or null if not visible", nullable = true),
+            "fiber_g_per_serving" to Schema.double(description = "Dietary fiber in grams per serving, or null if not visible", nullable = true),
+            "ingredients_text" to Schema.string(description = "Exact Komposisi / Ingredients list text read from packaging, or null if not visible", nullable = true)
+        ),
+        optionalProperties = listOf(
+            "serving_size_text", "fat_g_per_serving", "saturated_fat_g_per_serving",
+            "carbs_g_per_serving", "sodium_mg_per_serving", "fiber_g_per_serving", "ingredients_text"
+        )
+    )
+
+    private val labelPrimaryModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                temperature = 0.0f
+                responseMimeType = "application/json"
+                responseSchema = nutritionLabelSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
+    private val labelFallbackModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                temperature = 0.0f
+                responseMimeType = "application/json"
+                responseSchema = nutritionLabelSchema
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+            }
+        )
+    }
+
     suspend fun analyzeShelfImage(
         bitmap: Bitmap,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList(),
         onStageText: (String) -> Unit
     ): GeminiShelfResponse {
         val optimizedBitmap = ImageUtils.compressForTransport(bitmap)
@@ -172,7 +249,7 @@ class ShelfScannerRepository {
             text(promptText)
         }
 
-        val jsonText = runWithFallback(onFallback = {
+        val baseResponse = runWithFallback(onFallback = {
             onStageText("Server utama sibuk, beralih ke model cepat...")
         }) { model ->
             onStageText("Mendeteksi semua produk unik di rak...")
@@ -194,21 +271,150 @@ class ShelfScannerRepository {
                     }
                 }
             }
-            buffer.toString()
+            val jsonText = buffer.toString()
+            if (jsonText.isBlank()) {
+                throw IOException("AI mengembalikan respons kosong.")
+            }
+            onStageText("Menyaring duplikat & menghitung per 100ml/g...")
+            parseResponse(jsonText, cloudProfiles)
+        }
+
+        // Tier 2 Waterfall: best-effort enrichment via Open Food Facts (capped to 4 items, max 3.8s).
+        // Wrapped in supervisorScope + try/catch so external API failures can NEVER break shelf analysis.
+        val unverifiedIds = baseResponse.products
+            .filter { it.category.supportsNutrition && !it.isNutritionVerified && it.netContentUnit != NetUnit.PCS }
+            .take(4)
+            .map { it.id }
+            .toSet()
+        if (unverifiedIds.isEmpty()) {
+            return baseResponse
+        }
+
+        onStageText("Memverifikasi komposisi via Open Food Facts...")
+        val enrichedProducts = try {
+            withTimeoutOrNull(3_800L) {
+                supervisorScope {
+                    baseResponse.products.map { product ->
+                        async {
+                            if (product.id in unverifiedIds) {
+                                try {
+                                    openFoodFactsClient.enrichProduct(product)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Skipping OFF lookup for '${product.name}': ${e.message}")
+                                    product
+                                }
+                            } else {
+                                product
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } ?: baseResponse.products
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Open Food Facts enrichment batch skipped: ${e.message}")
+            baseResponse.products
+        }
+
+        return baseResponse.copy(products = enrichedProducts)
+    }
+
+    suspend fun analyzeNutritionLabelImage(
+        bitmap: Bitmap,
+        productName: String
+    ): ScannedNutritionLabel {
+        val optimized = ImageUtils.compressForTransport(bitmap)
+        val prompt = """
+            Kamu adalah pembaca OCR label Informasi Nilai Gizi (BPOM Indonesia) yang sangat teliti.
+            Baca tabel Informasi Nilai Gizi dan daftar Komposisi (jika terlihat) dari foto kemasan produk "$productName".
+
+            ATURAN KETAT:
+            1. Jika TIDAK ada tabel Informasi Nilai Gizi yang terbaca jelas pada foto ini, wajib set 'label_readable': false dan JANGAN mengarang angka.
+            2. Baca angka PERSIS seperti yang tertulis per 1 sajian ('Takaran Saji'), lalu baca 'Sajian per Kemasan' ke 'servings_per_pack' (isi 1 jika kemasan sekali minum/makan).
+            3. Untuk field yang tidak tercantum di tabel (mis. serat atau lemak jenuh), isi null.
+            4. Salin daftar 'Komposisi' apa adanya dalam Bahasa Indonesia jika terlihat di foto, jika tidak terlihat isi null.
+            5. Kembalikan JSON sesuai skema tanpa teks tambahan.
+        """.trimIndent()
+
+        val input = content {
+            image(optimized)
+            text(prompt)
+        }
+
+        val jsonText = runWithModelPair(labelPrimaryModel, labelFallbackModel) { model ->
+            val response = model.generateContent(input)
+            response.text.orEmpty()
         }
 
         if (jsonText.isBlank()) {
-            throw IllegalStateException("AI mengembalikan respons kosong. Silakan foto ulang rak dengan pencahayaan lebih jelas.")
+            throw IllegalStateException("Gagal membaca foto tabel gizi. Pastikan pencahayaan cukup terang dan teks tidak buram.")
         }
 
-        onStageText("Menyaring duplikat & menghitung per 100ml/g...")
-        return parseResponse(jsonText)
+        val root = JSONObject(extractJsonObject(jsonText))
+        if (!root.optBoolean("label_readable", false)) {
+            throw IllegalStateException("Tabel Informasi Nilai Gizi tidak terbaca jelas di foto. Arahkan kamera lebih dekat dan fokus ke tabel gizi di belakang kemasan.")
+        }
+
+        val servings = root.optDouble("servings_per_pack", 1.0).let {
+            if (it.isFinite() && it > 0.0) it.coerceIn(0.5, 50.0) else 1.0
+        }
+        fun scale1(key: String): Double? {
+            if (!root.has(key) || root.isNull(key)) return null
+            val v = root.optDouble(key, Double.NaN)
+            if (!v.isFinite() || v < 0.0) return null
+            return ((v * servings) * 10.0).roundToInt() / 10.0
+        }
+        fun scale0(key: String): Double? {
+            if (!root.has(key) || root.isNull(key)) return null
+            val v = root.optDouble(key, Double.NaN)
+            if (!v.isFinite() || v < 0.0) return null
+            return (v * servings).roundToInt().toDouble()
+        }
+
+        val sugarPack = scale1("sugar_g_per_serving") ?: 0.0
+        val proteinPack = scale1("protein_g_per_serving") ?: 0.0
+        val kcalPack = scale0("calories_per_serving") ?: 0.0
+
+        val servingSizeText = if (root.isNull("serving_size_text")) null
+            else root.optString("serving_size_text").trim().takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        val ingredientsText = if (root.isNull("ingredients_text")) null
+            else root.optString("ingredients_text").trim().takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }?.take(1200)
+
+        return ScannedNutritionLabel(
+            sugarGPerPack = sugarPack,
+            proteinGPerPack = proteinPack,
+            caloriesKcalPerPack = kcalPack,
+            details = NutritionDetails(
+                fatGPerPack = scale1("fat_g_per_serving"),
+                saturatedFatGPerPack = scale1("saturated_fat_g_per_serving"),
+                carbsGPerPack = scale1("carbs_g_per_serving"),
+                sodiumMgPerPack = scale0("sodium_mg_per_serving"),
+                fiberGPerPack = scale1("fiber_g_per_serving"),
+                servingSizeText = servingSizeText,
+                servingsPerPack = ((servings * 10.0).roundToInt() / 10.0),
+                ingredientsText = ingredientsText,
+                sourceNote = "Diverifikasi langsung dari foto tabel Informasi Nilai Gizi kemasan"
+            )
+        )
     }
 
-    internal fun parseResponse(jsonString: String): GeminiShelfResponse {
+    internal fun parseResponse(
+        jsonString: String,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
+    ): GeminiShelfResponse {
         Log.d(TAG, "Gemini JSON response (${jsonString.length} chars)")
         val cleaned = extractJsonObject(jsonString)
-        val root = JSONObject(cleaned)
+        val root = try {
+            JSONObject(cleaned)
+        } catch (e: JSONException) {
+            val repaired = repairTruncatedShelfJson(cleaned)
+                ?: throw e
+            Log.w(TAG, "Recovered truncated shelf JSON (${cleaned.length} -> ${repaired.length} chars)")
+            JSONObject(repaired)
+        }
         val summary = root.optString(
             "shelf_summary",
             "Tidak ada produk kemasan yang terdeteksi secara jelas pada foto ini."
@@ -338,7 +544,8 @@ class ShelfScannerRepository {
         // and duplicate-facing deduplication before returning to ViewModel.
         val processed = ShelfProductPostProcessor.process(
             rawProducts = rawItems,
-            reportedSkippedObscured = reportedSkipped
+            reportedSkippedObscured = reportedSkipped,
+            cloudProfiles = cloudProfiles
         )
 
         Log.d(
@@ -384,27 +591,91 @@ class ShelfScannerRepository {
         return "${rawId}_$suffix"
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
+    /**
+     * Best-effort recovery when a dense shelf response gets cut off mid-object at the end of a stream.
+     * Finds the last completely closed product item inside the "products" array and closes the JSON cleanly.
+     */
+    internal fun repairTruncatedShelfJson(raw: String): String? {
+        val productsIdx = raw.indexOf("\"products\"")
+        if (productsIdx < 0) return null
+        val arrayStart = raw.indexOf('[', productsIdx)
+        if (arrayStart < 0) return null
+
+        var inString = false
+        var escaped = false
+        var depth = 0
+        var lastCompleteItemEnd = -1
+
+        for (i in (arrayStart + 1) until raw.length) {
+            val ch = raw[i]
+            if (escaped) {
+                escaped = false
+                continue
             }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+            if (ch == '\\' && inString) {
+                escaped = true
+                continue
+            }
+            if (ch == '"') {
+                inString = !inString
+                continue
+            }
+            if (inString) continue
+
+            when (ch) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        lastCompleteItemEnd = i
+                    }
+                }
+            }
         }
-        return false
+
+        if (lastCompleteItemEnd <= arrayStart) return null
+        val candidate = raw.substring(0, lastCompleteItemEnd + 1) + "]}"
+        return try {
+            JSONObject(candidate)
+            candidate
+        } catch (_: JSONException) {
+            null
+        }
+    }
+
+    internal fun isTransientAiFailure(e: Exception): Boolean {
+        val chain = generateSequence<Throwable>(e) { it.cause }.toList()
+        // Never silently retry permanent auth/App Check/bad-request failures
+        val hasPermanentAuthFailure = chain.any { t ->
+            val msg = t.message.orEmpty().lowercase()
+            "app check" in msg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)
+        }
+        if (hasPermanentAuthFailure) return false
+
+        return chain.any { t ->
+            t is RequestTimeoutException ||
+                t is QuotaExceededException ||
+                t is IOException ||
+                t is JSONException ||
+                t is ServerException ||
+                TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(t.message.orEmpty()) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in t.message.orEmpty().lowercase() }
+        }
     }
 
     private suspend fun <T> runWithFallback(
         onFallback: () -> Unit,
         block: suspend (GenerativeModel) -> T
+    ): T = runWithModelPair(primaryModel, fallbackModel, onFallback, block)
+
+    private suspend fun <T> runWithModelPair(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        onFallback: () -> Unit = {},
+        block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
@@ -414,9 +685,21 @@ class ShelfScannerRepository {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+            Log.w(TAG, "Primary model hit transient error (${e.javaClass.simpleName}); falling back", e)
         }
+
         onFallback()
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        try {
+            return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Fallback model hit transient error; retrying once after ${RETRY_BACKOFF_MS}ms", e)
+            delay(RETRY_BACKOFF_MS)
+            return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        }
     }
 }

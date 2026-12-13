@@ -170,3 +170,174 @@ test("Owner can create, list, toggle purchased, and delete favorites; rejects cr
   );
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("favorites").doc("fav_1").delete());
 });
+
+function validNutritionSubmissionPayload(uid, now) {
+  return {
+    userId: uid,
+    productName: "Ultra Milk Full Cream 1000ml",
+    brand: "Ultrajaya",
+    netContentValue: 1000,
+    netContentUnit: "ml",
+    sugarGPerPack: 48,
+    proteinGPerPack: 32,
+    caloriesKcalPerPack: 600,
+    fatGPerPack: 32,
+    carbsGPerPack: 48,
+    sodiumMgPerPack: 400,
+    ingredientsText: "Susu sapi segar",
+    servingInfo: "4 sajian per kemasan (250ml)",
+    createdAt: now,
+  };
+}
+
+test("Product catalog allows public get and list for unauthenticated and authenticated users, denies all client writes", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("product_catalog").doc("sku_ultramilk_1000ml").set({
+      productName: "Ultra Milk Full Cream 1000ml",
+      brand: "Ultrajaya",
+      netContentValue: 1000,
+      netContentUnit: "ml",
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // Guest (unauthenticated) and authenticated reads succeed
+  await assertSucceeds(unauthDb.collection("product_catalog").doc("sku_ultramilk_1000ml").get());
+  await assertSucceeds(unauthDb.collection("product_catalog").get());
+  await assertSucceeds(aliceDb.collection("product_catalog").doc("sku_ultramilk_1000ml").get());
+  await assertSucceeds(aliceDb.collection("product_catalog").get());
+
+  // Invalid skuId on get is rejected
+  await assertFails(unauthDb.collection("product_catalog").doc("bad sku!").get());
+
+  // Unauthenticated client writes (create, update, delete) are denied
+  await assertFails(
+    unauthDb.collection("product_catalog").doc("sku_new_unauth").set({ productName: "Fake" })
+  );
+  await assertFails(
+    unauthDb.collection("product_catalog").doc("sku_ultramilk_1000ml").update({ productName: "Tampered" })
+  );
+  await assertFails(
+    unauthDb.collection("product_catalog").doc("sku_ultramilk_1000ml").delete()
+  );
+
+  // Authenticated client writes (create, update, delete) are denied
+  await assertFails(
+    aliceDb.collection("product_catalog").doc("sku_new_auth").set({ productName: "Fake" })
+  );
+  await assertFails(
+    aliceDb.collection("product_catalog").doc("sku_ultramilk_1000ml").update({ productName: "Tampered" })
+  );
+  await assertFails(
+    aliceDb.collection("product_catalog").doc("sku_ultramilk_1000ml").delete()
+  );
+});
+
+test("Owner can create, get, list, and delete nutrition_submissions; denies unauth, cross-user, updates, and invalid/extra fields", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  const aliceSubs = aliceDb.collection("users").doc(ALICE_UID).collection("nutrition_submissions");
+
+  // Unauthenticated user cannot list, get, or create
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("nutrition_submissions").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("nutrition_submissions").doc("sub_1").set(
+      validNutritionSubmissionPayload(ALICE_UID, created)
+    )
+  );
+
+  // Owner can create, get, and list valid submission
+  await assertSucceeds(aliceSubs.doc("sub_1").set(validNutritionSubmissionPayload(ALICE_UID, created)));
+  await assertSucceeds(aliceSubs.doc("sub_1").get());
+  await assertSucceeds(aliceSubs.orderBy("createdAt", "desc").get());
+
+  // Unauthenticated user cannot get, update, or delete existing submission
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("nutrition_submissions").doc("sub_1").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("nutrition_submissions").doc("sub_1").delete()
+  );
+
+  // Other user (Bob) cannot list, get, create, update, or delete Alice's submissions
+  const bobAliceSubs = bobDb.collection("users").doc(ALICE_UID).collection("nutrition_submissions");
+  await assertFails(bobAliceSubs.get());
+  await assertFails(bobAliceSubs.doc("sub_1").get());
+  await assertFails(bobAliceSubs.doc("sub_bob").set(validNutritionSubmissionPayload(ALICE_UID, created)));
+  await assertFails(bobAliceSubs.doc("sub_1").update({ brand: "Hacked" }));
+  await assertFails(bobAliceSubs.doc("sub_1").delete());
+
+  // Owner is denied update (submissions are immutable after creation)
+  await assertFails(aliceSubs.doc("sub_1").update({ brand: "Edited Brand" }));
+
+  // Reject extra/ghost fields
+  await assertFails(
+    aliceSubs.doc("sub_extra").set({
+      ...validNutritionSubmissionPayload(ALICE_UID, created),
+      verified: true,
+    })
+  );
+
+  // Reject missing required field
+  const missingField = validNutritionSubmissionPayload(ALICE_UID, created);
+  delete missingField.servingInfo;
+  await assertFails(aliceSubs.doc("sub_missing").set(missingField));
+
+  // Reject mismatched userId
+  await assertFails(
+    aliceSubs.doc("sub_wrong_uid").set(validNutritionSubmissionPayload(BOB_UID, created))
+  );
+
+  // Reject invalid field values and bounds
+  await assertFails(
+    aliceSubs.doc("sub_empty_name").set({
+      ...validNutritionSubmissionPayload(ALICE_UID, created),
+      productName: "",
+    })
+  );
+  await assertFails(
+    aliceSubs.doc("sub_bad_unit").set({
+      ...validNutritionSubmissionPayload(ALICE_UID, created),
+      netContentUnit: "kg",
+    })
+  );
+  await assertFails(
+    aliceSubs.doc("sub_zero_net").set({
+      ...validNutritionSubmissionPayload(ALICE_UID, created),
+      netContentValue: 0,
+    })
+  );
+  await assertFails(
+    aliceSubs.doc("sub_neg_sugar").set({
+      ...validNutritionSubmissionPayload(ALICE_UID, created),
+      sugarGPerPack: -1,
+    })
+  );
+  await assertFails(
+    aliceSubs.doc("sub_high_sodium").set({
+      ...validNutritionSubmissionPayload(ALICE_UID, created),
+      sodiumMgPerPack: 100001,
+    })
+  );
+  await assertFails(
+    aliceSubs.doc("sub_long_ingredients").set({
+      ...validNutritionSubmissionPayload(ALICE_UID, created),
+      ingredientsText: "a".repeat(1201),
+    })
+  );
+  await assertFails(
+    aliceSubs.doc("sub_future_ts").set(
+      validNutritionSubmissionPayload(ALICE_UID, new Date(Date.now() + 60000))
+    )
+  );
+
+  // Owner can delete their own submission
+  await assertSucceeds(aliceSubs.doc("sub_1").delete());
+});

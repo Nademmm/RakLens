@@ -59,6 +59,31 @@ data class BoundingBox(
     val widthFraction: Float get() = (safeXmax - safeXmin) / 1000f
 }
 
+enum class NutritionSource(val displayLabel: String) {
+    CLOUD_CATALOG("Katalog Resmi BPOM"),
+    OPEN_FOOD_FACTS("Open Food Facts"),
+    SCANNED_LABEL("Foto Tabel Gizi"),
+    AI_ESTIMATE("Estimasi AI"),
+    NOT_APPLICABLE("Tidak Berlaku")
+}
+
+data class NutritionDetails(
+    val fatGPerPack: Double? = null,
+    val saturatedFatGPerPack: Double? = null,
+    val carbsGPerPack: Double? = null,
+    val sodiumMgPerPack: Double? = null,
+    val fiberGPerPack: Double? = null,
+    val servingSizeText: String? = null,
+    val servingsPerPack: Double? = null,
+    val ingredientsText: String? = null,
+    val barcode: String? = null,
+    val sourceNote: String? = null
+) {
+    val hasExtendedMacros: Boolean
+        get() = fatGPerPack != null || saturatedFatGPerPack != null ||
+            carbsGPerPack != null || sodiumMgPerPack != null || fiberGPerPack != null
+}
+
 enum class ProductCategory(
     val displayLabel: String,
     val supportsNutrition: Boolean
@@ -108,7 +133,9 @@ data class RawShelfProduct(
     val facingCount: Int = 1,
     val isNutritionVerified: Boolean = false,
     val confidence: DetectionConfidence = DetectionConfidence.HIGH,
-    val category: ProductCategory = ProductCategory.FOOD_BEVERAGE
+    val category: ProductCategory = ProductCategory.FOOD_BEVERAGE,
+    val nutritionSource: NutritionSource = NutritionSource.AI_ESTIMATE,
+    val nutritionDetails: NutritionDetails = NutritionDetails()
 )
 
 data class GeminiShelfResponse(

@@ -23,6 +23,8 @@ import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
 import com.example.model.FavoriteProductEntity
 import com.example.model.NetUnit
+import com.example.model.NutritionDetails
+import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
@@ -34,6 +36,7 @@ import com.example.ui.components.EditProductSheet
 import com.example.ui.components.FavoritesTabScreen
 import com.example.ui.components.HeroVerdictCard
 import com.example.ui.components.HistoryTabScreen
+import com.example.ui.components.ProductDetailContent
 import com.example.ui.components.RankedProductCard
 import com.example.ui.components.SpatialShelfViewer
 import com.example.ui.components.TopControlBar
@@ -155,6 +158,7 @@ class RakLensUiVerificationTest {
         var viewMode = ComparisonViewMode.CARDS
         var savedHistory = false
         var editedProductId: String? = null
+        var detailProductId: String? = null
         var favToggledId: String? = null
 
         composeRule.setContent {
@@ -184,6 +188,7 @@ class RakLensUiVerificationTest {
                         isSelected = true,
                         onClick = { selectedId = "p1" },
                         onEditClick = { editedProductId = it.id },
+                        onDetailClick = { detailProductId = it.id },
                         isFavorite = false,
                         onToggleFavorite = { favToggledId = it.product.id }
                     )
@@ -208,6 +213,9 @@ class RakLensUiVerificationTest {
 
         composeRule.onNodeWithTag("edit_button_p1").performScrollTo().performClick()
         assertEquals("p1", editedProductId)
+
+        composeRule.onNodeWithTag("detail_button_p1").performScrollTo().performClick()
+        assertEquals("p1", detailProductId)
     }
 
     @Test
@@ -394,5 +402,108 @@ class RakLensUiVerificationTest {
         composeRule.onNodeWithTag("non_food_notice_banner").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Non-Makanan").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Tidak berlaku").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun productDetailContent_showsVerifiedBpomFactsIngredientsAndOcrTriggersInDarkMode() {
+        val verifiedProduct = sampleProduct().copy(
+            brand = "Ultra Milk",
+            isNutritionVerified = true,
+            isNutritionEstimated = false,
+            nutritionSource = NutritionSource.CLOUD_CATALOG,
+            nutritionDetails = NutritionDetails(
+                fatGPerPack = 32.0,
+                saturatedFatGPerPack = 20.0,
+                carbsGPerPack = 48.0,
+                sodiumMgPerPack = 400.0,
+                servingSizeText = "250 ml",
+                servingsPerPack = 4.0,
+                ingredientsText = "Susu Sapi Segar (100%).",
+                barcode = "8998009010200",
+                sourceNote = "Katalog BPOM Resmi Indonesia"
+            )
+        )
+        val analysis = ShelfMathEngine.evaluate(
+            products = listOf(verifiedProduct),
+            goal = ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = "Ringkas."
+        )
+        var cameraTargetId: String? = null
+        var galleryTargetId: String? = null
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = true) {
+                ProductDetailContent(
+                    item = analysis.rankedProducts.first(),
+                    analysis = analysis,
+                    isFavorite = false,
+                    isScanningNutritionLabel = false,
+                    nutritionScanError = null,
+                    onDismiss = {},
+                    onEditClick = {},
+                    onToggleFavorite = {},
+                    onScanNutritionCamera = { cameraTargetId = it },
+                    onScanNutritionGallery = { galleryTargetId = it },
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("nutrition_source_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Sumber Data: Katalog Resmi BPOM").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("nutrition_facts_table").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Lemak Total").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Natrium (Garam)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Susu Sapi Segar (100%).").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("scan_nutrition_camera_button").performScrollTo().performClick()
+        assertEquals("p1", cameraTargetId)
+
+        composeRule.onNodeWithTag("scan_nutrition_gallery_button").performScrollTo().performClick()
+        assertEquals("p1", galleryTargetId)
+    }
+
+    @Test
+    fun productDetailContent_showsHonestNonFoodNoticeWithoutNutritionTable() {
+        val soap = sampleProduct().copy(
+            id = "nf_soap",
+            brand = "Lifebuoy",
+            name = "Lifebuoy Sabun Cair 450ml",
+            netContentValue = 450.0,
+            sugarGPerPack = 0.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 0.0,
+            isNutritionEstimated = false,
+            isNutritionVerified = false,
+            category = ProductCategory.NON_FOOD,
+            nutritionSource = NutritionSource.NOT_APPLICABLE
+        )
+        val analysis = ShelfMathEngine.evaluate(
+            products = listOf(soap),
+            goal = ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = "Non-makanan."
+        )
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                ProductDetailContent(
+                    item = analysis.rankedProducts.first(),
+                    analysis = analysis,
+                    isFavorite = false,
+                    isScanningNutritionLabel = false,
+                    nutritionScanError = null,
+                    onDismiss = {},
+                    onEditClick = {},
+                    onToggleFavorite = {},
+                    onScanNutritionCamera = {},
+                    onScanNutritionGallery = {},
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("non_food_detail_notice").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("nutrition_facts_table").assertDoesNotExist()
+        composeRule.onNodeWithTag("scan_nutrition_camera_button").assertDoesNotExist()
     }
 }

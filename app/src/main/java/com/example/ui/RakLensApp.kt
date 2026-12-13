@@ -78,6 +78,7 @@ import com.example.R
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.ImageUtils
+import com.example.data.ProductCatalogRepository
 import com.example.data.ShelfCloudRepository
 import com.example.model.ComparisonViewMode
 import com.example.ui.auth.AuthScreen
@@ -88,6 +89,7 @@ import com.example.ui.components.EditProductSheet
 import com.example.ui.components.FavoritesTabScreen
 import com.example.ui.components.HeroVerdictCard
 import com.example.ui.components.HistoryTabScreen
+import com.example.ui.components.ProductDetailSheet
 import com.example.ui.components.RankedProductCard
 import com.example.ui.components.ScanErrorView
 import com.example.ui.components.SpatialShelfViewer
@@ -159,8 +161,16 @@ private fun RakLensMainShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val sessionKey = user?.uid ?: "guest"
     val cloudRepository = remember(sessionKey, context) { ShelfCloudRepository(context) }
+    val catalogRepository = remember(context) { ProductCatalogRepository(context) }
 
-    val scannerViewModel: RakLensViewModel = viewModel(key = "scanner_$sessionKey")
+    val scannerViewModel: RakLensViewModel = viewModel(
+        key = "scanner_$sessionKey",
+        factory = viewModelFactory {
+            initializer {
+                RakLensViewModel(catalogRepository = catalogRepository)
+            }
+        }
+    )
     val cloudViewModel: CloudHistoryViewModel = viewModel(
         key = "cloud_$sessionKey",
         factory = viewModelFactory {
@@ -199,6 +209,7 @@ private fun RakLensMainShell(
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var awaitingCameraReturn by rememberSaveable { mutableStateOf(false) }
+    var pendingNutritionProductId by rememberSaveable { mutableStateOf<String?>(null) }
     var permissionWarning by remember { mutableStateOf<String?>(null) }
     val rationaleText = stringResource(R.string.camera_permission_rationale)
 
@@ -206,11 +217,35 @@ private fun RakLensMainShell(
     val cameraCaptureContract = remember { ActivityResultContracts.StartActivityForResult() }
     val cameraPermissionContract = remember { ActivityResultContracts.RequestPermission() }
 
+    fun dispatchCapturedImage(capturedUri: Uri) {
+        val targetNutritionProductId = pendingNutritionProductId
+        pendingNutritionProductId = null
+        permissionWarning = null
+        if (targetNutritionProductId != null) {
+            scannerViewModel.scanNutritionLabelUri(
+                context = context,
+                productId = targetNutritionProductId,
+                uri = capturedUri
+            ) { verifiedProduct ->
+                scope.launch {
+                    if (user != null) {
+                        cloudRepository.saveNutritionSubmission(verifiedProduct)
+                    }
+                    snackbarHostState.showSnackbar("Tabel gizi berhasil diverifikasi dari foto kemasan.")
+                }
+            }
+        } else {
+            selectedTab = RakLensTab.SCAN
+            scannerViewModel.analyzeImageUri(context, capturedUri)
+        }
+    }
+
     fun consumeCameraResult(source: String, resultCode: Int?, resultData: Intent?) {
         val uriString = pendingCameraUriString
         val filePath = pendingCameraFilePath
         if (uriString == null && filePath == null && resultData?.data == null) {
             awaitingCameraReturn = false
+            pendingNutritionProductId = null
             return
         }
 
@@ -233,11 +268,12 @@ private fun RakLensMainShell(
         pendingCameraFilePath = null
 
         if (capturedUri != null) {
-            permissionWarning = null
-            selectedTab = RakLensTab.SCAN
-            scannerViewModel.analyzeImageUri(context, capturedUri)
-        } else if (outputFile != null && outputFile.exists() && outputFile.length() == 0L) {
-            outputFile.delete()
+            dispatchCapturedImage(capturedUri)
+        } else {
+            pendingNutritionProductId = null
+            if (outputFile != null && outputFile.exists() && outputFile.length() == 0L) {
+                outputFile.delete()
+            }
         }
     }
 
@@ -268,9 +304,9 @@ private fun RakLensMainShell(
     ) { uri ->
         Log.d("RakLensCamera", "photoPickerLauncher result uri=$uri")
         if (uri != null) {
-            permissionWarning = null
-            selectedTab = RakLensTab.SCAN
-            scannerViewModel.analyzeImageUri(context, uri)
+            dispatchCapturedImage(uri)
+        } else {
+            pendingNutritionProductId = null
         }
     }
 
@@ -319,6 +355,7 @@ private fun RakLensMainShell(
             awaitingCameraReturn = false
             pendingCameraUriString = null
             pendingCameraFilePath = null
+            pendingNutritionProductId = null
             if (outputFile.exists()) outputFile.delete()
             permissionWarning = "Aplikasi kamera tidak ditemukan di perangkat ini. Kamu tetap bisa unggah foto dari galeri."
         }
@@ -331,11 +368,13 @@ private fun RakLensMainShell(
             permissionWarning = null
             launchCameraCapture()
         } else {
+            pendingNutritionProductId = null
             permissionWarning = rationaleText
         }
     }
 
     fun handleOpenCamera() {
+        pendingNutritionProductId = null
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
@@ -348,6 +387,27 @@ private fun RakLensMainShell(
     }
 
     fun handleUploadPhoto() {
+        pendingNutritionProductId = null
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    fun handleScanNutritionCamera(productId: String) {
+        pendingNutritionProductId = productId
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun handleScanNutritionGallery(productId: String) {
+        pendingNutritionProductId = productId
         photoPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
@@ -654,6 +714,9 @@ private fun RakLensMainShell(
                                                     isSelected = item.product.id == uiState.selectedProductId,
                                                     onClick = { scannerViewModel.selectProduct(item.product.id) },
                                                     onEditClick = scannerViewModel::openEditor,
+                                                    onDetailClick = { product ->
+                                                        scannerViewModel.openProductDetail(product.id)
+                                                    },
                                                     isFavorite = isFav,
                                                     onToggleFavorite = { ranked ->
                                                         if (user != null) {
@@ -670,7 +733,10 @@ private fun RakLensMainShell(
                                                     analysis = analysis,
                                                     selectedProductId = uiState.selectedProductId,
                                                     onSelectProduct = { id -> scannerViewModel.selectProduct(id) },
-                                                    onEditClick = scannerViewModel::openEditor
+                                                    onEditClick = scannerViewModel::openEditor,
+                                                    onDetailClick = { product ->
+                                                        scannerViewModel.openProductDetail(product.id)
+                                                    }
                                                 )
                                             }
                                         }
@@ -756,6 +822,9 @@ private fun RakLensMainShell(
                                                     }
                                                 },
                                                 onEditClick = scannerViewModel::openEditor,
+                                                onDetailClick = { product ->
+                                                    scannerViewModel.openProductDetail(product.id)
+                                                },
                                                 isFavorite = isFav,
                                                 onToggleFavorite = { ranked ->
                                                         if (user != null) {
@@ -772,7 +841,10 @@ private fun RakLensMainShell(
                                                 analysis = analysis,
                                                 selectedProductId = uiState.selectedProductId,
                                                 onSelectProduct = { id -> scannerViewModel.selectProduct(id) },
-                                                onEditClick = scannerViewModel::openEditor
+                                                onEditClick = scannerViewModel::openEditor,
+                                                onDetailClick = { product ->
+                                                    scannerViewModel.openProductDetail(product.id)
+                                                }
                                             )
                                         }
                                     }
@@ -795,6 +867,33 @@ private fun RakLensMainShell(
             product = editingItem,
             onDismiss = scannerViewModel::dismissEditor,
             onSave = scannerViewModel::saveProductEdit
+        )
+    }
+
+    val detailProductId = uiState.detailProductId
+    val successScreen = uiState.screenState as? ScanScreenState.Success
+    val detailRankedItem = if (detailProductId != null && successScreen != null) {
+        successScreen.analysis.rankedProducts.firstOrNull { it.product.id == detailProductId }
+    } else null
+    if (detailRankedItem != null && successScreen != null) {
+        val isFav = detailRankedItem.product.name.trim().lowercase() in favoriteNames
+        ProductDetailSheet(
+            item = detailRankedItem,
+            analysis = successScreen.analysis,
+            isFavorite = isFav,
+            isScanningNutritionLabel = uiState.isScanningNutritionLabel,
+            nutritionScanError = uiState.nutritionScanError,
+            onDismiss = scannerViewModel::dismissProductDetail,
+            onEditClick = scannerViewModel::openEditor,
+            onToggleFavorite = { ranked ->
+                if (user != null) {
+                    cloudViewModel.toggleFavoriteProduct(ranked)
+                } else {
+                    promptSignInForCloud("menyimpan favorit")
+                }
+            },
+            onScanNutritionCamera = ::handleScanNutritionCamera,
+            onScanNutritionGallery = ::handleScanNutritionGallery
         )
     }
 }

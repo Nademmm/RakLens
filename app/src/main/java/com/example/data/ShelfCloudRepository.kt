@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.model.FavoriteProductEntity
 import com.example.model.RankedProduct
+import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
 import com.example.model.ShelfAnalysisResult
 import com.google.firebase.Firebase
@@ -279,6 +280,50 @@ class ShelfCloudRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveNutritionSubmission(product: RawShelfProduct): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        var docPath = "users/$uid/nutrition_submissions"
+        return try {
+            val docRef = db.collection("users")
+                .document(uid)
+                .collection("nutrition_submissions")
+                .document()
+            docPath = docRef.path
+
+            val servingInfo = buildString {
+                product.nutritionDetails.servingSizeText?.let { append(it) }
+                product.nutritionDetails.servingsPerPack?.let {
+                    if (isNotEmpty()) append(" • ")
+                    append("${it}x sajian")
+                }
+            }.take(120)
+
+            val payload = mapOf(
+                "userId" to uid,
+                "productName" to product.name.trim().ifBlank { "Produk" }.take(140),
+                "brand" to product.brand.trim().take(100),
+                "netContentValue" to product.netContentValue.safeBounded(1.0, 1_000_000.0),
+                "netContentUnit" to normalizeUnit(product.netContentUnit.symbol),
+                "sugarGPerPack" to product.sugarGPerPack.safeBounded(0.0, 10_000.0),
+                "proteinGPerPack" to product.proteinGPerPack.safeBounded(0.0, 10_000.0),
+                "caloriesKcalPerPack" to product.caloriesKcalPerPack.safeBounded(0.0, 50_000.0),
+                "fatGPerPack" to (product.nutritionDetails.fatGPerPack ?: 0.0).safeBounded(0.0, 10_000.0),
+                "carbsGPerPack" to (product.nutritionDetails.carbsGPerPack ?: 0.0).safeBounded(0.0, 10_000.0),
+                "sodiumMgPerPack" to (product.nutritionDetails.sodiumMgPerPack ?: 0.0).safeBounded(0.0, 100_000.0),
+                "ingredientsText" to product.nutritionDetails.ingredientsText.orEmpty().trim().take(1200),
+                "servingInfo" to servingInfo,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }

@@ -22,8 +22,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.ShelfMathEngine
 import com.example.model.ComparisonViewMode
+import com.example.model.NutritionSource
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
@@ -77,7 +80,7 @@ fun ComparisonSectionHeader(
                 color = colors.inkPrimary
             )
             Text(
-                text = "Ketuk kartu untuk sorot di foto, atau edit harga/isi",
+                text = "Ketuk kartu untuk sorot di foto, atau buka Detail Gizi",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
@@ -155,6 +158,7 @@ fun RankedProductCard(
     isSelected: Boolean,
     onClick: () -> Unit,
     onEditClick: (RawShelfProduct) -> Unit,
+    onDetailClick: (RawShelfProduct) -> Unit = {},
     isFavorite: Boolean = false,
     onToggleFavorite: ((RankedProduct) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -377,20 +381,42 @@ fun RankedProductCard(
                         borderColor = colors.emeraldAccent.copy(alpha = 0.35f)
                     )
                 }
-                if (supportsNutrition && item.product.isNutritionVerified) {
-                    BadgePill(
-                        text = "Gizi terverifikasi",
-                        bgColor = colors.cobaltBg,
-                        textColor = colors.cobaltText,
-                        borderColor = colors.cobaltAccent.copy(alpha = 0.35f)
-                    )
-                } else if (supportsNutrition && item.product.isNutritionEstimated) {
-                    BadgePill(
-                        text = "Estimasi gizi",
-                        bgColor = colors.surfaceMuted,
-                        textColor = colors.inkSecondary,
-                        borderColor = colors.borderHairline
-                    )
+                if (supportsNutrition) {
+                    when (item.product.nutritionSource) {
+                        NutritionSource.CLOUD_CATALOG -> {
+                            BadgePill(
+                                text = "BPOM terverifikasi",
+                                bgColor = colors.cobaltBg,
+                                textColor = colors.cobaltText,
+                                borderColor = colors.cobaltAccent.copy(alpha = 0.35f)
+                            )
+                        }
+                        NutritionSource.SCANNED_LABEL -> {
+                            BadgePill(
+                                text = "Label gizi difoto",
+                                bgColor = colors.emeraldBg,
+                                textColor = colors.emeraldText,
+                                borderColor = colors.emeraldAccent.copy(alpha = 0.35f)
+                            )
+                        }
+                        NutritionSource.OPEN_FOOD_FACTS -> {
+                            BadgePill(
+                                text = "Open Food Facts",
+                                bgColor = colors.cobaltBg,
+                                textColor = colors.cobaltText,
+                                borderColor = colors.cobaltAccent.copy(alpha = 0.35f)
+                            )
+                        }
+                        NutritionSource.AI_ESTIMATE -> {
+                            BadgePill(
+                                text = "Estimasi gizi",
+                                bgColor = colors.surfaceMuted,
+                                textColor = colors.inkSecondary,
+                                borderColor = colors.borderHairline
+                            )
+                        }
+                        NutritionSource.NOT_APPLICABLE -> Unit
+                    }
                 }
                 if (item.product.facingCount > 1) {
                     BadgePill(
@@ -482,6 +508,55 @@ fun RankedProductCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val detailLabel = if (supportsNutrition) {
+                "Lihat Detail Gizi & Komposisi"
+            } else {
+                "Lihat Detail Produk & Harga"
+            }
+            Surface(
+                onClick = { onDetailClick(item.product) },
+                shape = RoundedCornerShape(8.dp),
+                color = colors.surfaceSubtle,
+                border = BorderStroke(1.dp, colors.borderHairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .testTag("detail_button_${item.product.id}")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = colors.cobaltText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = detailLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.cobaltText
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.cobaltText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -583,6 +658,7 @@ fun CompactComparisonTable(
     selectedProductId: String?,
     onSelectProduct: (String) -> Unit,
     onEditClick: (RawShelfProduct) -> Unit,
+    onDetailClick: (RawShelfProduct) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -611,6 +687,7 @@ fun CompactComparisonTable(
                 TableCell("Gula", 58.dp, isHeader = true, alignEnd = true)
                 TableCell("Prot", 58.dp, isHeader = true, alignEnd = true)
                 TableCell("Kal", 56.dp, isHeader = true, alignEnd = true)
+                TableCell("Detail", 52.dp, isHeader = true, alignEnd = true)
                 TableCell("Edit", 52.dp, isHeader = true, alignEnd = true)
             }
 
@@ -692,6 +769,24 @@ fun CompactComparisonTable(
                         isTabular = true,
                         color = if (!rowSupportsNutrition) colors.inkMuted else colors.inkPrimary
                     )
+                    Box(
+                        modifier = Modifier.width(52.dp),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        IconButton(
+                            onClick = { onDetailClick(item.product) },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("table_detail_button_${item.product.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "Detail gizi ${item.product.name}",
+                                tint = colors.cobaltText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier.width(52.dp),
                         contentAlignment = Alignment.CenterEnd

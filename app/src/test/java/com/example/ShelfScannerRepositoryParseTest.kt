@@ -3,8 +3,12 @@ package com.example
 import com.example.data.ShelfScannerRepository
 import com.example.model.NetUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.net.SocketException
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -82,5 +86,48 @@ class ShelfScannerRepositoryParseTest {
         assertEquals(200, first.box2d.xmin)
         assertEquals(600, first.box2d.ymax)
         assertEquals(500, first.box2d.xmax)
+    }
+
+    @Test
+    fun parseResponse_recoversCompleteProductsFromTruncatedJsonStream() {
+        val truncatedJson = """
+            {
+              "shelf_summary": "Rak snack lengkap.",
+              "products": [
+                {
+                  "id": "p1",
+                  "brand": "Pringles",
+                  "name": "Pringles Original 107g",
+                  "product_category": "food_beverage",
+                  "price_idr": 24500,
+                  "is_price_estimated": false,
+                  "net_content_value": 107,
+                  "net_content_unit": "g",
+                  "sugar_g_per_pack": 2,
+                  "protein_g_per_pack": 6,
+                  "calories_kcal_per_pack": 560,
+                  "is_nutrition_estimated": false,
+                  "box_2d": [100, 100, 500, 350],
+                  "short_insight": "Keripik kentang kaleng."
+                },
+                {
+                  "id": "p2",
+                  "brand": "Potabee",
+                  "name": "Potabee Seaweed 68g",
+                  "price_idr": 11500
+        """.trimIndent()
+
+        val parsed = repository.parseResponse(truncatedJson)
+        assertEquals(1, parsed.products.size)
+        assertEquals("Pringles Original 107g", parsed.products.single().name)
+    }
+
+    @Test
+    fun isTransientAiFailure_retriesNetworkAnd503ButNotAppCheck403() {
+        assertTrue(repository.isTransientAiFailure(SocketException("Software caused connection abort")))
+        assertTrue(repository.isTransientAiFailure(IOException("HTTP 503 Service Unavailable")))
+        assertTrue(repository.isTransientAiFailure(RuntimeException("RESOURCE_EXHAUSTED 429 quota")))
+        assertFalse(repository.isTransientAiFailure(RuntimeException("HTTP 403 App Check token invalid")))
+        assertFalse(repository.isTransientAiFailure(RuntimeException("HTTP 401 Unauthorized")))
     }
 }

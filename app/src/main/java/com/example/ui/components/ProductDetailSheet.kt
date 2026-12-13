@@ -1,0 +1,1024 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.domain.ShelfMathEngine
+import com.example.model.NetUnit
+import com.example.model.NutritionSource
+import com.example.model.RankedProduct
+import com.example.model.RawShelfProduct
+import com.example.model.ShelfAnalysisResult
+import com.example.ui.theme.RakLensThemeTokens
+import com.example.ui.theme.TabularDisplayStyle
+import com.example.ui.theme.TabularMetricStyle
+import com.example.ui.theme.TabularSmallStyle
+import kotlin.math.roundToInt
+
+private const val KEMENKES_DAILY_SUGAR_LIMIT_G = 50.0
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProductDetailSheet(
+    item: RankedProduct,
+    analysis: ShelfAnalysisResult,
+    isFavorite: Boolean,
+    isScanningNutritionLabel: Boolean,
+    nutritionScanError: String?,
+    onDismiss: () -> Unit,
+    onEditClick: (RawShelfProduct) -> Unit,
+    onToggleFavorite: (RankedProduct) -> Unit,
+    onScanNutritionCamera: (String) -> Unit,
+    onScanNutritionGallery: (String) -> Unit
+) {
+    val colors = RakLensThemeTokens.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surfaceCard
+    ) {
+        ProductDetailContent(
+            item = item,
+            analysis = analysis,
+            isFavorite = isFavorite,
+            isScanningNutritionLabel = isScanningNutritionLabel,
+            nutritionScanError = nutritionScanError,
+            onDismiss = onDismiss,
+            onEditClick = onEditClick,
+            onToggleFavorite = onToggleFavorite,
+            onScanNutritionCamera = onScanNutritionCamera,
+            onScanNutritionGallery = onScanNutritionGallery,
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProductDetailContent(
+    item: RankedProduct,
+    analysis: ShelfAnalysisResult,
+    isFavorite: Boolean,
+    isScanningNutritionLabel: Boolean,
+    nutritionScanError: String?,
+    onDismiss: () -> Unit,
+    onEditClick: (RawShelfProduct) -> Unit,
+    onToggleFavorite: (RankedProduct) -> Unit,
+    onScanNutritionCamera: (String) -> Unit,
+    onScanNutritionGallery: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = RakLensThemeTokens.colors
+    val product = item.product
+    val details = product.nutritionDetails
+    val unit = product.netContentUnit.symbol
+    val supportsNutrition = product.category.supportsNutrition
+
+    Column(
+        modifier = modifier
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 24.dp)
+            .testTag("product_detail_sheet"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Header Row: Rank + Product Identity + Close Button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val rankBg = when {
+                        item.isWinnerForGoal -> Color(0xFF047857)
+                        item.isFakePromo || item.isHighSugar -> Color(0xFFB91C1C)
+                        item.isOverpriced -> Color(0xFFB45309)
+                        else -> colors.ctaContainer
+                    }
+                    val rankFg = when {
+                        item.isWinnerForGoal || item.isFakePromo || item.isHighSugar || item.isOverpriced -> Color.White
+                        else -> colors.ctaContent
+                    }
+                    Surface(color = rankBg, shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "#${item.rank}",
+                            style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
+                            color = rankFg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (item.isWinnerForGoal) {
+                        DetailBadge(
+                            text = analysis.goal.winnerBadge,
+                            bg = colors.emeraldBg,
+                            fg = colors.emeraldText,
+                            border = colors.emeraldAccent.copy(alpha = 0.45f)
+                        )
+                    }
+                    if (product.facingCount > 1) {
+                        DetailBadge(
+                            text = "${product.facingCount}x di rak",
+                            bg = colors.surfaceMuted,
+                            fg = colors.inkSecondary,
+                            border = colors.borderHairline
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = product.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.inkPrimary
+                )
+                if (product.brand.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "${product.brand} | ${product.category.displayLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("close_detail_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Tutup detail produk",
+                    tint = colors.inkSecondary
+                )
+            }
+        }
+
+        // Price & Unit Value Summary Card
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colors.surfaceSubtle,
+            border = BorderStroke(1.dp, colors.borderHairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Harga / 100$unit",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.inkSecondary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = ShelfMathEngine.formatIdr(item.pricePer100Unit),
+                            style = TabularDisplayStyle,
+                            color = when {
+                                item.isWinnerForGoal -> colors.emeraldText
+                                item.isFakePromo -> colors.redText
+                                item.isOverpriced -> colors.amberText
+                                else -> colors.inkPrimary
+                            }
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "Harga Kemasan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.inkMuted
+                        )
+                        Text(
+                            text = ShelfMathEngine.formatIdr(product.priceIdr),
+                            style = TabularMetricStyle,
+                            color = colors.inkPrimary
+                        )
+                        Text(
+                            text = "Isi bersih ${ShelfMathEngine.formatNetContent(product.netContentValue, unit)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
+
+                val priceEvidenceText = when {
+                    product.isUserEdited -> "Harga diperbarui manual oleh kamu."
+                    product.isPriceEstimated -> "Estimasi harga rata-rata minimarket Indonesia (label harga rak tidak terbaca penuh)."
+                    !product.priceEvidence.isNullOrBlank() -> "Terbaca dari label harga rak: ${product.priceEvidence}"
+                    else -> "Harga terbaca langsung dari label rak di foto."
+                }
+                Text(
+                    text = priceEvidenceText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary
+                )
+
+                if (item.isFakePromo || item.isOverpriced || !product.promoLabelSeen.isNullOrBlank()) {
+                    val statusBg = if (item.isFakePromo) colors.redBg else if (item.isOverpriced) colors.amberBg else colors.cobaltBg
+                    val statusFg = if (item.isFakePromo) colors.redText else if (item.isOverpriced) colors.amberText else colors.cobaltText
+                    val statusText = when {
+                        item.isFakePromo -> "Promo jebakan: berlabel \"${product.promoLabelSeen}\", tapi ${item.percentMoreExpensiveThanBest}% lebih mahal per 100$unit dibanding yang termurah di rak."
+                        item.isOverpriced -> "Kurang hemat: ${item.percentMoreExpensiveThanBest}% lebih mahal per 100$unit dibanding pilihan terhemat di rak."
+                        else -> "Tag promo terlihat di rak: \"${product.promoLabelSeen}\"."
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = statusBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = statusFg,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Honest Data Source Attribution Card
+        DataSourceAttributionCard(
+            source = product.nutritionSource,
+            sourceNote = details.sourceNote,
+            barcode = details.barcode
+        )
+
+        if (supportsNutrition) {
+            // BPOM-style Factual Nutrition Facts Table
+            NutritionFactsTableCard(
+                item = item
+            )
+
+            // Daily Sugar Limit Gauge (Kemenkes RI 50g/hari)
+            SugarDailyLimitCard(
+                sugarGPerPack = product.sugarGPerPack,
+                isHighSugar = item.isHighSugar
+            )
+
+            // Ingredients (Komposisi) Card
+            IngredientsSectionCard(
+                ingredientsText = details.ingredientsText
+            )
+
+            // Stage 3: Live Back-of-Pack Nutrition Label OCR Verification
+            VerifyLabelOcrCard(
+                productId = product.id,
+                nutritionSource = product.nutritionSource,
+                isScanning = isScanningNutritionLabel,
+                errorMessage = nutritionScanError,
+                onCameraClick = onScanNutritionCamera,
+                onGalleryClick = onScanNutritionGallery
+            )
+        } else {
+            // Honest Non-Food Explanation Card
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.surfaceSubtle,
+                border = BorderStroke(1.dp, colors.borderStrong),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("non_food_detail_notice")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Produk Non-Makanan / Non-Minuman",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.inkPrimary
+                        )
+                    }
+                    Text(
+                        text = "Informasi nilai gizi (energi, gula, protein, lemak, natrium) tidak berlaku untuk produk kategori ini. RakLens membandingkan produk ini berdasarkan harga per 100$unit dan deteksi promo jebakan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary
+                    )
+                    if (product.shortInsight.isNotBlank()) {
+                        HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
+                        Text(
+                            text = product.shortInsight,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkPrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Quick Actions Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onEditClick(product)
+                },
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, colors.borderStrong),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("detail_edit_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = null,
+                    tint = colors.inkPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Edit Harga",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.inkPrimary
+                )
+            }
+
+            OutlinedButton(
+                onClick = { onToggleFavorite(item) },
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isFavorite) colors.cobaltAccent else colors.borderStrong
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (isFavorite) colors.cobaltBg else Color.Transparent
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("detail_favorite_button")
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                    contentDescription = null,
+                    tint = if (isFavorite) colors.cobaltText else colors.inkPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isFavorite) "Tersimpan" else "Simpan Favorit",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isFavorite) colors.cobaltText else colors.inkPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DataSourceAttributionCard(
+    source: NutritionSource,
+    sourceNote: String?,
+    barcode: String?
+) {
+    val colors = RakLensThemeTokens.colors
+    val (bg, fg, border, icon, defaultNote) = when (source) {
+        NutritionSource.CLOUD_CATALOG -> SourceStyle(
+            bg = colors.emeraldBg,
+            fg = colors.emeraldText,
+            border = colors.emeraldAccent.copy(alpha = 0.45f),
+            icon = Icons.Filled.Verified,
+            defaultNote = "Dicocokkan dengan katalog resmi informasi nilai gizi BPOM Indonesia."
+        )
+        NutritionSource.SCANNED_LABEL -> SourceStyle(
+            bg = colors.emeraldBg,
+            fg = colors.emeraldText,
+            border = colors.emeraldAccent.copy(alpha = 0.45f),
+            icon = Icons.Filled.CheckCircle,
+            defaultNote = "Dibaca langsung dari foto tabel Informasi Nilai Gizi pada kemasan asli."
+        )
+        NutritionSource.OPEN_FOOD_FACTS -> SourceStyle(
+            bg = colors.cobaltBg,
+            fg = colors.cobaltText,
+            border = colors.cobaltAccent.copy(alpha = 0.45f),
+            icon = Icons.Filled.Verified,
+            defaultNote = "Data gizi diambil langsung dari basis data terbuka Open Food Facts."
+        )
+        NutritionSource.AI_ESTIMATE -> SourceStyle(
+            bg = colors.amberBg,
+            fg = colors.amberText,
+            border = colors.amberAccent.copy(alpha = 0.45f),
+            icon = Icons.Filled.Warning,
+            defaultNote = "Produk belum ada di katalog resmi maupun Open Food Facts. Angka di bawah masih estimasi AI. Foto tabel gizi kemasan untuk data 100% akurat."
+        )
+        NutritionSource.NOT_APPLICABLE -> SourceStyle(
+            bg = colors.surfaceMuted,
+            fg = colors.inkSecondary,
+            border = colors.borderHairline,
+            icon = Icons.Filled.Info,
+            defaultNote = "Kategori non-makanan/minuman. Data nilai gizi tidak berlaku."
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(1.dp, border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("nutrition_source_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Sumber Data: ${source.displayLabel}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = fg
+                )
+            }
+            Text(
+                text = sourceNote?.takeIf { it.isNotBlank() } ?: defaultNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = fg
+            )
+            if (!barcode.isNullOrBlank()) {
+                Text(
+                    text = "Barcode EAN: $barcode",
+                    style = TabularSmallStyle,
+                    color = fg
+                )
+            }
+        }
+    }
+}
+
+private data class SourceStyle(
+    val bg: Color,
+    val fg: Color,
+    val border: Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val defaultNote: String
+)
+
+@Composable
+private fun NutritionFactsTableCard(
+    item: RankedProduct
+) {
+    val colors = RakLensThemeTokens.colors
+    val product = item.product
+    val details = product.nutritionDetails
+    val unit = product.netContentUnit
+    val safeNet = product.netContentValue.coerceAtLeast(1.0)
+    val perReferenceLabel = if (unit == NetUnit.PCS) "Per 1 pcs" else "Per 100${unit.symbol}"
+    val perReferenceMultiplier = if (unit == NetUnit.PCS) (1.0 / safeNet) else (100.0 / safeNet)
+
+    fun toPerRef(perPack: Double): Double = perPack * perReferenceMultiplier
+
+    val rows = buildList {
+        add(
+            NutritionTableRowData(
+                label = "Energi Total",
+                perRef = "${toPerRef(product.caloriesKcalPerPack).roundToInt()} kkal",
+                perPack = "${product.caloriesKcalPerPack.roundToInt()} kkal",
+                emphasize = true
+            )
+        )
+        add(
+            NutritionTableRowData(
+                label = "Gula",
+                perRef = "${ShelfMathEngine.formatDecimal(toPerRef(product.sugarGPerPack))} g",
+                perPack = "${ShelfMathEngine.formatDecimal(product.sugarGPerPack)} g",
+                emphasize = true,
+                highlightDanger = item.isHighSugar
+            )
+        )
+        add(
+            NutritionTableRowData(
+                label = "Protein",
+                perRef = "${ShelfMathEngine.formatDecimal(toPerRef(product.proteinGPerPack))} g",
+                perPack = "${ShelfMathEngine.formatDecimal(product.proteinGPerPack)} g",
+                emphasize = true
+            )
+        )
+        details.fatGPerPack?.let { fat ->
+            add(
+                NutritionTableRowData(
+                    label = "Lemak Total",
+                    perRef = "${ShelfMathEngine.formatDecimal(toPerRef(fat))} g",
+                    perPack = "${ShelfMathEngine.formatDecimal(fat)} g"
+                )
+            )
+        }
+        details.saturatedFatGPerPack?.let { satFat ->
+            add(
+                NutritionTableRowData(
+                    label = "  Lemak Jenuh",
+                    perRef = "${ShelfMathEngine.formatDecimal(toPerRef(satFat))} g",
+                    perPack = "${ShelfMathEngine.formatDecimal(satFat)} g"
+                )
+            )
+        }
+        details.carbsGPerPack?.let { carbs ->
+            add(
+                NutritionTableRowData(
+                    label = "Karbohidrat Total",
+                    perRef = "${ShelfMathEngine.formatDecimal(toPerRef(carbs))} g",
+                    perPack = "${ShelfMathEngine.formatDecimal(carbs)} g"
+                )
+            )
+        }
+        details.fiberGPerPack?.let { fiber ->
+            add(
+                NutritionTableRowData(
+                    label = "Serat Pangan",
+                    perRef = "${ShelfMathEngine.formatDecimal(toPerRef(fiber))} g",
+                    perPack = "${ShelfMathEngine.formatDecimal(fiber)} g"
+                )
+            )
+        }
+        details.sodiumMgPerPack?.let { sodium ->
+            add(
+                NutritionTableRowData(
+                    label = "Natrium (Garam)",
+                    perRef = "${toPerRef(sodium).roundToInt()} mg",
+                    perPack = "${sodium.roundToInt()} mg"
+                )
+            )
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.borderStrong),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("nutrition_facts_table")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // BPOM-style Title Strip
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceMuted)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "Informasi Nilai Gizi",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.inkPrimary
+                )
+                val servingMeta = buildList {
+                    details.servingSizeText?.takeIf { it.isNotBlank() }?.let { add("Takaran saji: $it") }
+                    details.servingsPerPack?.takeIf { it > 0.0 }?.let {
+                        add("Sajian per kemasan: ${ShelfMathEngine.formatDecimal(it)}")
+                    }
+                }.joinToString(" | ")
+                if (servingMeta.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = servingMeta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = colors.borderStrong)
+
+            // Column Headers
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceSubtle)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Zat Gizi",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.inkSecondary,
+                    modifier = Modifier.weight(1.3f)
+                )
+                Text(
+                    text = perReferenceLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.inkSecondary,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(0.85f)
+                )
+                Text(
+                    text = "Per Kemasan",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.inkSecondary,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(0.85f)
+                )
+            }
+
+            rows.forEach { row ->
+                HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val labelColor = if (row.highlightDanger) colors.redText else colors.inkPrimary
+                    val valueColor = if (row.highlightDanger) colors.redText else colors.inkPrimary
+                    Text(
+                        text = row.label,
+                        style = if (row.emphasize) {
+                            MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        } else {
+                            MaterialTheme.typography.bodySmall
+                        },
+                        color = labelColor,
+                        modifier = Modifier.weight(1.3f)
+                    )
+                    Text(
+                        text = row.perRef,
+                        style = TabularSmallStyle.copy(
+                            fontWeight = if (row.emphasize) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = valueColor,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(0.85f)
+                    )
+                    Text(
+                        text = row.perPack,
+                        style = TabularSmallStyle.copy(
+                            fontWeight = if (row.emphasize) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = valueColor,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(0.85f)
+                    )
+                }
+            }
+
+            if (!details.hasExtendedMacros) {
+                HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
+                Text(
+                    text = "Lemak, karbohidrat, dan natrium hanya ditampilkan jika tersedia dari sumber resmi atau hasil foto tabel gizi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkMuted,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+        }
+    }
+}
+
+private data class NutritionTableRowData(
+    val label: String,
+    val perRef: String,
+    val perPack: String,
+    val emphasize: Boolean = false,
+    val highlightDanger: Boolean = false
+)
+
+@Composable
+private fun SugarDailyLimitCard(
+    sugarGPerPack: Double,
+    isHighSugar: Boolean
+) {
+    val colors = RakLensThemeTokens.colors
+    val percent = ((sugarGPerPack / KEMENKES_DAILY_SUGAR_LIMIT_G) * 100.0).roundToInt().coerceAtLeast(0)
+    val fraction = (sugarGPerPack / KEMENKES_DAILY_SUGAR_LIMIT_G).toFloat().coerceIn(0f, 1f)
+    val barColor = when {
+        percent > 40 || isHighSugar -> colors.redAccent
+        percent > 20 -> colors.amberAccent
+        else -> colors.emeraldAccent
+    }
+    val textColor = when {
+        percent > 40 || isHighSugar -> colors.redText
+        percent > 20 -> colors.amberText
+        else -> colors.emeraldText
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surfaceSubtle,
+        border = BorderStroke(1.dp, colors.borderHairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Kontribusi Batas Gula Harian",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.inkPrimary
+                )
+                Text(
+                    text = "$percent% dari 50g",
+                    style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
+                    color = textColor
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(colors.surfaceMuted)
+            ) {
+                if (fraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction = fraction.coerceAtLeast(0.03f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(barColor)
+                    )
+                }
+            }
+            Text(
+                text = "1 kemasan utuh (${ShelfMathEngine.formatDecimal(sugarGPerPack)}g gula) setara $percent% batas anjuran gula harian Kemenkes RI (50g/hari).",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.inkSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun IngredientsSectionCard(
+    ingredientsText: String?
+) {
+    val colors = RakLensThemeTokens.colors
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surfaceSubtle,
+        border = BorderStroke(1.dp, colors.borderHairline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ingredients_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "Komposisi (Bahan)",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.inkPrimary
+            )
+            if (!ingredientsText.isNullOrBlank()) {
+                Text(
+                    text = ingredientsText,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                    color = colors.inkPrimary
+                )
+            } else {
+                Text(
+                    text = "Daftar komposisi belum tersedia dari sumber data saat ini. Foto kemasan belakang untuk membaca komposisi aslinya.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerifyLabelOcrCard(
+    productId: String,
+    nutritionSource: NutritionSource,
+    isScanning: Boolean,
+    errorMessage: String?,
+    onCameraClick: (String) -> Unit,
+    onGalleryClick: (String) -> Unit
+) {
+    val colors = RakLensThemeTokens.colors
+    val title = if (nutritionSource == NutritionSource.SCANNED_LABEL) {
+        "Foto Ulang Tabel Gizi Kemasan"
+    } else {
+        "Verifikasi dari Tabel Gizi Belakang Kemasan"
+    }
+    val subtitle = if (nutritionSource == NutritionSource.SCANNED_LABEL) {
+        "Data sudah dibaca dari foto kemasan. Kamu bisa memotret ulang jika ingin memperbarui angka."
+    } else {
+        "Arahkan kamera ke tabel Informasi Nilai Gizi di belakang kemasan agar angka 100% sesuai produk yang kamu pegang."
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceSubtle,
+        border = BorderStroke(1.dp, colors.borderStrong),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.inkPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.inkSecondary
+            )
+
+            if (isScanning) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.cobaltAccent
+                    )
+                    Text(
+                        text = "Membaca tabel Informasi Nilai Gizi dari foto...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.cobaltText
+                    )
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.redBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.redText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onCameraClick(productId) },
+                enabled = !isScanning,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.ctaContainer,
+                    contentColor = colors.ctaContent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("scan_nutrition_camera_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CameraAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Foto Tabel Gizi Kemasan",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+
+            OutlinedButton(
+                onClick = { onGalleryClick(productId) },
+                enabled = !isScanning,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, colors.borderStrong),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("scan_nutrition_gallery_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PhotoLibrary,
+                    contentDescription = null,
+                    tint = colors.inkPrimary,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Pilih Foto Label dari Galeri",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.inkPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailBadge(
+    text: String,
+    bg: Color,
+    fg: Color,
+    border: Color
+) {
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, border)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
