@@ -19,13 +19,16 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.example.domain.ShelfMathEngine
+import com.example.model.AllergenOption
 import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
+import com.example.model.DietPreferences
 import com.example.model.FavoriteProductEntity
 import com.example.model.NetUnit
 import com.example.model.NutritionDetails
 import com.example.model.NutritionSource
 import com.example.model.ProductCategory
+import com.example.model.ProductFilter
 import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
 import com.example.model.ShoppingGoal
@@ -37,9 +40,11 @@ import com.example.ui.components.FavoritesTabScreen
 import com.example.ui.components.HeroVerdictCard
 import com.example.ui.components.HistoryTabScreen
 import com.example.ui.components.ProductDetailContent
+import com.example.ui.components.ProductFilterBar
 import com.example.ui.components.RankedProductCard
 import com.example.ui.components.SpatialShelfViewer
 import com.example.ui.components.TopControlBar
+import com.example.ui.components.filterRankedProducts
 import com.example.ui.theme.RakLensTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -236,12 +241,12 @@ class RakLensUiVerificationTest {
             }
         }
 
-        composeRule.onNodeWithTag("edit_price_input").performTextClearance()
-        composeRule.onNodeWithTag("save_edit_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("edit_price_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("save_edit_button").performScrollTo().assertIsNotEnabled()
 
-        composeRule.onNodeWithTag("edit_price_input").performTextInput("20000")
-        composeRule.onNodeWithTag("save_edit_button").assertIsEnabled()
-        composeRule.onNodeWithTag("save_edit_button").performClick()
+        composeRule.onNodeWithTag("edit_price_input").performScrollTo().performTextInput("20000")
+        composeRule.onNodeWithTag("save_edit_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("save_edit_button").performScrollTo().performClick()
 
         assertEquals(20000.0, savedPrice, 0.01)
         assertEquals(1000.0, savedNet, 0.01)
@@ -505,5 +510,95 @@ class RakLensUiVerificationTest {
         composeRule.onNodeWithTag("non_food_detail_notice").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("nutrition_facts_table").assertDoesNotExist()
         composeRule.onNodeWithTag("scan_nutrition_camera_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun paket2_zoomDialogShareFilterAndPersonalAllergenAlertWork() {
+        val bitmap = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
+        val milk = sampleProduct().copy(
+            brand = "Ultra Milk",
+            isNutritionVerified = true,
+            nutritionSource = NutritionSource.CLOUD_CATALOG,
+            nutritionDetails = NutritionDetails(
+                ingredientsText = "Susu Sapi Segar (100%)."
+            )
+        )
+        val trapTea = sampleProduct().copy(
+            id = "p2",
+            name = "Teh Promo 250ml",
+            priceIdr = 9000.0,
+            netContentValue = 250.0,
+            promoLabelSeen = "DISKON!",
+            sugarGPerPack = 28.0,
+            isNutritionVerified = false
+        )
+        val analysis = ShelfMathEngine.evaluate(
+            products = listOf(milk, trapTea),
+            goal = ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = "Ringkas."
+        )
+        var shareClicked = false
+        var activeFilter = ProductFilter.SEMUA
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SpatialShelfViewer(
+                        bitmap = bitmap,
+                        rankedProducts = analysis.rankedProducts,
+                        goal = analysis.goal,
+                        showOverlay = true,
+                        onToggleOverlay = {},
+                        selectedProductId = "p1",
+                        onSelectProduct = {}
+                    )
+                    HeroVerdictCard(
+                        analysis = analysis,
+                        onSaveHistoryClick = {},
+                        onShareClick = { shareClicked = true }
+                    )
+                    ProductFilterBar(
+                        analysis = analysis,
+                        activeFilter = activeFilter,
+                        onSelectFilter = { activeFilter = it }
+                    )
+                    ProductDetailContent(
+                        item = analysis.rankedProducts.first { it.product.id == "p1" },
+                        analysis = analysis,
+                        isFavorite = false,
+                        isScanningNutritionLabel = false,
+                        nutritionScanError = null,
+                        dietPreferences = DietPreferences(
+                            dailySugarLimitG = 25,
+                            avoidedAllergens = setOf(AllergenOption.MILK)
+                        ),
+                        onDismiss = {},
+                        onEditClick = {},
+                        onToggleFavorite = {},
+                        onScanNutritionCamera = {},
+                        onScanNutritionGallery = {}
+                    )
+                }
+            }
+        }
+
+        // Share button works
+        composeRule.onNodeWithTag("share_verdict_button").performScrollTo().performClick()
+        assertTrue(shareClicked)
+
+        // Filter bar works (scroll outer vertical column to bar first, then inner horizontal chip)
+        composeRule.onNodeWithTag("product_filter_bar").performScrollTo()
+        composeRule.onNodeWithTag("filter_chip_promo_jebakan").performScrollTo().performClick()
+        assertEquals(ProductFilter.PROMO_JEBAKAN, activeFilter)
+        assertEquals(1, filterRankedProducts(analysis.rankedProducts, ProductFilter.PROMO_JEBAKAN).size)
+
+        // Personal allergen & 25g daily sugar limit render in Detail sheet
+        composeRule.onNodeWithTag("allergen_alert_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("192% dari 25g").performScrollTo().assertIsDisplayed()
+
+        // Zoom dialog opens and closes cleanly
+        composeRule.onNodeWithTag("zoom_shelf_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("fullscreen_zoom_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("close_fullscreen_zoom_button").performClick()
     }
 }

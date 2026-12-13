@@ -3,9 +3,12 @@ package com.example
 import com.example.domain.IndonesianProductCatalog
 import com.example.domain.ShelfMathEngine
 import com.example.domain.ShelfProductPostProcessor
+import com.example.model.AllergenDetector
+import com.example.model.AllergenOption
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
 import com.example.model.NetUnit
+import com.example.model.NutritionDetails
 import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
@@ -125,6 +128,38 @@ class ShelfAccuracyPipelineTest {
     }
 
     @Test
+    fun preservesDistinctScentsAndVariantsAtSeparateShelfPositions() {
+        val sereh = product(
+            id = "s1",
+            brand = "So Klin",
+            name = "So Klin Lantai Sereh 780ml",
+            price = 10000.0,
+            netValue = 780.0,
+            box = BoundingBox(100, 50, 500, 220)
+        )
+        val lavender = product(
+            id = "s2",
+            brand = "So Klin",
+            name = "So Klin Lantai Lavender 780ml",
+            price = 10500.0,
+            netValue = 780.0,
+            box = BoundingBox(100, 240, 500, 410)
+        )
+        val bali = product(
+            id = "s3",
+            brand = "So Klin",
+            name = "So Klin Lantai Bali 780ml",
+            price = 10000.0,
+            netValue = 780.0,
+            box = BoundingBox(100, 430, 500, 600)
+        )
+
+        val processed = ShelfProductPostProcessor.process(listOf(sereh, lavender, bali))
+        assertEquals(3, processed.products.size)
+        assertEquals(0, processed.duplicateMergedCount)
+    }
+
+    @Test
     fun filtersObscuredAndGenericHallucinatedItems() {
         val realItem = product(
             id = "p1",
@@ -147,21 +182,38 @@ class ShelfAccuracyPipelineTest {
             price = 7800.0,
             box = BoundingBox(100, 100, 110, 110)
         )
-        val lowConfidenceUnpriced = product(
+        val lowConfidenceAmbiguousTiny = product(
             id = "p4",
-            brand = "Ichitan",
-            name = "Ichitan Thai Milk Tea 310ml",
+            brand = "",
+            name = "Ichitan 310ml",
             price = 9000.0,
             isPriceEstimated = true,
             confidence = DetectionConfidence.LOW
         )
+        val edgeRecognizableCroppedProduct = product(
+            id = "p5",
+            brand = "Chiki",
+            name = "Chiki Balls Keju 55g",
+            price = 6000.0,
+            netValue = 55.0,
+            unit = NetUnit.G,
+            isPriceEstimated = true,
+            confidence = DetectionConfidence.LOW,
+            box = BoundingBox(820, 180, 990, 420)
+        )
 
         val processed = ShelfProductPostProcessor.process(
-            rawProducts = listOf(realItem, genericHallucination, tinyBoxNoise, lowConfidenceUnpriced),
+            rawProducts = listOf(
+                realItem,
+                genericHallucination,
+                tinyBoxNoise,
+                lowConfidenceAmbiguousTiny,
+                edgeRecognizableCroppedProduct
+            ),
             reportedSkippedObscured = 2
         )
-        assertEquals(1, processed.products.size)
-        assertEquals("p1", processed.products.single().id)
+        assertEquals(2, processed.products.size)
+        assertEquals(setOf("p1", "p5"), processed.products.map { it.id }.toSet())
         assertEquals(5, processed.skippedObscuredCount)
     }
 
@@ -360,5 +412,36 @@ class ShelfAccuracyPipelineTest {
         assertEquals(8.8, fromCloud.proteinGPerPack, 0.1) // 3.5 * 2.5 = 8.75 -> 8.8
         assertEquals("8998009010200", fromCloud.nutritionDetails.barcode)
         assertEquals("Susu Sapi Segar 100% (Cloud Verified)", fromCloud.nutritionDetails.ingredientsText)
+    }
+
+    @Test
+    fun expandedNonFoodDictionaryAndAllergenDetectorWorkAccurately() {
+        val cif = product(id = "nf1", brand = "Cif", name = "Cif Cream Pembersih 500ml", price = 22000.0, netValue = 500.0)
+        val superPell = product(id = "nf2", brand = "Super Pell", name = "Super Pell Apel 770ml", price = 14000.0, netValue = 770.0)
+        val processed = ShelfProductPostProcessor.process(listOf(cif, superPell))
+        assertEquals(2, processed.products.size)
+        assertTrue(processed.products.all { it.category == ProductCategory.NON_FOOD })
+
+        val wafer = product(
+            id = "f1",
+            brand = "Nabati",
+            name = "Nabati Richeese Wafer Keju 50g",
+            price = 3000.0,
+            netValue = 50.0,
+            unit = NetUnit.G
+        ).copy(
+            nutritionDetails = NutritionDetails(
+                ingredientsText = "Tepung terigu, gula, minyak nabati, bubuk whey, bubuk keju, lesitin kedelai."
+            )
+        )
+        val matches = AllergenDetector.findMatches(
+            wafer,
+            setOf(AllergenOption.MILK, AllergenOption.GLUTEN, AllergenOption.SOY, AllergenOption.NUTS)
+        )
+        val matchedOptions = matches.map { it.allergen }.toSet()
+        assertTrue(AllergenOption.MILK in matchedOptions)
+        assertTrue(AllergenOption.GLUTEN in matchedOptions)
+        assertTrue(AllergenOption.SOY in matchedOptions)
+        assertFalse(AllergenOption.NUTS in matchedOptions)
     }
 }

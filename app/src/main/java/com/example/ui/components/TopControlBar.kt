@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Refresh
@@ -69,6 +70,7 @@ fun TopControlBar(
     onSignOutClick: () -> Unit,
     isSignedIn: Boolean = true,
     onSignInClick: () -> Unit = {},
+    onOpenDietPreferences: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -226,6 +228,30 @@ fun TopControlBar(
                                 },
                                 modifier = Modifier.testTag("theme_toggle_menu_item")
                             )
+                            if (onOpenDietPreferences != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Preferensi Gizi & Alergen",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.HealthAndSafety,
+                                            contentDescription = null,
+                                            tint = colors.emeraldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenDietPreferences()
+                                    },
+                                    modifier = Modifier.testTag("diet_preferences_menu_item")
+                                )
+                            }
                             if (isSignedIn) {
                                 DropdownMenuItem(
                                     text = {

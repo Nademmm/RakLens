@@ -47,6 +47,80 @@ object ShelfMathEngine {
         return "${formatDecimal(value)}$unitSymbol"
     }
 
+    fun computeNormalizedUnitPrice(
+        priceIdr: Double,
+        netContentValue: Double,
+        unit: NetUnit
+    ): Double {
+        val safePrice = if (priceIdr.isFinite()) priceIdr.coerceAtLeast(0.0) else 0.0
+        val safeContent = if (netContentValue.isFinite()) netContentValue.coerceAtLeast(1.0) else 1.0
+        return when (unit) {
+            NetUnit.PCS -> safePrice / safeContent
+            NetUnit.ML, NetUnit.G -> (safePrice / safeContent) * 100.0
+        }
+    }
+
+    fun unitPriceDenominatorLabel(unit: NetUnit): String = when (unit) {
+        NetUnit.PCS -> "per 1 pcs"
+        NetUnit.ML -> "per 100ml"
+        NetUnit.G -> "per 100g"
+    }
+
+    fun unitPriceDenominatorLabel(unitSymbol: String): String =
+        unitPriceDenominatorLabel(NetUnit.fromRaw(unitSymbol))
+
+    fun unitPriceShortSuffix(unit: NetUnit): String = when (unit) {
+        NetUnit.PCS -> "/pcs"
+        NetUnit.ML -> "/100ml"
+        NetUnit.G -> "/100g"
+    }
+
+    fun unitPriceShortSuffix(unitSymbol: String): String =
+        unitPriceShortSuffix(NetUnit.fromRaw(unitSymbol))
+
+    fun unitPriceColumnTitle(unit: NetUnit): String = when (unit) {
+        NetUnit.PCS -> "Harga / 1 pcs"
+        NetUnit.ML -> "Harga / 100ml"
+        NetUnit.G -> "Harga / 100g"
+    }
+
+    fun buildShareSummaryText(analysis: ShelfAnalysisResult): String {
+        val winner = analysis.winner ?: return "Hasil scan RakLens belum tersedia."
+        val unit = winner.product.netContentUnit
+        val suffix = unitPriceShortSuffix(unit)
+        return buildString {
+            appendLine("Hasil Scan RakLens (${analysis.goal.title})")
+            appendLine("Rekomendasi #1: ${winner.product.name}")
+            appendLine(
+                "Harga: ${formatIdr(winner.product.priceIdr)} (${formatNetContent(winner.product.netContentValue, unit.symbol)}) = ${formatIdr(winner.pricePer100Unit)}$suffix"
+            )
+            if (analysis.heroSavingsBadge.isNotBlank()) {
+                appendLine("Keunggulan: ${analysis.heroSavingsBadge}")
+            }
+            if (analysis.fakePromoCount > 0 || analysis.highSugarCount > 0) {
+                val warnings = buildList {
+                    if (analysis.fakePromoCount > 0) add("${analysis.fakePromoCount} Promo Jebakan")
+                    if (analysis.highSugarCount > 0) add("${analysis.highSugarCount} Gula Tinggi")
+                }.joinToString(", ")
+                appendLine("Peringatan di rak: $warnings")
+            }
+            appendLine()
+            appendLine("Ringkasan ${analysis.rankedProducts.size} produk di rak:")
+            analysis.rankedProducts.take(6).forEach { item ->
+                val itemSuffix = unitPriceShortSuffix(item.product.netContentUnit)
+                val flags = buildList {
+                    if (item.isFakePromo) add("Promo Jebakan")
+                    if (item.isHighSugar) add("Gula Tinggi")
+                    if (!item.product.category.supportsNutrition) add("Non-Makanan")
+                }.joinToString(", ")
+                val flagText = if (flags.isNotBlank()) " [$flags]" else ""
+                appendLine(
+                    "#${item.rank} ${item.product.name}: ${formatIdr(item.product.priceIdr)} (${formatIdr(item.pricePer100Unit)}$itemSuffix)$flagText"
+                )
+            }
+        }.trim()
+    }
+
     fun evaluate(
         products: List<RawShelfProduct>,
         goal: ShoppingGoal,
@@ -97,8 +171,11 @@ object ShelfMathEngine {
                 item.proteinGPerPack.coerceAtLeast(0.0)
             } else 0.0
 
-            val pricePer100 = (safePrice / safeContent) * 100.0
-            val sugarPer100 = (safeSugar / safeContent) * 100.0
+            val pricePer100 = computeNormalizedUnitPrice(safePrice, safeContent, item.netContentUnit)
+            val sugarPer100 = when (item.netContentUnit) {
+                NetUnit.PCS -> safeSugar / safeContent
+                NetUnit.ML, NetUnit.G -> (safeSugar / safeContent) * 100.0
+            }
             val proteinPer10k = (safeProtein / safePrice) * 10_000.0
             RawMetrics(item, pricePer100, sugarPer100, proteinPer10k)
         }
@@ -260,21 +337,23 @@ object ShelfMathEngine {
         isAllNonFood: Boolean
     ): Pair<String, String> {
         if (winner == null) return "" to ""
-        val unit = winner.product.netContentUnit.symbol
-        val sameUnitPeers = sorted.filter { it.product.netContentUnit == winner.product.netContentUnit }
+        val unitEnum = winner.product.netContentUnit
+        val denom = unitPriceDenominatorLabel(unitEnum)
+        val suffix = unitPriceShortSuffix(unitEnum)
+        val sameUnitPeers = sorted.filter { it.product.netContentUnit == unitEnum }
         val comparableWorst = sameUnitPeers.maxByOrNull { it.pricePer100Unit } ?: worstValue
         val foodPeers = sorted.filter { it.product.category.supportsNutrition }
-        val sameUnitFoodPeers = foodPeers.filter { it.product.netContentUnit == winner.product.netContentUnit }
+        val sameUnitFoodPeers = foodPeers.filter { it.product.netContentUnit == unitEnum }
 
         if (isAllNonFood && (goal == ShoppingGoal.RENDAH_GULA || goal == ShoppingGoal.TINGGI_PROTEIN)) {
             val badge = if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
                 val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
                 val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
-                "Hemat ${formatIdr(savings)} per 100$unit ($pct% lebih murah)"
+                "Hemat ${formatIdr(savings)} $denom ($pct% lebih murah)"
             } else {
-                "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} per 100$unit"
+                "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} $denom"
             }
-            val reason = "Bukan makanan/minuman, sehingga gula & protein tidak berlaku. Peringkat otomatis difokuskan ke harga paling hemat per 100$unit."
+            val reason = "Bukan makanan/minuman, sehingga gula & protein tidak berlaku. Peringkat otomatis difokuskan ke harga paling hemat $denom."
             return badge to reason
         }
 
@@ -283,11 +362,11 @@ object ShelfMathEngine {
                 if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
                     val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
                     val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
-                    val badge = "Hemat ${formatIdr(savings)} per 100$unit ($pct% lebih murah dari opsi termahal)"
-                    val reason = "${formatIdr(winner.pricePer100Unit)}/100$unit vs ${formatIdr(comparableWorst.pricePer100Unit)}/100$unit pada ${comparableWorst.product.name}."
+                    val badge = "Hemat ${formatIdr(savings)} $denom ($pct% lebih murah dari opsi termahal)"
+                    val reason = "${formatIdr(winner.pricePer100Unit)}$suffix vs ${formatIdr(comparableWorst.pricePer100Unit)}$suffix pada ${comparableWorst.product.name}."
                     badge to reason
                 } else {
-                    "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} per 100$unit" to
+                    "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} $denom" to
                         "Paling hemat dibandingkan seluruh produk yang terdeteksi di rak."
                 }
             }
@@ -297,11 +376,11 @@ object ShelfMathEngine {
                 if (highestSugar != null && highestSugar.product.id != winner.product.id && highestSugar.sugarPer100Unit > winner.sugarPer100Unit) {
                     val diff = highestSugar.sugarPer100Unit - winner.sugarPer100Unit
                     val pct = ((diff / highestSugar.sugarPer100Unit) * 100.0).roundToInt()
-                    val badge = "${formatDecimal(diff)}g lebih sedikit gula per 100$unit ($pct% lebih rendah)"
-                    val reason = "Hanya ${formatDecimal(winner.sugarPer100Unit)}g gula/100$unit vs ${formatDecimal(highestSugar.sugarPer100Unit)}g pada ${highestSugar.product.name}."
+                    val badge = "${formatDecimal(diff)}g lebih sedikit gula $denom ($pct% lebih rendah)"
+                    val reason = "Hanya ${formatDecimal(winner.sugarPer100Unit)}g gula$suffix vs ${formatDecimal(highestSugar.sugarPer100Unit)}g pada ${highestSugar.product.name}."
                     badge to reason
                 } else {
-                    "Kadar gula terendah: ${formatDecimal(winner.sugarPer100Unit)}g per 100$unit" to
+                    "Kadar gula terendah: ${formatDecimal(winner.sugarPer100Unit)}g $denom" to
                         "Opsi paling aman untuk menjaga asupan gula harian."
                 }
             }
@@ -322,15 +401,15 @@ object ShelfMathEngine {
                 val savingsPart = if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
                     val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
                     val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
-                    " • Hemat $pct% per 100$unit"
+                    " • Hemat $pct% $denom"
                 } else ""
                 if (!winner.product.category.supportsNutrition) {
                     val badge = "Skor Hemat $pctScore/100$savingsPart"
-                    val reason = "Produk non-makanan: dinilai dari efisiensi harga (${formatIdr(winner.pricePer100Unit)}/100$unit), tanpa perhitungan gizi."
+                    val reason = "Produk non-makanan: dinilai dari efisiensi harga (${formatIdr(winner.pricePer100Unit)}$suffix), tanpa perhitungan gizi."
                     badge to reason
                 } else {
                     val badge = "Skor Cerdas $pctScore/100$savingsPart"
-                    val reason = "${formatIdr(winner.pricePer100Unit)}/100$unit, ${formatDecimal(winner.sugarPer100Unit)}g gula/100$unit, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
+                    val reason = "${formatIdr(winner.pricePer100Unit)}$suffix, ${formatDecimal(winner.sugarPer100Unit)}g gula$suffix, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
                     badge to reason
                 }
             }

@@ -80,21 +80,28 @@ import com.example.auth.signOut
 import com.example.data.ImageUtils
 import com.example.data.ProductCatalogRepository
 import com.example.data.ShelfCloudRepository
+import com.example.domain.ShelfMathEngine
 import com.example.model.ComparisonViewMode
+import com.example.model.DietPreferences
+import com.example.model.ProductFilter
+import com.example.model.ShelfAnalysisResult
 import com.example.ui.auth.AuthScreen
 import com.example.ui.components.CaptureHomeView
 import com.example.ui.components.CompactComparisonTable
 import com.example.ui.components.ComparisonSectionHeader
+import com.example.ui.components.DietPreferencesSheet
 import com.example.ui.components.EditProductSheet
 import com.example.ui.components.FavoritesTabScreen
 import com.example.ui.components.HeroVerdictCard
 import com.example.ui.components.HistoryTabScreen
 import com.example.ui.components.ProductDetailSheet
+import com.example.ui.components.ProductFilterBar
 import com.example.ui.components.RankedProductCard
 import com.example.ui.components.ScanErrorView
 import com.example.ui.components.SpatialShelfViewer
 import com.example.ui.components.StagedLoadingView
 import com.example.ui.components.TopControlBar
+import com.example.ui.components.filterRankedProducts
 import com.example.ui.theme.RakLensThemeTokens
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
@@ -115,7 +122,9 @@ private enum class RakLensTab(val label: String) {
 @Composable
 fun RakLensApp(
     darkTheme: Boolean = false,
-    onToggleDarkTheme: (Boolean) -> Unit = {}
+    onToggleDarkTheme: (Boolean) -> Unit = {},
+    dietPreferences: DietPreferences = DietPreferences(),
+    onUpdateDietPreferences: (DietPreferences) -> Unit = {}
 ) {
     val currentUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
@@ -142,6 +151,8 @@ fun RakLensApp(
                 user = user,
                 darkTheme = darkTheme,
                 onToggleDarkTheme = onToggleDarkTheme,
+                dietPreferences = dietPreferences,
+                onUpdateDietPreferences = onUpdateDietPreferences,
                 onRequestSignIn = { showOptionalAuth = true }
             )
         }
@@ -153,6 +164,8 @@ private fun RakLensMainShell(
     user: FirebaseUser?,
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
+    dietPreferences: DietPreferences,
+    onUpdateDietPreferences: (DietPreferences) -> Unit,
     onRequestSignIn: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
@@ -193,6 +206,23 @@ private fun RakLensMainShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(RakLensTab.SCAN) }
+    var showDietPrefsSheet by rememberSaveable { mutableStateOf(false) }
+
+    fun shareAnalysisVerdict(analysis: ShelfAnalysisResult) {
+        val summaryText = ShelfMathEngine.buildShareSummaryText(analysis)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Hasil Perbandingan RakLens")
+            putExtra(Intent.EXTRA_TEXT, summaryText)
+        }
+        try {
+            context.startActivity(Intent.createChooser(sendIntent, "Bagikan hasil scan RakLens"))
+        } catch (e: ActivityNotFoundException) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Tidak ada aplikasi berbagi yang tersedia.")
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         scannerViewModel.syncSampleGallery(context)
@@ -455,7 +485,8 @@ private fun RakLensMainShell(
                 onSignInClick = onRequestSignIn,
                 onSignOutClick = {
                     signOut(credentialManager = credentialManager, scope = scope)
-                }
+                },
+                onOpenDietPreferences = { showDietPrefsSheet = true }
             )
         },
         bottomBar = {
@@ -634,6 +665,9 @@ private fun RakLensMainShell(
                         is ScanScreenState.Success -> {
                             val listState = rememberLazyListState()
                             val analysis = screen.analysis
+                            val filteredProducts = remember(analysis.rankedProducts, uiState.activeFilter) {
+                                filterRankedProducts(analysis.rankedProducts, uiState.activeFilter)
+                            }
                             val isSavedHistory = cloudViewModel.buildScanSignature(analysis) in savedSignatures
 
                             if (isExpandedLayout) {
@@ -662,10 +696,13 @@ private fun RakLensMainShell(
                                             isAllNonFood = analysis.isAllNonFood,
                                             onSelectProduct = { id ->
                                                 scannerViewModel.selectProduct(id)
+                                                if (uiState.activeFilter != ProductFilter.SEMUA) {
+                                                    scannerViewModel.setFilter(ProductFilter.SEMUA)
+                                                }
                                                 val idx = analysis.rankedProducts.indexOfFirst { it.product.id == id }
                                                 if (idx >= 0) {
                                                     scope.launch {
-                                                        val target = if (uiState.viewMode == ComparisonViewMode.CARDS) idx + 1 else 1
+                                                        val target = if (uiState.viewMode == ComparisonViewMode.CARDS) idx + 2 else 2
                                                         listState.animateScrollToItem(target)
                                                     }
                                                 }
@@ -682,7 +719,8 @@ private fun RakLensMainShell(
                                                 } else {
                                                     promptSignInForCloud("menyimpan riwayat")
                                                 }
-                                            }
+                                            },
+                                            onShareClick = { shareAnalysisVerdict(analysis) }
                                         )
                                     }
 
@@ -696,15 +734,23 @@ private fun RakLensMainShell(
                                     ) {
                                         item(key = "header") {
                                             ComparisonSectionHeader(
-                                                productCount = analysis.rankedProducts.size,
+                                                productCount = filteredProducts.size,
                                                 viewMode = uiState.viewMode,
                                                 onChangeViewMode = scannerViewModel::setViewMode
                                             )
                                         }
 
+                                        item(key = "filter_bar") {
+                                            ProductFilterBar(
+                                                analysis = analysis,
+                                                activeFilter = uiState.activeFilter,
+                                                onSelectFilter = scannerViewModel::setFilter
+                                            )
+                                        }
+
                                         if (uiState.viewMode == ComparisonViewMode.CARDS) {
                                             itemsIndexed(
-                                                items = analysis.rankedProducts,
+                                                items = filteredProducts,
                                                 key = { _, item -> item.product.id }
                                             ) { _, item ->
                                                 val isFav = item.product.name.trim().lowercase() in favoriteNames
@@ -717,6 +763,7 @@ private fun RakLensMainShell(
                                                     onDetailClick = { product ->
                                                         scannerViewModel.openProductDetail(product.id)
                                                     },
+                                                    avoidedAllergens = dietPreferences.avoidedAllergens,
                                                     isFavorite = isFav,
                                                     onToggleFavorite = { ranked ->
                                                         if (user != null) {
@@ -730,7 +777,7 @@ private fun RakLensMainShell(
                                         } else {
                                             item(key = "table") {
                                                 CompactComparisonTable(
-                                                    analysis = analysis,
+                                                    analysis = analysis.copy(rankedProducts = filteredProducts),
                                                     selectedProductId = uiState.selectedProductId,
                                                     onSelectProduct = { id -> scannerViewModel.selectProduct(id) },
                                                     onEditClick = scannerViewModel::openEditor,
@@ -767,13 +814,16 @@ private fun RakLensMainShell(
                                             isAllNonFood = analysis.isAllNonFood,
                                             onSelectProduct = { id ->
                                                 scannerViewModel.selectProduct(id)
+                                                if (uiState.activeFilter != ProductFilter.SEMUA) {
+                                                    scannerViewModel.setFilter(ProductFilter.SEMUA)
+                                                }
                                                 val idx = analysis.rankedProducts.indexOfFirst { it.product.id == id }
                                                 if (idx >= 0) {
                                                     scope.launch {
                                                         val targetIndex = if (uiState.viewMode == ComparisonViewMode.CARDS) {
-                                                            3 + idx
+                                                            4 + idx
                                                         } else {
-                                                            3
+                                                            4
                                                         }
                                                         listState.animateScrollToItem(targetIndex)
                                                     }
@@ -793,21 +843,30 @@ private fun RakLensMainShell(
                                                 } else {
                                                     promptSignInForCloud("menyimpan riwayat")
                                                 }
-                                            }
+                                            },
+                                            onShareClick = { shareAnalysisVerdict(analysis) }
                                         )
                                     }
 
                                     item(key = "comparison_header") {
                                         ComparisonSectionHeader(
-                                            productCount = analysis.rankedProducts.size,
+                                            productCount = filteredProducts.size,
                                             viewMode = uiState.viewMode,
                                             onChangeViewMode = scannerViewModel::setViewMode
                                         )
                                     }
 
+                                    item(key = "filter_bar") {
+                                        ProductFilterBar(
+                                            analysis = analysis,
+                                            activeFilter = uiState.activeFilter,
+                                            onSelectFilter = scannerViewModel::setFilter
+                                        )
+                                    }
+
                                     if (uiState.viewMode == ComparisonViewMode.CARDS) {
                                         itemsIndexed(
-                                            items = analysis.rankedProducts,
+                                            items = filteredProducts,
                                             key = { _, item -> item.product.id }
                                         ) { _, item ->
                                             val isFav = item.product.name.trim().lowercase() in favoriteNames
@@ -825,20 +884,21 @@ private fun RakLensMainShell(
                                                 onDetailClick = { product ->
                                                     scannerViewModel.openProductDetail(product.id)
                                                 },
+                                                avoidedAllergens = dietPreferences.avoidedAllergens,
                                                 isFavorite = isFav,
                                                 onToggleFavorite = { ranked ->
-                                                        if (user != null) {
-                                                            cloudViewModel.toggleFavoriteProduct(ranked)
-                                                        } else {
-                                                            promptSignInForCloud("menyimpan favorit")
-                                                        }
+                                                    if (user != null) {
+                                                        cloudViewModel.toggleFavoriteProduct(ranked)
+                                                    } else {
+                                                        promptSignInForCloud("menyimpan favorit")
                                                     }
+                                                }
                                             )
                                         }
                                     } else {
                                         item(key = "comparison_table") {
                                             CompactComparisonTable(
-                                                analysis = analysis,
+                                                analysis = analysis.copy(rankedProducts = filteredProducts),
                                                 selectedProductId = uiState.selectedProductId,
                                                 onSelectProduct = { id -> scannerViewModel.selectProduct(id) },
                                                 onEditClick = scannerViewModel::openEditor,
@@ -866,7 +926,23 @@ private fun RakLensMainShell(
         EditProductSheet(
             product = editingItem,
             onDismiss = scannerViewModel::dismissEditor,
-            onSave = scannerViewModel::saveProductEdit
+            onSave = scannerViewModel::saveProductEdit,
+            onSaveDetailed = { id, price, net, unit, category, name ->
+                scannerViewModel.saveProductEdit(
+                    productId = id,
+                    newPriceIdr = price,
+                    newNetValue = net,
+                    newUnit = unit,
+                    newCategory = category,
+                    newName = name
+                )
+            },
+            onDelete = { id ->
+                scannerViewModel.removeProduct(id)
+                scope.launch {
+                    snackbarHostState.showSnackbar("Produk dihapus dari perbandingan rak.")
+                }
+            }
         )
     }
 
@@ -883,6 +959,7 @@ private fun RakLensMainShell(
             isFavorite = isFav,
             isScanningNutritionLabel = uiState.isScanningNutritionLabel,
             nutritionScanError = uiState.nutritionScanError,
+            dietPreferences = dietPreferences,
             onDismiss = scannerViewModel::dismissProductDetail,
             onEditClick = scannerViewModel::openEditor,
             onToggleFavorite = { ranked ->
@@ -894,6 +971,20 @@ private fun RakLensMainShell(
             },
             onScanNutritionCamera = ::handleScanNutritionCamera,
             onScanNutritionGallery = ::handleScanNutritionGallery
+        )
+    }
+
+    if (showDietPrefsSheet) {
+        DietPreferencesSheet(
+            currentPreferences = dietPreferences,
+            onDismiss = { showDietPrefsSheet = false },
+            onSave = { updated ->
+                onUpdateDietPreferences(updated)
+                showDietPrefsSheet = false
+                scope.launch {
+                    snackbarHostState.showSnackbar("Preferensi gizi & alergen tersimpan.")
+                }
+            }
         )
     }
 }

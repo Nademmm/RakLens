@@ -17,8 +17,11 @@ data class ScanHistoryItem(
     val sugarGPerPack: Double = 0.0,
     val proteinGPerPack: Double = 0.0,
     val caloriesKcalPerPack: Double = 0.0,
-    val shortInsight: String = ""
-)
+    val shortInsight: String = "",
+    val category: String = ProductCategory.FOOD_BEVERAGE.name
+) {
+    fun isNonFood(): Boolean = ProductCategory.fromRaw(category) == ProductCategory.NON_FOOD
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -58,6 +61,9 @@ data class FavoriteProductEntity(
     val priceEstimated: Boolean = false,
     val purchased: Boolean = false,
     val note: String = "",
+    val category: String = ProductCategory.FOOD_BEVERAGE.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isNonFood(): Boolean = ProductCategory.fromRaw(category) == ProductCategory.NON_FOOD
+}

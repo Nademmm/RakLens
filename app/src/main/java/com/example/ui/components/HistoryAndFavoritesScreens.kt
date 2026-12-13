@@ -260,7 +260,7 @@ private fun ScanHistoryCard(
                     )
 
                     Text(
-                        text = "Pemenang: ${ShelfMathEngine.formatIdr(entry.winnerPricePer100)} / 100${entry.winnerUnit} • ${entry.itemCount} produk",
+                        text = "Pemenang: ${ShelfMathEngine.formatIdr(entry.winnerPricePer100)}${ShelfMathEngine.unitPriceShortSuffix(entry.winnerUnit)} • ${entry.itemCount} produk",
                         style = TabularSmallStyle,
                         color = colors.emeraldText
                     )
@@ -392,18 +392,25 @@ private fun ScanHistoryCard(
                                             modifier = Modifier.weight(1f).padding(end = 8.dp)
                                         )
                                         Text(
-                                            text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}/100${item.netContentUnit}",
+                                            text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(item.netContentUnit)}",
                                             style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                                             color = if (index == 0) colors.emeraldText else colors.inkPrimary
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "${ShelfMathEngine.formatIdr(item.priceIdr)} • ${
+                                    val detailLine = if (item.isNonFood()) {
+                                        "${ShelfMathEngine.formatIdr(item.priceIdr)} • ${
+                                            ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)
+                                        } • Non-Makanan (gizi tidak berlaku)"
+                                    } else {
+                                        "${ShelfMathEngine.formatIdr(item.priceIdr)} • ${
                                             ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)
                                         } • Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Prot ${
                                             ShelfMathEngine.formatDecimal(item.proteinGPerPack)
-                                        }g • ${item.caloriesKcalPerPack.toInt()} kkal",
+                                        }g • ${item.caloriesKcalPerPack.toInt()} kkal"
+                                    }
+                                    Text(
+                                        text = detailLine,
                                         style = TabularSmallStyle,
                                         color = colors.inkSecondary
                                     )
@@ -683,16 +690,20 @@ private fun FavoriteChecklistCard(
                     Text(
                         text = "• ${ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)} (${
                             ShelfMathEngine.formatIdr(item.pricePer100Unit)
-                        }/100${item.netContentUnit})",
+                        }${ShelfMathEngine.unitPriceShortSuffix(item.netContentUnit)})",
                         style = TabularSmallStyle,
                         color = colors.emeraldText
                     )
                 }
 
                 Text(
-                    text = "Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Protein ${
-                        ShelfMathEngine.formatDecimal(item.proteinGPerPack)
-                    }g • ${item.caloriesKcalPerPack.toInt()} kkal",
+                    text = if (item.isNonFood()) {
+                        "Non-Makanan • Komposisi gizi tidak berlaku"
+                    } else {
+                        "Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Protein ${
+                            ShelfMathEngine.formatDecimal(item.proteinGPerPack)
+                        }g • ${item.caloriesKcalPerPack.toInt()} kkal"
+                    },
                     style = TabularSmallStyle,
                     color = colors.inkMuted
                 )

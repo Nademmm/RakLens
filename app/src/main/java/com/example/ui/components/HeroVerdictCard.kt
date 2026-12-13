@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +48,7 @@ fun HeroVerdictCard(
     isSavingHistory: Boolean = false,
     isSavedHistory: Boolean = false,
     onSaveHistoryClick: (() -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val winner = analysis.winner ?: return
@@ -143,7 +145,7 @@ fun HeroVerdictCard(
                             color = colors.emeraldText
                         )
                         Text(
-                            text = "per 100$unit",
+                            text = ShelfMathEngine.unitPriceDenominatorLabel(winner.product.netContentUnit),
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.inkSecondary
                         )
@@ -202,7 +204,7 @@ fun HeroVerdictCard(
                             )
                             Text(
                                 text = if (analysis.isAllNonFood) {
-                                    "Produk di rak ini bukan makanan/minuman, sehingga komposisi gizi (gula, protein, kalori) tidak berlaku. Perbandingan difokuskan pada harga per 100$unit dan deteksi promo jebakan."
+                                    "Produk di rak ini bukan makanan/minuman, sehingga komposisi gizi (gula, protein, kalori) tidak berlaku. Perbandingan difokuskan pada harga ${ShelfMathEngine.unitPriceDenominatorLabel(winner.product.netContentUnit)} dan deteksi promo jebakan."
                                 } else {
                                     "Terdapat ${analysis.nonFoodCount} produk non-makanan di foto ini. Komposisi gizi hanya dihitung untuk produk makanan & minuman."
                                 },
@@ -294,49 +296,82 @@ fun HeroVerdictCard(
                     }
                 }
 
-                if (onSaveHistoryClick != null) {
+                if (onSaveHistoryClick != null || onShareClick != null) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = onSaveHistoryClick,
-                        enabled = !isSavingHistory && !isSavedHistory,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSavedHistory) colors.emeraldAccent else colors.borderHairline
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
-                            contentColor = if (isSavedHistory) colors.emeraldText else colors.inkPrimary,
-                            disabledContainerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
-                            disabledContentColor = if (isSavedHistory) colors.emeraldText else colors.inkSecondary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("save_history_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isSavingHistory) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.inkPrimary
-                            )
-                            Spacer(modifier = Modifier.size(8.dp))
-                            Text(
-                                text = "Menyimpan ke Riwayat...",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (isSavedHistory) Icons.Filled.CloudDone else Icons.Filled.BookmarkAdded,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.size(8.dp))
-                            Text(
-                                text = if (isSavedHistory) "Tersimpan di Riwayat Cloud" else "Simpan ke Riwayat",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                        if (onSaveHistoryClick != null) {
+                            OutlinedButton(
+                                onClick = onSaveHistoryClick,
+                                enabled = !isSavingHistory && !isSavedHistory,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSavedHistory) colors.emeraldAccent else colors.borderHairline
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
+                                    contentColor = if (isSavedHistory) colors.emeraldText else colors.inkPrimary,
+                                    disabledContainerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
+                                    disabledContentColor = if (isSavedHistory) colors.emeraldText else colors.inkSecondary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("save_history_button")
+                            ) {
+                                if (isSavingHistory) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.inkPrimary
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(
+                                        text = "Menyimpan...",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isSavedHistory) Icons.Filled.CloudDone else Icons.Filled.BookmarkAdded,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text(
+                                        text = if (isSavedHistory) "Tersimpan" else "Simpan Riwayat",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        }
+
+                        if (onShareClick != null) {
+                            OutlinedButton(
+                                onClick = onShareClick,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, colors.borderStrong),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.surfaceCard,
+                                    contentColor = colors.inkPrimary
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("share_verdict_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = "Bagikan hasil scan",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(
+                                    text = "Bagikan",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
                         }
                     }
                 }

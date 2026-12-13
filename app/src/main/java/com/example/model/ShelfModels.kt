@@ -188,3 +188,10 @@ enum class ComparisonViewMode {
     CARDS,
     TABLE
 }
+
+enum class ProductFilter(val label: String) {
+    SEMUA("Semua"),
+    PROMO_JEBAKAN("Promo Jebakan"),
+    RENDAH_GULA("Rendah Gula"),
+    TERVERIFIKASI("Gizi Terverifikasi")
+}

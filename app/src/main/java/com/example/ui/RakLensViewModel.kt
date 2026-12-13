@@ -14,10 +14,15 @@ import com.example.domain.IndonesianProductCatalog
 import com.example.domain.ShelfMathEngine
 import com.example.model.ComparisonViewMode
 import com.example.model.NetUnit
+import com.example.model.NutritionDetails
 import com.example.model.NutritionSource
+import com.example.model.ProductCategory
+import com.example.model.ProductFilter
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -54,6 +59,7 @@ data class RakLensUiState(
     val selectedGoal: ShoppingGoal = ShoppingGoal.PALING_HEMAT,
     val showOverlay: Boolean = true,
     val viewMode: ComparisonViewMode = ComparisonViewMode.CARDS,
+    val activeFilter: ProductFilter = ProductFilter.SEMUA,
     val selectedProductId: String? = null,
     val editingProduct: RawShelfProduct? = null,
     val detailProductId: String? = null,
@@ -177,7 +183,8 @@ class RakLensViewModel(
                     stageIndex = 0
                 ),
                 selectedProductId = null,
-                editingProduct = null
+                editingProduct = null,
+                activeFilter = ProductFilter.SEMUA
             )
         }
 
@@ -315,6 +322,10 @@ class RakLensViewModel(
         _uiState.update { it.copy(viewMode = mode) }
     }
 
+    fun setFilter(filter: ProductFilter) {
+        _uiState.update { it.copy(activeFilter = filter) }
+    }
+
     fun selectProduct(productId: String?) {
         _uiState.update { it.copy(selectedProductId = productId) }
     }
@@ -427,24 +438,66 @@ class RakLensViewModel(
         productId: String,
         newPriceIdr: Double,
         newNetValue: Double,
-        newUnit: NetUnit
+        newUnit: NetUnit,
+        newCategory: ProductCategory? = null,
+        newName: String? = null
     ) {
         if (newPriceIdr <= 0.0 || newNetValue <= 0.0) return
 
         rawProducts = rawProducts.map { item ->
             if (item.id == productId) {
+                val resolvedCategory = newCategory ?: item.category
+                val resolvedName = newName?.trim()?.takeIf { it.isNotBlank() } ?: item.name
+                val sizeRatio = if (item.netContentValue > 0.0) {
+                    newNetValue / item.netContentValue
+                } else 1.0
+                val sizeChanged = abs(sizeRatio - 1.0) > 0.01
+
                 val edited = item.copy(
+                    name = resolvedName,
                     priceIdr = newPriceIdr,
                     isPriceEstimated = false,
                     netContentValue = newNetValue,
                     netContentUnit = newUnit,
+                    category = resolvedCategory,
                     isUserEdited = true
                 )
-                // Re-calibrate BPOM nutrition automatically if user changed the net content size on edible products
-                if (edited.category.supportsNutrition) {
-                    IndonesianProductCatalog.calibrate(edited, cachedCloudProfiles)
-                } else {
-                    edited
+
+                when {
+                    !resolvedCategory.supportsNutrition -> {
+                        edited.copy(
+                            sugarGPerPack = 0.0,
+                            proteinGPerPack = 0.0,
+                            caloriesKcalPerPack = 0.0,
+                            isNutritionEstimated = false,
+                            isNutritionVerified = false,
+                            nutritionSource = NutritionSource.NOT_APPLICABLE,
+                            nutritionDetails = NutritionDetails()
+                        )
+                    }
+                    // Preserve user-scanned back-of-pack label or Open Food Facts verification!
+                    item.category.supportsNutrition &&
+                        (item.nutritionSource == NutritionSource.SCANNED_LABEL ||
+                            item.nutritionSource == NutritionSource.OPEN_FOOD_FACTS) -> {
+                        if (sizeChanged) scaleNutritionProportionally(edited, sizeRatio) else edited
+                    }
+                    else -> {
+                        val calibrated = IndonesianProductCatalog.calibrate(edited, cachedCloudProfiles)
+                        if (calibrated.isNutritionVerified) {
+                            calibrated
+                        } else if (sizeChanged && item.category.supportsNutrition) {
+                            scaleNutritionProportionally(
+                                edited.copy(nutritionSource = NutritionSource.AI_ESTIMATE),
+                                sizeRatio
+                            )
+                        } else {
+                            edited.copy(
+                                isNutritionEstimated = true,
+                                isNutritionVerified = false,
+                                nutritionSource = NutritionSource.AI_ESTIMATE
+                            )
+                        }
+                    }
                 }
             } else {
                 item
@@ -472,6 +525,59 @@ class RakLensViewModel(
         }
     }
 
+    fun removeProduct(productId: String) {
+        val remaining = rawProducts.filterNot { it.id == productId }
+        rawProducts = remaining
+        _uiState.update { state ->
+            val currentScreen = state.screenState
+            if (remaining.isEmpty()) {
+                state.copy(
+                    screenState = ScanScreenState.Idle,
+                    selectedProductId = null,
+                    editingProduct = null,
+                    detailProductId = null,
+                    activeFilter = ProductFilter.SEMUA
+                )
+            } else if (currentScreen is ScanScreenState.Success) {
+                val updated = ShelfMathEngine.evaluate(
+                    products = remaining,
+                    goal = state.selectedGoal,
+                    aiShelfSummary = aiSummary,
+                    duplicateMergedCount = lastDuplicateMergedCount,
+                    skippedObscuredCount = lastSkippedObscuredCount
+                )
+                state.copy(
+                    screenState = currentScreen.copy(analysis = updated),
+                    editingProduct = if (state.editingProduct?.id == productId) null else state.editingProduct,
+                    detailProductId = if (state.detailProductId == productId) null else state.detailProductId,
+                    selectedProductId = if (state.selectedProductId == productId) updated.winner?.product?.id else state.selectedProductId
+                )
+            } else {
+                state.copy(editingProduct = null, detailProductId = null)
+            }
+        }
+    }
+
+    private fun scaleNutritionProportionally(product: RawShelfProduct, ratio: Double): RawShelfProduct {
+        val safeRatio = ratio.coerceIn(0.05, 25.0)
+        fun r1(v: Double): Double = ((v * safeRatio) * 10.0).roundToInt() / 10.0
+        fun r0(v: Double): Double = (v * safeRatio).roundToInt().toDouble()
+        val d = product.nutritionDetails
+        return product.copy(
+            sugarGPerPack = r1(product.sugarGPerPack),
+            proteinGPerPack = r1(product.proteinGPerPack),
+            caloriesKcalPerPack = r0(product.caloriesKcalPerPack),
+            nutritionDetails = d.copy(
+                fatGPerPack = d.fatGPerPack?.let(::r1),
+                saturatedFatGPerPack = d.saturatedFatGPerPack?.let(::r1),
+                carbsGPerPack = d.carbsGPerPack?.let(::r1),
+                sodiumMgPerPack = d.sodiumMgPerPack?.let(::r0),
+                fiberGPerPack = d.fiberGPerPack?.let(::r1),
+                servingsPerPack = d.servingsPerPack?.let(::r1)
+            )
+        )
+    }
+
     fun resetToCapture() {
         activeAnalysisJob?.cancel()
         activeAnalysisJob = null
@@ -488,6 +594,7 @@ class RakLensViewModel(
                 selectedProductId = null,
                 editingProduct = null,
                 detailProductId = null,
+                activeFilter = ProductFilter.SEMUA,
                 isScanningNutritionLabel = false,
                 nutritionScanError = null
             )

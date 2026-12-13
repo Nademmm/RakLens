@@ -10,9 +10,12 @@ rules_version = '2';
 //
 // Collection: users/{userId}/scan_history/{scanId}
 //   User-owned shelf scan history. Owner-only read/create/update/delete.
+//   Supports up to 20 unique SKUs per photo (itemCount: 1..20, fakePromoCount: 0..20,
+//   highSugarCount: 0..20, summaryItems: list of 1..20 maps).
 //
 // Collection: users/{userId}/favorites/{favoriteId}
 //   User-owned favorite products. Owner-only read/create/update/delete.
+//   14 required fields + optional 'category' ('FOOD_BEVERAGE' | 'NON_FOOD', immutable after create).
 //
 // Collection: users/{userId}/nutrition_submissions/{submissionId}
 //   User-owned nutrition label verification submissions. Immutable after create.
@@ -71,6 +74,10 @@ service cloud.firestore {
       return goal is string && goal in ['PALING_HEMAT', 'RENDAH_GULA', 'TINGGI_PROTEIN', 'PILIHAN_CERDAS'];
     }
 
+    function isValidProductCategory(category) {
+      return category is string && category in ['FOOD_BEVERAGE', 'NON_FOOD'];
+    }
+
     function isValidScanHistory(data, userId) {
       return data.userId is string &&
              data.userId == userId &&
@@ -80,10 +87,10 @@ service cloud.firestore {
              data.winnerPricePer100 is number && data.winnerPricePer100 >= 0 && data.winnerPricePer100 <= 100000000 &&
              isValidUnit(data.winnerUnit) &&
              data.heroSavingsBadge is string && data.heroSavingsBadge.size() <= 200 &&
-             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 10 &&
-             data.fakePromoCount is int && data.fakePromoCount >= 0 && data.fakePromoCount <= 10 &&
-             data.highSugarCount is int && data.highSugarCount >= 0 && data.highSugarCount <= 10 &&
-             data.summaryItems is list && data.summaryItems.size() >= 1 && data.summaryItems.size() <= 10 &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 20 &&
+             data.fakePromoCount is int && data.fakePromoCount >= 0 && data.fakePromoCount <= 20 &&
+             data.highSugarCount is int && data.highSugarCount >= 0 && data.highSugarCount <= 20 &&
+             data.summaryItems is list && data.summaryItems.size() >= 1 && data.summaryItems.size() <= 20 &&
              data.summaryItems[0] is map;
     }
 
@@ -100,7 +107,8 @@ service cloud.firestore {
              data.caloriesKcalPerPack is number && data.caloriesKcalPerPack >= 0 && data.caloriesKcalPerPack <= 50000 &&
              data.priceEstimated is bool &&
              data.purchased is bool &&
-             data.note is string && data.note.size() <= 200;
+             data.note is string && data.note.size() <= 200 &&
+             (!('category' in data) || isValidProductCategory(data.category));
     }
 
     function isValidNutritionSubmission(data, userId) {
@@ -181,7 +189,7 @@ service cloud.firestore {
                          'userId', 'productName', 'priceIdr', 'netContentValue',
                          'netContentUnit', 'pricePer100Unit', 'sugarGPerPack',
                          'proteinGPerPack', 'caloriesKcalPerPack', 'priceEstimated',
-                         'purchased', 'note', 'createdAt', 'updatedAt'
+                         'purchased', 'note', 'category', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&

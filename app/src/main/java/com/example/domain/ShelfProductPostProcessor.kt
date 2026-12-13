@@ -66,7 +66,8 @@ object ShelfProductPostProcessor {
         setOf("melati", "jasmine"),
         setOf("hijau", "green", "matcha"),
         setOf("moka", "mocha", "kopi", "coffee", "latte", "cappuccino", "americano"),
-        setOf("taro", "pisang", "banana", "melon", "karamel", "caramel", "almond", "cashew", "tempe", "singkong")
+        setOf("taro", "pisang", "banana", "melon", "karamel", "caramel", "almond", "cashew", "tempe", "singkong"),
+        setOf("rose", "mawar", "lavender", "sereh", "lemongrass", "pine", "cemara", "mint", "menthol", "cool", "sakura", "bali", "classic", "fresh")
     )
 
     private val sizeTokenRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg|pcs)\b""")
@@ -77,20 +78,27 @@ object ShelfProductPostProcessor {
         "sampo", "shampoo", "conditioner", "kondisioner", "sabun", "soap", "bodywash",
         "deterjen", "detergent", "pewangi", "pelembut", "softener", "pembersih", "karbol",
         "disinfektan", "pemutih", "rinso", "daia", "attack", "soklin", "molto", "downy",
-        "sunlight", "wipol", "vixal", "harpic", "baygon", "pepsodent", "ciptadent",
-        "sensodyne", "odol", "lifebuoy", "dettol", "nuvo", "biore", "shinzui", "pantene",
-        "sunsilk", "tresemme", "rejoice", "serasoft", "rexona", "nivea", "garnier",
-        "wardah", "kahf", "ponds", "vaseline", "citra", "sunscreen", "deodorant", "deodoran",
-        "lotion", "micellar", "serum", "paseo", "tisu", "tissue", "mamypoko", "sweety",
+        "sunlight", "wipol", "vixal", "harpic", "cif", "baygon", "pepsodent", "ciptadent",
+        "sensodyne", "closeup", "formula", "odol", "lifebuoy", "dettol", "nuvo", "biore",
+        "shinzui", "dove", "lux", "giv", "pantene", "sunsilk", "tresemme", "rejoice",
+        "serasoft", "clear", "zinc", "rexona", "nivea", "garnier", "wardah", "kahf",
+        "ponds", "vaseline", "citra", "scarlett", "emina", "maybelline", "gatsby", "axe",
+        "posh", "sunscreen", "deodorant", "deodoran", "lotion", "micellar", "serum",
+        "paseo", "nice", "jolly", "tessa", "mitu", "tisu", "tissue", "mamypoko", "sweety",
         "pampers", "popok", "diapers", "pembalut", "laurier", "charm", "autan", "soffell",
-        "parfum", "cologne", "baterai", "alkaline", "pulpen", "pensil"
+        "stella", "glade", "bayfresh", "kispray", "rapika", "zwitsal", "cussons",
+        "parfum", "cologne", "baterai", "alkaline", "energizer", "pulpen", "pensil",
+        "jaz1", "boom", "ekonomi", "sayang", "bagus", "swallow"
     )
 
     private val nonFoodPhrases = listOf(
-        "pasta gigi", "sikat gigi", "cuci piring", "mama lemon", "pembersih lantai",
+        "pasta gigi", "sikat gigi", "cuci piring", "mama lemon", "mama lime",
+        "pembersih lantai", "super pell", "so klin", "gentle gen", "close up",
+        "oral b", "oral-b", "make over", "my baby", "kapur barus", "force magic",
         "obat nyamuk", "body wash", "facial wash", "face wash", "head shoulders",
         "head & shoulders", "minyak kayu putih", "minyak telon", "sabun cair",
-        "sabun mandi", "hand wash", "hand sanitizer", "tisu basah", "tisu wajah"
+        "sabun mandi", "hand wash", "hand sanitizer", "tisu basah", "tisu wajah",
+        "pengharum ruangan", "pelicin pakaian"
     )
 
     fun process(
@@ -126,7 +134,7 @@ object ShelfProductPostProcessor {
     internal fun isLikelyHallucinatedOrObscured(item: RawShelfProduct): Boolean {
         val boxW = item.box2d.safeXmax - item.box2d.safeXmin
         val boxH = item.box2d.safeYmax - item.box2d.safeYmin
-        if (boxW < 18 || boxH < 18) return true
+        if (boxW < 14 || boxH < 14) return true
 
         val trimmedName = item.name.trim()
         if (trimmedName.length < 3) return true
@@ -134,14 +142,21 @@ object ShelfProductPostProcessor {
         val nameWithoutSizes = trimmedName.lowercase().replace(sizeTokenRegex, " ")
         val nameTokens = tokenizePlain(nameWithoutSizes)
             .filterNot { it.matches(Regex("""^\d+$""")) || it in setOf("ml", "g", "gr", "kg", "l", "pcs") }
-        val hasSpecificIdentity = nameTokens.any { it !in genericOnlyWords } ||
-            tokenizePlain(item.brand).any { it !in genericOnlyWords }
+        val specificNameTokens = nameTokens.filter { it !in genericOnlyWords }
+        val specificBrandTokens = tokenizePlain(item.brand).filter { it !in genericOnlyWords }
+        val hasSpecificIdentity = specificNameTokens.isNotEmpty() || specificBrandTokens.isNotEmpty()
 
         if (!hasSpecificIdentity) return true
 
-        // Drop low-confidence detections that also have no readable price tag on shelf.
+        // Only drop low-confidence items if they are also tiny/ambiguous (single weak token + no price).
+        // Never discard real recognizable edge/lower-shelf products (e.g., cropped Chiki/Taro/Dettol) just
+        // because their price tag is outside the camera frame!
         if (item.confidence == DetectionConfidence.LOW && item.isPriceEstimated) {
-            return true
+            val isTinyBox = boxW < 28 || boxH < 28
+            val isWeakSingleToken = (specificNameTokens.size + specificBrandTokens.size) <= 1
+            if (isTinyBox || isWeakSingleToken) {
+                return true
+            }
         }
 
         return false
@@ -243,14 +258,23 @@ object ShelfProductPostProcessor {
         val tokensB = extractSkuCoreTokens(b)
         if (hasConflictingVariants(tokensA, tokensB)) return false
 
-        // Exact normalized SKU match or very high token overlap (Jaccard >= 0.78)
+        // Exact normalized SKU match or very high token overlap (Jaccard >= 0.85 without differing variant words)
         if (tokensA.isNotEmpty() && tokensA == tokensB) return true
         val jaccard = jaccardSimilarity(tokensA, tokensB)
-        if (jaccard >= 0.78) return true
+        val iou = computeIoU(a.box2d, b.box2d)
+
+        // If both items contain distinct non-noise tokens absent from the other (e.g. different scents/flavors/lines)
+        // and sit at separate horizontal/vertical locations (IoU < 0.50), treat them as distinct SKUs.
+        val onlyInA = tokensA - tokensB
+        val onlyInB = tokensB - tokensA
+        if (onlyInA.isNotEmpty() && onlyInB.isNotEmpty() && iou < 0.50) {
+            return false
+        }
+
+        if (jaccard >= 0.82) return true
 
         // Physical bounding box overlap on the same bottle/pack (IoU >= 0.65) with shared brand token
-        val iou = computeIoU(a.box2d, b.box2d)
-        if (iou >= 0.65 && jaccard >= 0.4) return true
+        if (iou >= 0.65 && jaccard >= 0.45) return true
 
         return false
     }

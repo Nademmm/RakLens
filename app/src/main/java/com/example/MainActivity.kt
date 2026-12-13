@@ -10,11 +10,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.appcheck.configureAppCheck
+import com.example.model.AllergenOption
+import com.example.model.DietPreferences
 import com.example.ui.RakLensApp
 import com.example.ui.theme.RakLensTheme
 
 private const val THEME_PREFS = "raklens_prefs"
 private const val KEY_DARK_MODE = "dark_mode_enabled"
+private const val KEY_DAILY_SUGAR_LIMIT = "daily_sugar_limit_g"
+private const val KEY_AVOIDED_ALLERGENS = "avoided_allergens"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,15 +30,33 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val prefs = getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE)
         val initialDark = prefs.getBoolean(KEY_DARK_MODE, false)
+        val initialSugarLimit = prefs.getInt(KEY_DAILY_SUGAR_LIMIT, 50).coerceIn(25, 50)
+        val initialAllergenIds = prefs.getStringSet(KEY_AVOIDED_ALLERGENS, emptySet()).orEmpty()
+        val initialDietPrefs = DietPreferences(
+            dailySugarLimitG = initialSugarLimit,
+            avoidedAllergens = AllergenOption.entries.filter { it.id in initialAllergenIds }.toSet()
+        )
 
         setContent {
             var darkTheme by remember { mutableStateOf(initialDark) }
+            var dietPreferences by remember { mutableStateOf(initialDietPrefs) }
             RakLensTheme(darkTheme = darkTheme) {
                 RakLensApp(
                     darkTheme = darkTheme,
                     onToggleDarkTheme = { enabled ->
                         darkTheme = enabled
                         prefs.edit().putBoolean(KEY_DARK_MODE, enabled).apply()
+                    },
+                    dietPreferences = dietPreferences,
+                    onUpdateDietPreferences = { updated ->
+                        dietPreferences = updated
+                        prefs.edit()
+                            .putInt(KEY_DAILY_SUGAR_LIMIT, updated.dailySugarLimitG)
+                            .putStringSet(
+                                KEY_AVOIDED_ALLERGENS,
+                                updated.avoidedAllergens.map { it.id }.toSet()
+                            )
+                            .apply()
                     }
                 )
             }

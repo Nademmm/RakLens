@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.ShelfMathEngine
+import com.example.model.AllergenDetector
+import com.example.model.DietPreferences
 import com.example.model.NetUnit
 import com.example.model.NutritionSource
 import com.example.model.RankedProduct
@@ -65,8 +67,6 @@ import com.example.ui.theme.TabularMetricStyle
 import com.example.ui.theme.TabularSmallStyle
 import kotlin.math.roundToInt
 
-private const val KEMENKES_DAILY_SUGAR_LIMIT_G = 50.0
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProductDetailSheet(
@@ -75,6 +75,7 @@ fun ProductDetailSheet(
     isFavorite: Boolean,
     isScanningNutritionLabel: Boolean,
     nutritionScanError: String?,
+    dietPreferences: DietPreferences = DietPreferences(),
     onDismiss: () -> Unit,
     onEditClick: (RawShelfProduct) -> Unit,
     onToggleFavorite: (RankedProduct) -> Unit,
@@ -95,6 +96,7 @@ fun ProductDetailSheet(
             isFavorite = isFavorite,
             isScanningNutritionLabel = isScanningNutritionLabel,
             nutritionScanError = nutritionScanError,
+            dietPreferences = dietPreferences,
             onDismiss = onDismiss,
             onEditClick = onEditClick,
             onToggleFavorite = onToggleFavorite,
@@ -116,6 +118,7 @@ fun ProductDetailContent(
     isFavorite: Boolean,
     isScanningNutritionLabel: Boolean,
     nutritionScanError: String?,
+    dietPreferences: DietPreferences = DietPreferences(),
     onDismiss: () -> Unit,
     onEditClick: (RawShelfProduct) -> Unit,
     onToggleFavorite: (RankedProduct) -> Unit,
@@ -232,7 +235,7 @@ fun ProductDetailContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Harga / 100$unit",
+                            text = ShelfMathEngine.unitPriceColumnTitle(product.netContentUnit),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.inkSecondary
                         )
@@ -285,9 +288,10 @@ fun ProductDetailContent(
                 if (item.isFakePromo || item.isOverpriced || !product.promoLabelSeen.isNullOrBlank()) {
                     val statusBg = if (item.isFakePromo) colors.redBg else if (item.isOverpriced) colors.amberBg else colors.cobaltBg
                     val statusFg = if (item.isFakePromo) colors.redText else if (item.isOverpriced) colors.amberText else colors.cobaltText
+                    val denomLabel = ShelfMathEngine.unitPriceDenominatorLabel(product.netContentUnit)
                     val statusText = when {
-                        item.isFakePromo -> "Promo jebakan: berlabel \"${product.promoLabelSeen}\", tapi ${item.percentMoreExpensiveThanBest}% lebih mahal per 100$unit dibanding yang termurah di rak."
-                        item.isOverpriced -> "Kurang hemat: ${item.percentMoreExpensiveThanBest}% lebih mahal per 100$unit dibanding pilihan terhemat di rak."
+                        item.isFakePromo -> "Promo jebakan: berlabel \"${product.promoLabelSeen}\", tapi ${item.percentMoreExpensiveThanBest}% lebih mahal $denomLabel dibanding yang termurah di rak."
+                        item.isOverpriced -> "Kurang hemat: ${item.percentMoreExpensiveThanBest}% lebih mahal $denomLabel dibanding pilihan terhemat di rak."
                         else -> "Tag promo terlihat di rak: \"${product.promoLabelSeen}\"."
                     }
                     Surface(
@@ -314,15 +318,59 @@ fun ProductDetailContent(
         )
 
         if (supportsNutrition) {
+            // Personal Allergen Alert Banner (only shown if user enabled avoided allergens and product matches)
+            val allergenMatches = AllergenDetector.findMatches(product, dietPreferences.avoidedAllergens)
+            if (allergenMatches.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.redBg,
+                    border = BorderStroke(1.5.dp, colors.redAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("allergen_alert_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = colors.redText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Peringatan Alergen / Bahan Dihindari",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.redText
+                            )
+                        }
+                        val detailStr = allergenMatches.joinToString("; ") { match ->
+                            "${match.allergen.label} (${match.matchedTerms.joinToString(", ")})"
+                        }
+                        Text(
+                            text = "Terdeteksi pada nama/komposisi produk: $detailStr.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.redText
+                        )
+                    }
+                }
+            }
+
             // BPOM-style Factual Nutrition Facts Table
             NutritionFactsTableCard(
                 item = item
             )
 
-            // Daily Sugar Limit Gauge (Kemenkes RI 50g/hari)
+            // Daily Sugar Limit Gauge (Personal Target or Kemenkes RI 50g/hari)
             SugarDailyLimitCard(
                 sugarGPerPack = product.sugarGPerPack,
-                isHighSugar = item.isHighSugar
+                isHighSugar = item.isHighSugar,
+                dailyLimitG = dietPreferences.dailySugarLimitG
             )
 
             // Ingredients (Komposisi) Card
@@ -370,7 +418,7 @@ fun ProductDetailContent(
                         )
                     }
                     Text(
-                        text = "Informasi nilai gizi (energi, gula, protein, lemak, natrium) tidak berlaku untuk produk kategori ini. RakLens membandingkan produk ini berdasarkan harga per 100$unit dan deteksi promo jebakan.",
+                        text = "Informasi nilai gizi (energi, gula, protein, lemak, natrium) tidak berlaku untuk produk kategori ini. RakLens membandingkan produk ini berdasarkan harga ${ShelfMathEngine.unitPriceDenominatorLabel(product.netContentUnit)} dan deteksi promo jebakan.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
@@ -767,11 +815,13 @@ private data class NutritionTableRowData(
 @Composable
 private fun SugarDailyLimitCard(
     sugarGPerPack: Double,
-    isHighSugar: Boolean
+    isHighSugar: Boolean,
+    dailyLimitG: Int = 50
 ) {
     val colors = RakLensThemeTokens.colors
-    val percent = ((sugarGPerPack / KEMENKES_DAILY_SUGAR_LIMIT_G) * 100.0).roundToInt().coerceAtLeast(0)
-    val fraction = (sugarGPerPack / KEMENKES_DAILY_SUGAR_LIMIT_G).toFloat().coerceIn(0f, 1f)
+    val safeLimit = dailyLimitG.coerceIn(10, 100).toDouble()
+    val percent = ((sugarGPerPack / safeLimit) * 100.0).roundToInt().coerceAtLeast(0)
+    val fraction = (sugarGPerPack / safeLimit).toFloat().coerceIn(0f, 1f)
     val barColor = when {
         percent > 40 || isHighSugar -> colors.redAccent
         percent > 20 -> colors.amberAccent
@@ -781,6 +831,11 @@ private fun SugarDailyLimitCard(
         percent > 40 || isHighSugar -> colors.redText
         percent > 20 -> colors.amberText
         else -> colors.emeraldText
+    }
+    val referenceLabel = if (dailyLimitG == 50) {
+        "batas anjuran gula harian Kemenkes RI (50g/hari)"
+    } else {
+        "target batas gula harian pribadi kamu (${dailyLimitG}g/hari)"
     }
 
     Surface(
@@ -804,7 +859,7 @@ private fun SugarDailyLimitCard(
                     color = colors.inkPrimary
                 )
                 Text(
-                    text = "$percent% dari 50g",
+                    text = "$percent% dari ${dailyLimitG}g",
                     style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                     color = textColor
                 )
@@ -827,7 +882,7 @@ private fun SugarDailyLimitCard(
                 }
             }
             Text(
-                text = "1 kemasan utuh (${ShelfMathEngine.formatDecimal(sugarGPerPack)}g gula) setara $percent% batas anjuran gula harian Kemenkes RI (50g/hari).",
+                text = "1 kemasan utuh (${ShelfMathEngine.formatDecimal(sugarGPerPack)}g gula) setara $percent% $referenceLabel.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )

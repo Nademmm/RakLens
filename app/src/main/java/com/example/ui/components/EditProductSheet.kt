@@ -11,13 +11,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -38,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
 import com.example.model.NetUnit
+import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -48,11 +58,14 @@ import kotlin.math.roundToInt
 fun EditProductSheet(
     product: RawShelfProduct,
     onDismiss: () -> Unit,
-    onSave: (productId: String, newPriceIdr: Double, newNetValue: Double, newUnit: NetUnit) -> Unit
+    onSave: (productId: String, newPriceIdr: Double, newNetValue: Double, newUnit: NetUnit) -> Unit,
+    onSaveDetailed: ((productId: String, newPriceIdr: Double, newNetValue: Double, newUnit: NetUnit, newCategory: ProductCategory, newName: String) -> Unit)? = null,
+    onDelete: ((productId: String) -> Unit)? = null
 ) {
     val colors = RakLensThemeTokens.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    var nameInput by remember(product.id) { mutableStateOf(product.name) }
     var priceInput by remember(product.id) {
         mutableStateOf(product.priceIdr.roundToInt().toString())
     }
@@ -65,15 +78,18 @@ fun EditProductSheet(
         mutableStateOf(clean)
     }
     var selectedUnit by remember(product.id) { mutableStateOf(product.netContentUnit) }
+    var selectedCategory by remember(product.id) { mutableStateOf(product.category) }
+    var showDeleteConfirm by remember(product.id) { mutableStateOf(false) }
 
     val parsedPrice = priceInput.replace(".", "").replace(",", "").toDoubleOrNull()
     val parsedNet = netInput.replace(",", ".").toDoubleOrNull()
     val validPrice = parsedPrice?.takeIf { it.isFinite() && it > 0.0 }
     val validNet = parsedNet?.takeIf { it.isFinite() && it > 0.0 }
-    val isValid = validPrice != null && validNet != null
+    val validName = nameInput.trim().takeIf { it.isNotEmpty() }
+    val isValid = validPrice != null && validNet != null && validName != null
 
-    val previewPer100 = if (validPrice != null && validNet != null) {
-        (validPrice / validNet) * 100.0
+    val previewNormalizedPrice = if (validPrice != null && validNet != null) {
+        ShelfMathEngine.computeNormalizedUnitPrice(validPrice, validNet, selectedUnit)
     } else null
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -96,23 +112,41 @@ fun EditProductSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 20.dp)
         ) {
             Text(
-                text = "Edit Harga & Takaran Bersih",
+                text = "Edit Data Produk",
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.inkPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = product.name,
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Koreksi nama, harga, takaran bersih, atau kategori jika perlu.",
+                style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it.take(120) },
+                label = { Text("Nama Produk") },
+                isError = validName == null,
+                supportingText = if (validName == null) {
+                    { Text("Nama produk tidak boleh kosong", color = colors.redText) }
+                } else null,
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_name_input")
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             OutlinedTextField(
                 value = priceInput,
@@ -133,7 +167,7 @@ fun EditProductSheet(
                     .testTag("edit_price_input")
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -175,6 +209,7 @@ fun EditProductSheet(
                                 .height(52.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { selectedUnit = unit }
+                                .testTag("edit_unit_${unit.symbol}")
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 14.dp),
@@ -193,7 +228,48 @@ fun EditProductSheet(
                 }
             }
 
-            if (previewPer100 != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Kategori Produk",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.inkSecondary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ProductCategory.entries.forEach { cat ->
+                    val active = cat == selectedCategory
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) colors.cobaltBg else colors.surfaceCard,
+                        border = BorderStroke(
+                            width = if (active) 1.5.dp else 1.dp,
+                            color = if (active) colors.cobaltAccent else colors.borderHairline
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectedCategory = cat }
+                            .testTag("edit_category_${cat.name.lowercase()}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = cat.displayLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) colors.cobaltText else colors.inkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (previewNormalizedPrice != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                     color = colors.emeraldBg,
@@ -209,12 +285,12 @@ fun EditProductSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Estimasi harga per 100${selectedUnit.symbol}:",
+                            text = "Estimasi harga ${ShelfMathEngine.unitPriceDenominatorLabel(selectedUnit)}:",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.emeraldText
                         )
                         Text(
-                            text = ShelfMathEngine.formatIdr(previewPer100),
+                            text = ShelfMathEngine.formatIdr(previewNormalizedPrice),
                             style = TabularMetricStyle,
                             color = colors.emeraldText
                         )
@@ -222,7 +298,7 @@ fun EditProductSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -239,8 +315,12 @@ fun EditProductSheet(
 
                 Button(
                     onClick = {
-                        if (validPrice != null && validNet != null) {
-                            onSave(product.id, validPrice, validNet, selectedUnit)
+                        if (validPrice != null && validNet != null && validName != null) {
+                            if (onSaveDetailed != null) {
+                                onSaveDetailed(product.id, validPrice, validNet, selectedUnit, selectedCategory, validName)
+                            } else {
+                                onSave(product.id, validPrice, validNet, selectedUnit)
+                            }
                         }
                     },
                     enabled = isValid,
@@ -257,6 +337,64 @@ fun EditProductSheet(
                     Text("Simpan & Hitung Ulang")
                 }
             }
+
+            if (onDelete != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.redAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("delete_product_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = null,
+                        tint = colors.redText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Hapus Produk dari Hasil Scan",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.redText
+                    )
+                }
+            }
         }
+    }
+
+    if (showDeleteConfirm && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = colors.surfaceCard,
+            titleContentColor = colors.inkPrimary,
+            textContentColor = colors.inkSecondary,
+            title = { Text("Hapus Produk dari Hasil Scan?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "\"${product.name}\" akan dihapus dari perbandingan rak saat ini dan peringkat akan dihitung ulang.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Batal", color = colors.inkSecondary)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(product.id)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_product_button")
+                ) {
+                    Text("Hapus", color = colors.redText, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }

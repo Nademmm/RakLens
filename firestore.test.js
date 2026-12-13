@@ -341,3 +341,128 @@ test("Owner can create, get, list, and delete nutrition_submissions; denies unau
   // Owner can delete their own submission
   await assertSucceeds(aliceSubs.doc("sub_1").delete());
 });
+
+test("scan_history accepts up to 20 SKUs and rejects counts or summaryItems exceeding 20", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const colRef = aliceDb.collection("users").doc(ALICE_UID).collection("scan_history");
+
+  const makeSummaryItem = (index) => ({
+    name: `Produk ${index}`,
+    priceIdr: 10000 + index * 500,
+    netContentValue: 500,
+    netContentUnit: "ml",
+    pricePer100Unit: 2000,
+    sugarGPerPack: 10,
+    proteinGPerPack: 5,
+    caloriesKcalPerPack: 150,
+    shortInsight: "Hemat.",
+  });
+
+  const twentyItems = Array.from({ length: 20 }, (_, i) => makeSummaryItem(i + 1));
+  const twentyOneItems = Array.from({ length: 21 }, (_, i) => makeSummaryItem(i + 1));
+
+  // Accepts itemCount: 20, fakePromoCount: 20, highSugarCount: 20, summaryItems.length: 20
+  await assertSucceeds(
+    colRef.doc("scan_20").set({
+      ...validScanPayload(ALICE_UID, created),
+      itemCount: 20,
+      fakePromoCount: 20,
+      highSugarCount: 20,
+      summaryItems: twentyItems,
+    })
+  );
+
+  // Rejects itemCount: 21
+  await assertFails(
+    colRef.doc("scan_21_items").set({
+      ...validScanPayload(ALICE_UID, created),
+      itemCount: 21,
+      summaryItems: twentyItems,
+    })
+  );
+
+  // Rejects fakePromoCount: 21
+  await assertFails(
+    colRef.doc("scan_21_promo").set({
+      ...validScanPayload(ALICE_UID, created),
+      fakePromoCount: 21,
+    })
+  );
+
+  // Rejects highSugarCount: 21
+  await assertFails(
+    colRef.doc("scan_21_sugar").set({
+      ...validScanPayload(ALICE_UID, created),
+      highSugarCount: 21,
+    })
+  );
+
+  // Rejects summaryItems with 21 entries
+  await assertFails(
+    colRef.doc("scan_21_summary").set({
+      ...validScanPayload(ALICE_UID, created),
+      itemCount: 20,
+      summaryItems: twentyOneItems,
+    })
+  );
+});
+
+test("favorites accepts optional valid category, omits category for legacy clients, and rejects invalid or mutated category", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const aliceFavs = aliceDb.collection("users").doc(ALICE_UID).collection("favorites");
+
+  // Legacy client payload without category succeeds
+  await assertSucceeds(
+    aliceFavs.doc("fav_no_category").set(validFavoritePayload(ALICE_UID, created))
+  );
+
+  // Payload with category: 'NON_FOOD' succeeds
+  await assertSucceeds(
+    aliceFavs.doc("fav_non_food").set({
+      ...validFavoritePayload(ALICE_UID, created),
+      category: "NON_FOOD",
+    })
+  );
+
+  // Payload with category: 'FOOD_BEVERAGE' succeeds
+  await assertSucceeds(
+    aliceFavs.doc("fav_food_bev").set({
+      ...validFavoritePayload(ALICE_UID, created),
+      category: "FOOD_BEVERAGE",
+    })
+  );
+
+  // Partial update on a favorite with category still works for allowed mutable fields
+  await assertSucceeds(
+    aliceFavs.doc("fav_non_food").update({
+      purchased: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject invalid category value on create
+  await assertFails(
+    aliceFavs.doc("fav_invalid_category").set({
+      ...validFavoritePayload(ALICE_UID, created),
+      category: "INVALID",
+    })
+  );
+
+  // Reject non-string / null category on create
+  await assertFails(
+    aliceFavs.doc("fav_null_category").set({
+      ...validFavoritePayload(ALICE_UID, created),
+      category: null,
+    })
+  );
+
+  // Reject mutating category on update (immutable after create)
+  await assertFails(
+    aliceFavs.doc("fav_non_food").update({
+      category: "FOOD_BEVERAGE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

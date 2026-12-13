@@ -203,4 +203,46 @@ class ShelfMathEngineTest {
         assertTrue(ranked.pricePer100Unit.isFinite())
         assertTrue(ranked.smartScore.isFinite())
     }
+
+    @Test
+    fun evaluate_pcsUnit_computesPerSinglePieceAndBuildsCleanShareSummary() {
+        val diapersPack = RawShelfProduct(
+            id = "d1",
+            name = "MamyPoko Pants M20",
+            priceIdr = 40000.0,
+            isPriceEstimated = false,
+            netContentValue = 20.0,
+            netContentUnit = NetUnit.PCS,
+            promoLabelSeen = null,
+            sugarGPerPack = 0.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 0.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 100, 500, 350),
+            shortInsight = "Popok isi 20 pcs."
+        )
+        val diapersSmall = diapersPack.copy(
+            id = "d2",
+            name = "MamyPoko Pants M10",
+            priceIdr = 25000.0,
+            netContentValue = 10.0,
+            promoLabelSeen = "Hemat!"
+        )
+
+        val result = ShelfMathEngine.evaluate(
+            products = listOf(diapersPack, diapersSmall),
+            goal = ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = "Kemasan 20 pcs lebih murah per buah."
+        )
+        assertEquals("d1", result.winner?.product?.id)
+        assertEquals(2000.0, result.winner!!.pricePer100Unit, 0.01) // Rp 2.000 / pcs (NOT Rp 200.000!)
+        assertEquals("per 1 pcs", ShelfMathEngine.unitPriceDenominatorLabel(NetUnit.PCS))
+        assertEquals("/pcs", ShelfMathEngine.unitPriceShortSuffix(NetUnit.PCS))
+        assertTrue(result.heroSavingsBadge.contains("per 1 pcs"))
+
+        val shareText = ShelfMathEngine.buildShareSummaryText(result)
+        assertTrue(shareText.contains("MamyPoko Pants M20"))
+        assertTrue(shareText.contains("Rp 2.000/pcs"))
+        assertFalse("Share summary must never contain em dash", shareText.contains('\u2014'))
+    }
 }

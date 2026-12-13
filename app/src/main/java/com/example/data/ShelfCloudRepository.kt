@@ -75,7 +75,7 @@ class ShelfCloudRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/scan_history"
         return try {
             val uid = requireUserId()
-            val limitedItems = analysis.rankedProducts.take(10)
+            val limitedItems = analysis.rankedProducts.take(20)
             require(limitedItems.isNotEmpty()) { "Minimal 1 produk diperlukan untuk menyimpan riwayat." }
 
             val winner = analysis.winner ?: limitedItems.first()
@@ -95,7 +95,8 @@ class ShelfCloudRepository(
                     "sugarGPerPack" to ranked.product.sugarGPerPack.safeBounded(0.0, 10_000.0),
                     "proteinGPerPack" to ranked.product.proteinGPerPack.safeBounded(0.0, 10_000.0),
                     "caloriesKcalPerPack" to ranked.product.caloriesKcalPerPack.safeBounded(0.0, 50_000.0),
-                    "shortInsight" to ranked.product.shortInsight.trim().take(240)
+                    "shortInsight" to ranked.product.shortInsight.trim().take(240),
+                    "category" to ranked.product.category.name
                 )
             }
 
@@ -107,9 +108,9 @@ class ShelfCloudRepository(
                 "winnerPricePer100" to winner.pricePer100Unit.safeBounded(0.0, 100_000_000.0),
                 "winnerUnit" to normalizeUnit(winner.product.netContentUnit.symbol),
                 "heroSavingsBadge" to analysis.heroSavingsBadge.trim().take(200),
-                "itemCount" to summaryMaps.size.coerceIn(1, 10),
-                "fakePromoCount" to analysis.fakePromoCount.coerceIn(0, 10),
-                "highSugarCount" to analysis.highSugarCount.coerceIn(0, 10),
+                "itemCount" to summaryMaps.size.coerceIn(1, 20),
+                "fakePromoCount" to analysis.fakePromoCount.coerceIn(0, 20),
+                "highSugarCount" to analysis.highSugarCount.coerceIn(0, 20),
                 "summaryItems" to summaryMaps,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -204,6 +205,7 @@ class ShelfCloudRepository(
                 "priceEstimated" to (item.product.isPriceEstimated && !item.product.isUserEdited),
                 "purchased" to false,
                 "note" to note.trim().take(200),
+                "category" to item.product.category.name,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )

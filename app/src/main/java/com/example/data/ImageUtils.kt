@@ -77,7 +77,14 @@ object ImageUtils {
         } ?: ExifInterface.ORIENTATION_NORMAL
 
         val rotated = applyExifRotation(decoded, orientation)
-        downscaleIfNeeded(rotated, MAX_DIMENSION_PX)
+        if (rotated !== decoded && !decoded.isRecycled) {
+            decoded.recycle()
+        }
+        val finalBitmap = downscaleIfNeeded(rotated, MAX_DIMENSION_PX)
+        if (finalBitmap !== rotated && !rotated.isRecycled) {
+            rotated.recycle()
+        }
+        finalBitmap
     }
 
     suspend fun loadDrawableBitmap(context: Context, @DrawableRes resId: Int): Bitmap? =

@@ -50,8 +50,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.ShelfMathEngine
+import com.example.model.AllergenDetector
+import com.example.model.AllergenOption
 import com.example.model.ComparisonViewMode
 import com.example.model.NutritionSource
+import com.example.model.ProductFilter
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
@@ -150,6 +153,79 @@ private fun ViewToggleButton(
     }
 }
 
+@Composable
+fun ProductFilterBar(
+    analysis: ShelfAnalysisResult,
+    activeFilter: ProductFilter,
+    onSelectFilter: (ProductFilter) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = RakLensThemeTokens.colors
+    val trapCount = analysis.rankedProducts.count { it.isFakePromo }
+    val lowSugarCount = analysis.rankedProducts.count {
+        it.product.category.supportsNutrition && !it.isHighSugar
+    }
+    val verifiedCount = analysis.rankedProducts.count {
+        it.product.category.supportsNutrition && it.product.isNutritionVerified
+    }
+
+    val options = buildList {
+        add(ProductFilter.SEMUA to analysis.rankedProducts.size)
+        if (trapCount > 0) add(ProductFilter.PROMO_JEBAKAN to trapCount)
+        if (!analysis.isAllNonFood && lowSugarCount > 0) add(ProductFilter.RENDAH_GULA to lowSugarCount)
+        if (!analysis.isAllNonFood && verifiedCount > 0) add(ProductFilter.TERVERIFIKASI to verifiedCount)
+    }
+    if (options.size <= 1) return
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .testTag("product_filter_bar"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { (filter, count) ->
+            val selected = filter == activeFilter
+            Surface(
+                onClick = { onSelectFilter(filter) },
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) colors.cobaltBg else colors.surfaceCard,
+                border = BorderStroke(
+                    if (selected) 1.5.dp else 1.dp,
+                    if (selected) colors.cobaltAccent else colors.borderHairline
+                ),
+                modifier = Modifier
+                    .height(44.dp)
+                    .semantics { this.selected = selected }
+                    .testTag("filter_chip_${filter.name.lowercase()}")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${filter.label} ($count)",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (selected) colors.cobaltText else colors.inkSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun filterRankedProducts(
+    items: List<RankedProduct>,
+    filter: ProductFilter
+): List<RankedProduct> = when (filter) {
+    ProductFilter.SEMUA -> items
+    ProductFilter.PROMO_JEBAKAN -> items.filter { it.isFakePromo }
+    ProductFilter.RENDAH_GULA -> items.filter { it.product.category.supportsNutrition && !it.isHighSugar }
+    ProductFilter.TERVERIFIKASI -> items.filter { it.product.category.supportsNutrition && it.product.isNutritionVerified }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RankedProductCard(
@@ -159,6 +235,7 @@ fun RankedProductCard(
     onClick: () -> Unit,
     onEditClick: (RawShelfProduct) -> Unit,
     onDetailClick: (RawShelfProduct) -> Unit = {},
+    avoidedAllergens: Set<AllergenOption> = emptySet(),
     isFavorite: Boolean = false,
     onToggleFavorite: ((RankedProduct) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -426,6 +503,16 @@ fun RankedProductCard(
                         borderColor = colors.borderHairline
                     )
                 }
+                val allergenMatches = AllergenDetector.findMatches(item.product, avoidedAllergens)
+                if (allergenMatches.isNotEmpty()) {
+                    val allergenLabel = allergenMatches.joinToString(", ") { it.allergen.label }
+                    BadgePill(
+                        text = "Alergen: $allergenLabel",
+                        bgColor = colors.redBg,
+                        textColor = colors.redText,
+                        borderColor = colors.redAccent.copy(alpha = 0.5f)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -444,7 +531,7 @@ fun RankedProductCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     MetricColumn(
-                        label = "Harga / 100$unit",
+                        label = ShelfMathEngine.unitPriceColumnTitle(item.product.netContentUnit),
                         value = ShelfMathEngine.formatIdr(item.pricePer100Unit),
                         valueColor = when {
                             item.isWinnerForGoal -> colors.emeraldText
@@ -683,7 +770,7 @@ fun CompactComparisonTable(
                 TableCell("Produk", 160.dp, isHeader = true)
                 TableCell("Harga", 88.dp, isHeader = true, alignEnd = true)
                 TableCell("Isi", 68.dp, isHeader = true, alignEnd = true)
-                TableCell("/100ml(g)", 92.dp, isHeader = true, alignEnd = true)
+                TableCell("Per Unit", 98.dp, isHeader = true, alignEnd = true)
                 TableCell("Gula", 58.dp, isHeader = true, alignEnd = true)
                 TableCell("Prot", 58.dp, isHeader = true, alignEnd = true)
                 TableCell("Kal", 56.dp, isHeader = true, alignEnd = true)
@@ -740,8 +827,8 @@ fun CompactComparisonTable(
                         color = colors.inkPrimary
                     )
                     TableCell(
-                        text = ShelfMathEngine.formatIdr(item.pricePer100Unit),
-                        width = 92.dp,
+                        text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(item.product.netContentUnit)}",
+                        width = 98.dp,
                         alignEnd = true,
                         isTabular = true,
                         color = if (item.isWinnerForGoal) colors.emeraldText else if (item.isOverpriced) colors.redText else colors.inkPrimary,

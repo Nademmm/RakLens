@@ -1,9 +1,14 @@
 package com.example
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import com.example.data.ShelfScannerRepository
+import com.example.model.GeminiShelfResponse
 import com.example.model.NetUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -129,5 +134,25 @@ class ShelfScannerRepositoryParseTest {
         assertTrue(repository.isTransientAiFailure(RuntimeException("RESOURCE_EXHAUSTED 429 quota")))
         assertFalse(repository.isTransientAiFailure(RuntimeException("HTTP 403 App Check token invalid")))
         assertFalse(repository.isTransientAiFailure(RuntimeException("HTTP 401 Unauthorized")))
+        assertTrue(repository.isTransientAiFailure(RuntimeException("HTTP 404 Model not found")))
+    }
+
+    @Test
+    fun bitmapFingerprintCache_matchesIdenticalImagesAndDistinguishesDifferentImages() {
+        val bmpA1 = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val bmpA2 = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val bmpB = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.DKGRAY) }
+
+        val fpA1 = repository.computeBitmapFingerprint(bmpA1)
+        val fpA2 = repository.computeBitmapFingerprint(bmpA2)
+        val fpB = repository.computeBitmapFingerprint(bmpB)
+
+        assertEquals(fpA1, fpA2)
+        assertNotEquals(fpA1, fpB)
+
+        val dummy = GeminiShelfResponse(products = emptyList(), shelfSummary = "Cached")
+        repository.putCachedShelfResponse(fpA1, dummy)
+        assertNotNull(repository.getCachedShelfResponse(fpA2))
+        assertNull(repository.getCachedShelfResponse(fpB))
     }
 }
