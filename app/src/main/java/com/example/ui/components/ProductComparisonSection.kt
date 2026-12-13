@@ -161,6 +161,8 @@ fun RankedProductCard(
 ) {
     val colors = RakLensThemeTokens.colors
     val unit = item.product.netContentUnit.symbol
+    val supportsNutrition = item.product.category.supportsNutrition
+    val isNutritionGoal = analysis.goal == ShoppingGoal.RENDAH_GULA || analysis.goal == ShoppingGoal.TINGGI_PROTEIN
     val borderColor = when {
         isSelected -> colors.cobaltAccent
         item.isWinnerForGoal -> colors.emeraldAccent
@@ -171,6 +173,7 @@ fun RankedProductCard(
 
     val barProgress = computeRelativeProgress(item, analysis)
     val barColor = when {
+        !supportsNutrition && !analysis.isAllNonFood && isNutritionGoal -> colors.inkMuted
         item.isWinnerForGoal -> colors.emeraldAccent
         item.isFakePromo || item.isHighSugar -> colors.redAccent
         item.isOverpriced -> colors.amberAccent
@@ -305,11 +308,24 @@ fun RankedProductCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (item.isWinnerForGoal) {
+                    val winnerText = if (analysis.isAllNonFood && isNutritionGoal) {
+                        "#1 TERHEMAT"
+                    } else {
+                        analysis.goal.winnerBadge
+                    }
                     BadgePill(
-                        text = analysis.goal.winnerBadge,
+                        text = winnerText,
                         bgColor = colors.emeraldBg,
                         textColor = colors.emeraldText,
                         borderColor = colors.emeraldAccent.copy(alpha = 0.45f)
+                    )
+                }
+                if (!supportsNutrition) {
+                    BadgePill(
+                        text = "Non-Makanan",
+                        bgColor = colors.surfaceMuted,
+                        textColor = colors.inkSecondary,
+                        borderColor = colors.borderStrong
                     )
                 }
                 if (item.isFakePromo) {
@@ -349,10 +365,36 @@ fun RankedProductCard(
                         textColor = colors.inkSecondary,
                         borderColor = colors.borderHairline
                     )
+                } else {
+                    val tagText = item.product.priceEvidence
+                        ?.takeIf { it.length <= 24 }
+                        ?.let { "Label: $it" }
+                        ?: "Harga rak terbaca"
+                    BadgePill(
+                        text = tagText,
+                        bgColor = colors.emeraldBg,
+                        textColor = colors.emeraldText,
+                        borderColor = colors.emeraldAccent.copy(alpha = 0.35f)
+                    )
                 }
-                if (item.product.isNutritionEstimated) {
+                if (supportsNutrition && item.product.isNutritionVerified) {
+                    BadgePill(
+                        text = "Gizi terverifikasi",
+                        bgColor = colors.cobaltBg,
+                        textColor = colors.cobaltText,
+                        borderColor = colors.cobaltAccent.copy(alpha = 0.35f)
+                    )
+                } else if (supportsNutrition && item.product.isNutritionEstimated) {
                     BadgePill(
                         text = "Estimasi gizi",
+                        bgColor = colors.surfaceMuted,
+                        textColor = colors.inkSecondary,
+                        borderColor = colors.borderHairline
+                    )
+                }
+                if (item.product.facingCount > 1) {
+                    BadgePill(
+                        text = "${item.product.facingCount}x di rak",
                         bgColor = colors.surfaceMuted,
                         textColor = colors.inkSecondary,
                         borderColor = colors.borderHairline
@@ -394,14 +436,23 @@ fun RankedProductCard(
                         valueColor = colors.inkPrimary,
                         modifier = Modifier.weight(1.1f)
                     )
-                    MetricColumn(
-                        label = "Gula • Prot • Kal",
-                        value = "${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g • ${
-                            ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)
-                        }g • ${item.product.caloriesKcalPerPack.toInt()}",
-                        valueColor = if (item.isHighSugar) colors.redText else colors.inkPrimary,
-                        modifier = Modifier.weight(1.2f)
-                    )
+                    if (supportsNutrition) {
+                        MetricColumn(
+                            label = "Gula • Prot • Kal",
+                            value = "${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g • ${
+                                ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)
+                            }g • ${item.product.caloriesKcalPerPack.toInt()}",
+                            valueColor = if (item.isHighSugar) colors.redText else colors.inkPrimary,
+                            modifier = Modifier.weight(1.2f)
+                        )
+                    } else {
+                        MetricColumn(
+                            label = "Komposisi Gizi",
+                            value = "Tidak berlaku",
+                            valueColor = colors.inkMuted,
+                            modifier = Modifier.weight(1.2f)
+                        )
+                    }
                 }
             }
 
@@ -440,6 +491,7 @@ private fun computeRelativeProgress(
     analysis: ShelfAnalysisResult
 ): Float {
     val peers = analysis.rankedProducts.filter { it.product.netContentUnit == item.product.netContentUnit }
+    val supportsNutrition = item.product.category.supportsNutrition
     return when (analysis.goal) {
         ShoppingGoal.PALING_HEMAT -> {
             val max = (peers.maxOfOrNull { it.pricePer100Unit } ?: analysis.maxPricePer100).coerceAtLeast(1.0)
@@ -447,12 +499,29 @@ private fun computeRelativeProgress(
             if (max - min < 1.0) 1f else (1f - ((item.pricePer100Unit - min) / (max - min)).toFloat() * 0.78f)
         }
         ShoppingGoal.RENDAH_GULA -> {
-            val max = (peers.maxOfOrNull { it.sugarPer100Unit } ?: analysis.maxSugarPer100).coerceAtLeast(0.1)
-            (1f - (item.sugarPer100Unit / max).toFloat() * 0.8f)
+            if (analysis.isAllNonFood) {
+                val max = (peers.maxOfOrNull { it.pricePer100Unit } ?: analysis.maxPricePer100).coerceAtLeast(1.0)
+                val min = (peers.minOfOrNull { it.pricePer100Unit } ?: analysis.minPricePer100).coerceAtLeast(1.0)
+                if (max - min < 1.0) 1f else (1f - ((item.pricePer100Unit - min) / (max - min)).toFloat() * 0.78f)
+            } else if (!supportsNutrition) {
+                0.15f
+            } else {
+                val max = (peers.filter { it.product.category.supportsNutrition }.maxOfOrNull { it.sugarPer100Unit }
+                    ?: analysis.maxSugarPer100).coerceAtLeast(0.1)
+                (1f - (item.sugarPer100Unit / max).toFloat() * 0.8f)
+            }
         }
         ShoppingGoal.TINGGI_PROTEIN -> {
-            val max = analysis.maxProteinPer10k.coerceAtLeast(0.1)
-            (item.proteinPer10kIdr / max).toFloat()
+            if (analysis.isAllNonFood) {
+                val max = (peers.maxOfOrNull { it.pricePer100Unit } ?: analysis.maxPricePer100).coerceAtLeast(1.0)
+                val min = (peers.minOfOrNull { it.pricePer100Unit } ?: analysis.minPricePer100).coerceAtLeast(1.0)
+                if (max - min < 1.0) 1f else (1f - ((item.pricePer100Unit - min) / (max - min)).toFloat() * 0.78f)
+            } else if (!supportsNutrition) {
+                0.15f
+            } else {
+                val max = analysis.maxProteinPer10k.coerceAtLeast(0.1)
+                (item.proteinPer10kIdr / max).toFloat()
+            }
         }
         ShoppingGoal.PILIHAN_CERDAS -> {
             (item.smartScore / 100.0).toFloat()
@@ -479,9 +548,9 @@ private fun MetricColumn(
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            style = TabularMetricStyle.copy(fontSize = 13.sp),
+            style = TabularMetricStyle.copy(fontSize = 12.sp, lineHeight = 16.sp),
             color = valueColor,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -601,26 +670,27 @@ fun CompactComparisonTable(
                         color = if (item.isWinnerForGoal) colors.emeraldText else if (item.isOverpriced) colors.redText else colors.inkPrimary,
                         bold = item.isWinnerForGoal
                     )
+                    val rowSupportsNutrition = item.product.category.supportsNutrition
                     TableCell(
-                        text = "${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g",
+                        text = if (rowSupportsNutrition) "${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g" else "N/A",
                         width = 58.dp,
                         alignEnd = true,
                         isTabular = true,
-                        color = if (item.isHighSugar) colors.redText else colors.inkPrimary
+                        color = if (!rowSupportsNutrition) colors.inkMuted else if (item.isHighSugar) colors.redText else colors.inkPrimary
                     )
                     TableCell(
-                        text = "${ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)}g",
+                        text = if (rowSupportsNutrition) "${ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)}g" else "N/A",
                         width = 58.dp,
                         alignEnd = true,
                         isTabular = true,
-                        color = colors.inkPrimary
+                        color = if (!rowSupportsNutrition) colors.inkMuted else colors.inkPrimary
                     )
                     TableCell(
-                        text = "${item.product.caloriesKcalPerPack.toInt()}",
+                        text = if (rowSupportsNutrition) "${item.product.caloriesKcalPerPack.toInt()}" else "N/A",
                         width = 56.dp,
                         alignEnd = true,
                         isTabular = true,
-                        color = colors.inkPrimary
+                        color = if (!rowSupportsNutrition) colors.inkMuted else colors.inkPrimary
                     )
                     Box(
                         modifier = Modifier.width(52.dp),

@@ -67,6 +67,9 @@ fun SpatialShelfViewer(
     onToggleOverlay: (Boolean) -> Unit,
     selectedProductId: String?,
     onSelectProduct: (String) -> Unit,
+    duplicateMergedCount: Int = 0,
+    skippedObscuredCount: Int = 0,
+    isAllNonFood: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -103,7 +106,7 @@ fun SpatialShelfViewer(
                     )
                     Column {
                         Text(
-                            text = "Peta Produk Rak (${rankedProducts.size} item)",
+                            text = "Peta Produk Rak (${rankedProducts.size} produk unik)",
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.inkPrimary
                         )
@@ -196,12 +199,26 @@ fun SpatialShelfViewer(
                                 else -> InkPrimary.copy(alpha = 0.90f)
                             }
 
-                            val pillText = when {
-                                item.isWinnerForGoal -> goal.winnerBadge
-                                item.isFakePromo -> "#${item.rank} JEBAKAN"
-                                item.isOverpriced -> "#${item.rank} KURANG HEMAT"
-                                item.isHighSugar -> "#${item.rank} GULA TINGGI"
-                                else -> "#${item.rank}"
+                            val boxWidth = (containerW * box.widthFraction).coerceIn(32.dp, containerW)
+                            val boxHeight = (containerH * box.heightFraction).coerceIn(32.dp, containerH)
+                            val maxOffsetX = (containerW - boxWidth).coerceAtLeast(0.dp)
+                            val maxOffsetY = (containerH - boxHeight).coerceAtLeast(0.dp)
+                            val offsetX = (containerW * box.leftFraction).coerceIn(0.dp, maxOffsetX)
+                            val offsetY = (containerH * box.topFraction).coerceIn(0.dp, maxOffsetY)
+
+                            // Use compact rank badge on narrow bottles so labels never clip into "#1 T..."
+                            val isCompactBox = boxWidth < 96.dp
+                            val isNutritionGoal = goal == ShoppingGoal.RENDAH_GULA || goal == ShoppingGoal.TINGGI_PROTEIN
+                            val pillText = if (isCompactBox) {
+                                "#${item.rank}"
+                            } else {
+                                when {
+                                    item.isWinnerForGoal -> if (isAllNonFood && isNutritionGoal) "#1 TERHEMAT" else goal.winnerBadge
+                                    item.isFakePromo -> "#${item.rank} JEBAKAN"
+                                    item.isOverpriced -> "#${item.rank} KURANG HEMAT"
+                                    item.isHighSugar -> "#${item.rank} GULA TINGGI"
+                                    else -> "#${item.rank}"
+                                }
                             }
 
                             val fillColor = when {
@@ -210,13 +227,6 @@ fun SpatialShelfViewer(
                                 item.isFakePromo || item.isHighSugar -> Red500.copy(alpha = 0.10f)
                                 else -> Color.Transparent
                             }
-
-                            val boxWidth = (containerW * box.widthFraction).coerceIn(32.dp, containerW)
-                            val boxHeight = (containerH * box.heightFraction).coerceIn(32.dp, containerH)
-                            val maxOffsetX = (containerW - boxWidth).coerceAtLeast(0.dp)
-                            val maxOffsetY = (containerH - boxHeight).coerceAtLeast(0.dp)
-                            val offsetX = (containerW * box.leftFraction).coerceIn(0.dp, maxOffsetX)
-                            val offsetY = (containerH * box.topFraction).coerceIn(0.dp, maxOffsetY)
 
                             val zOrder = when {
                                 isSelected -> 3f
@@ -274,6 +284,23 @@ fun SpatialShelfViewer(
                 LegendDot(color = colors.emeraldAccent, textColor = colors.emeraldText, label = "Terbaik")
                 LegendDot(color = colors.amberAccent, textColor = colors.amberText, label = "Kurang Hemat")
                 LegendDot(color = colors.redAccent, textColor = colors.redText, label = "Jebakan / Gula Tinggi")
+            }
+
+            if (duplicateMergedCount > 0 || skippedObscuredCount > 0) {
+                val notes = buildList {
+                    if (duplicateMergedCount > 0) {
+                        add("$duplicateMergedCount kemasan duplikat digabung")
+                    }
+                    if (skippedObscuredCount > 0) {
+                        add("$skippedObscuredCount produk buram/tertutup dilewati agar akurat")
+                    }
+                }.joinToString(" • ")
+                Text(
+                    text = notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                )
             }
         }
     }

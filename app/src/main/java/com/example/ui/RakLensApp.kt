@@ -43,8 +43,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -99,6 +101,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
+// Set true when ready to require Google Sign-In before entering the app.
+private const val REQUIRE_LOGIN_GATE = false
+
 private enum class RakLensTab(val label: String) {
     SCAN("Scan Rak"),
     HISTORY("Riwayat"),
@@ -113,44 +118,56 @@ fun RakLensApp(
     val currentUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
+    var showOptionalAuth by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(currentUser?.uid) {
+        if (currentUser != null) {
+            showOptionalAuth = false
+        }
+    }
+
     val user = currentUser
-    if (user == null) {
+    if (user == null && (REQUIRE_LOGIN_GATE || showOptionalAuth)) {
         AuthScreen(
-            onAuthSuccess = {},
+            onAuthSuccess = { showOptionalAuth = false },
             darkTheme = darkTheme,
-            onToggleDarkTheme = onToggleDarkTheme
+            onToggleDarkTheme = onToggleDarkTheme,
+            onContinueWithoutLogin = if (REQUIRE_LOGIN_GATE) null else ({ showOptionalAuth = false })
         )
     } else {
-        key(user.uid) {
-            AuthenticatedRakLensShell(
+        key(user?.uid ?: "guest") {
+            RakLensMainShell(
                 user = user,
                 darkTheme = darkTheme,
-                onToggleDarkTheme = onToggleDarkTheme
+                onToggleDarkTheme = onToggleDarkTheme,
+                onRequestSignIn = { showOptionalAuth = true }
             )
         }
     }
 }
 
 @Composable
-private fun AuthenticatedRakLensShell(
-    user: FirebaseUser,
+private fun RakLensMainShell(
+    user: FirebaseUser?,
     darkTheme: Boolean,
-    onToggleDarkTheme: (Boolean) -> Unit
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onRequestSignIn: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val cloudRepository = remember(user.uid, context) { ShelfCloudRepository(context) }
+    val sessionKey = user?.uid ?: "guest"
+    val cloudRepository = remember(sessionKey, context) { ShelfCloudRepository(context) }
 
-    val scannerViewModel: RakLensViewModel = viewModel(key = "scanner_${user.uid}")
+    val scannerViewModel: RakLensViewModel = viewModel(key = "scanner_$sessionKey")
     val cloudViewModel: CloudHistoryViewModel = viewModel(
-        key = "cloud_${user.uid}",
+        key = "cloud_$sessionKey",
         factory = viewModelFactory {
             initializer {
                 CloudHistoryViewModel(
                     repository = cloudRepository,
-                    currentUserId = user.uid
+                    currentUserId = user?.uid.orEmpty()
                 )
             }
         }
@@ -346,6 +363,19 @@ private fun AuthenticatedRakLensShell(
         }
     }
 
+    fun promptSignInForCloud(featureLabel: String) {
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Masuk Google dulu untuk $featureLabel ke cloud.",
+                actionLabel = "Masuk",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onRequestSignIn()
+            }
+        }
+    }
+
     Scaffold(
         containerColor = colors.surfaceCanvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -357,10 +387,12 @@ private fun AuthenticatedRakLensShell(
                 showGoalBar = selectedTab == RakLensTab.SCAN,
                 showRescanButton = selectedTab == RakLensTab.SCAN && uiState.screenState !is ScanScreenState.Idle,
                 onRescanClick = scannerViewModel::resetToCapture,
-                userDisplayName = user.displayName,
-                userEmail = user.email,
+                isSignedIn = user != null,
+                userDisplayName = user?.displayName,
+                userEmail = user?.email,
                 darkTheme = darkTheme,
                 onToggleDarkTheme = onToggleDarkTheme,
+                onSignInClick = onRequestSignIn,
                 onSignOutClick = {
                     signOut(credentialManager = credentialManager, scope = scope)
                 }
@@ -451,6 +483,8 @@ private fun AuthenticatedRakLensShell(
                 RakLensTab.HISTORY -> {
                     HistoryTabScreen(
                         state = historyState,
+                        isSignedIn = user != null,
+                        onSignInClick = onRequestSignIn,
                         onDeleteHistory = cloudViewModel::deleteHistory,
                         onRetry = cloudViewModel::retryHistory,
                         onGoToScan = { selectedTab = RakLensTab.SCAN }
@@ -460,6 +494,8 @@ private fun AuthenticatedRakLensShell(
                 RakLensTab.FAVORITES -> {
                     FavoritesTabScreen(
                         state = favoritesState,
+                        isSignedIn = user != null,
+                        onSignInClick = onRequestSignIn,
                         onTogglePurchased = cloudViewModel::toggleFavoritePurchased,
                         onDeleteFavorite = cloudViewModel::deleteFavorite,
                         onClearPurchased = cloudViewModel::clearPurchasedFavorites,
@@ -561,6 +597,9 @@ private fun AuthenticatedRakLensShell(
                                             showOverlay = uiState.showOverlay,
                                             onToggleOverlay = scannerViewModel::setOverlayVisible,
                                             selectedProductId = uiState.selectedProductId,
+                                            duplicateMergedCount = analysis.duplicateMergedCount,
+                                            skippedObscuredCount = analysis.skippedObscuredCount,
+                                            isAllNonFood = analysis.isAllNonFood,
                                             onSelectProduct = { id ->
                                                 scannerViewModel.selectProduct(id)
                                                 val idx = analysis.rankedProducts.indexOfFirst { it.product.id == id }
@@ -577,7 +616,13 @@ private fun AuthenticatedRakLensShell(
                                             analysis = analysis,
                                             isSavingHistory = isSavingScan,
                                             isSavedHistory = isSavedHistory,
-                                            onSaveHistoryClick = { cloudViewModel.saveCurrentScan(analysis) }
+                                            onSaveHistoryClick = {
+                                                if (user != null) {
+                                                    cloudViewModel.saveCurrentScan(analysis)
+                                                } else {
+                                                    promptSignInForCloud("menyimpan riwayat")
+                                                }
+                                            }
                                         )
                                     }
 
@@ -610,7 +655,13 @@ private fun AuthenticatedRakLensShell(
                                                     onClick = { scannerViewModel.selectProduct(item.product.id) },
                                                     onEditClick = scannerViewModel::openEditor,
                                                     isFavorite = isFav,
-                                                    onToggleFavorite = cloudViewModel::toggleFavoriteProduct
+                                                    onToggleFavorite = { ranked ->
+                                                        if (user != null) {
+                                                            cloudViewModel.toggleFavoriteProduct(ranked)
+                                                        } else {
+                                                            promptSignInForCloud("menyimpan favorit")
+                                                        }
+                                                    }
                                                 )
                                             }
                                         } else {
@@ -645,6 +696,9 @@ private fun AuthenticatedRakLensShell(
                                             showOverlay = uiState.showOverlay,
                                             onToggleOverlay = scannerViewModel::setOverlayVisible,
                                             selectedProductId = uiState.selectedProductId,
+                                            duplicateMergedCount = analysis.duplicateMergedCount,
+                                            skippedObscuredCount = analysis.skippedObscuredCount,
+                                            isAllNonFood = analysis.isAllNonFood,
                                             onSelectProduct = { id ->
                                                 scannerViewModel.selectProduct(id)
                                                 val idx = analysis.rankedProducts.indexOfFirst { it.product.id == id }
@@ -667,7 +721,13 @@ private fun AuthenticatedRakLensShell(
                                             analysis = analysis,
                                             isSavingHistory = isSavingScan,
                                             isSavedHistory = isSavedHistory,
-                                            onSaveHistoryClick = { cloudViewModel.saveCurrentScan(analysis) }
+                                            onSaveHistoryClick = {
+                                                if (user != null) {
+                                                    cloudViewModel.saveCurrentScan(analysis)
+                                                } else {
+                                                    promptSignInForCloud("menyimpan riwayat")
+                                                }
+                                            }
                                         )
                                     }
 
@@ -697,7 +757,13 @@ private fun AuthenticatedRakLensShell(
                                                 },
                                                 onEditClick = scannerViewModel::openEditor,
                                                 isFavorite = isFav,
-                                                onToggleFavorite = cloudViewModel::toggleFavoriteProduct
+                                                onToggleFavorite = { ranked ->
+                                                        if (user != null) {
+                                                            cloudViewModel.toggleFavoriteProduct(ranked)
+                                                        } else {
+                                                            promptSignInForCloud("menyimpan favorit")
+                                                        }
+                                                    }
                                             )
                                         }
                                     } else {

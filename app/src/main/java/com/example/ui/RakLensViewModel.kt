@@ -64,6 +64,8 @@ class RakLensViewModel(
 
     private var rawProducts: List<RawShelfProduct> = emptyList()
     private var aiSummary: String = ""
+    private var lastDuplicateMergedCount: Int = 0
+    private var lastSkippedObscuredCount: Int = 0
     private var lastBitmap: Bitmap? = null
     private var activeAnalysisJob: Job? = null
 
@@ -173,8 +175,8 @@ class RakLensViewModel(
         try {
             val response = repository.analyzeShelfImage(bitmap) { stage ->
                 val idx = when {
-                    stage.contains("takaran", ignoreCase = true) -> 1
-                    stage.contains("perbandingan", ignoreCase = true) -> 2
+                    stage.contains("label harga", ignoreCase = true) || stage.contains("takaran", ignoreCase = true) -> 1
+                    stage.contains("duplikat", ignoreCase = true) || stage.contains("perbandingan", ignoreCase = true) -> 2
                     else -> 0
                 }
                 _uiState.update { state ->
@@ -206,8 +208,16 @@ class RakLensViewModel(
 
             rawProducts = response.products
             aiSummary = response.shelfSummary
+            lastDuplicateMergedCount = response.duplicateMergedCount
+            lastSkippedObscuredCount = response.skippedObscuredCount
             val currentGoal = _uiState.value.selectedGoal
-            val evaluated = ShelfMathEngine.evaluate(rawProducts, currentGoal, aiSummary)
+            val evaluated = ShelfMathEngine.evaluate(
+                products = rawProducts,
+                goal = currentGoal,
+                aiShelfSummary = aiSummary,
+                duplicateMergedCount = lastDuplicateMergedCount,
+                skippedObscuredCount = lastSkippedObscuredCount
+            )
 
             _uiState.update {
                 it.copy(
@@ -262,7 +272,13 @@ class RakLensViewModel(
         _uiState.update { state ->
             val currentScreen = state.screenState
             if (currentScreen is ScanScreenState.Success && rawProducts.isNotEmpty()) {
-                val reEvaluated = ShelfMathEngine.evaluate(rawProducts, goal, aiSummary)
+                val reEvaluated = ShelfMathEngine.evaluate(
+                    products = rawProducts,
+                    goal = goal,
+                    aiShelfSummary = aiSummary,
+                    duplicateMergedCount = lastDuplicateMergedCount,
+                    skippedObscuredCount = lastSkippedObscuredCount
+                )
                 state.copy(
                     selectedGoal = goal,
                     screenState = currentScreen.copy(analysis = reEvaluated)
@@ -303,13 +319,19 @@ class RakLensViewModel(
 
         rawProducts = rawProducts.map { item ->
             if (item.id == productId) {
-                item.copy(
+                val edited = item.copy(
                     priceIdr = newPriceIdr,
                     isPriceEstimated = false,
                     netContentValue = newNetValue,
                     netContentUnit = newUnit,
                     isUserEdited = true
                 )
+                // Re-calibrate BPOM nutrition automatically if user changed the net content size on edible products
+                if (edited.category.supportsNutrition) {
+                    com.example.domain.IndonesianProductCatalog.calibrate(edited)
+                } else {
+                    edited
+                }
             } else {
                 item
             }
@@ -318,7 +340,13 @@ class RakLensViewModel(
         _uiState.update { state ->
             val currentScreen = state.screenState
             if (currentScreen is ScanScreenState.Success) {
-                val updated = ShelfMathEngine.evaluate(rawProducts, state.selectedGoal, aiSummary)
+                val updated = ShelfMathEngine.evaluate(
+                    products = rawProducts,
+                    goal = state.selectedGoal,
+                    aiShelfSummary = aiSummary,
+                    duplicateMergedCount = lastDuplicateMergedCount,
+                    skippedObscuredCount = lastSkippedObscuredCount
+                )
                 state.copy(
                     screenState = currentScreen.copy(analysis = updated),
                     editingProduct = null,
@@ -335,6 +363,8 @@ class RakLensViewModel(
         activeAnalysisJob = null
         rawProducts = emptyList()
         aiSummary = ""
+        lastDuplicateMergedCount = 0
+        lastSkippedObscuredCount = 0
         lastBitmap = null
         _uiState.update {
             it.copy(

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckBox
@@ -93,10 +94,25 @@ fun HistoryTabScreen(
     onDeleteHistory: (String) -> Unit,
     onRetry: () -> Unit,
     onGoToScan: () -> Unit,
+    isSignedIn: Boolean = true,
+    onSignInClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
     var pendingDeleteEntry by remember { mutableStateOf<ScanHistoryEntity?>(null) }
+
+    if (!isSignedIn) {
+        CloudGuestBox(
+            icon = Icons.Filled.History,
+            title = "Riwayat Cloud (Opsional)",
+            description = "Kamu sedang di Mode Tamu. Fitur scan rak tetap bisa dipakai penuh tanpa login. Masuk Google kapan saja kalau mau menyimpan riwayat lintas perangkat.",
+            onSignInClick = onSignInClick,
+            onGoToScan = onGoToScan,
+            testTag = "history_guest_state",
+            modifier = modifier
+        )
+        return
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -409,11 +425,26 @@ fun FavoritesTabScreen(
     onClearPurchased: () -> Unit,
     onRetry: () -> Unit,
     onGoToScan: () -> Unit,
+    isSignedIn: Boolean = true,
+    onSignInClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
     var pendingDeleteFav by remember { mutableStateOf<FavoriteProductEntity?>(null) }
     var showClearPurchasedDialog by remember { mutableStateOf(false) }
+
+    if (!isSignedIn) {
+        CloudGuestBox(
+            icon = Icons.Filled.BookmarkBorder,
+            title = "Daftar Favorit Cloud (Opsional)",
+            description = "Kamu sedang di Mode Tamu. Masuk dengan Google kalau mau menyimpan produk andalan dan checklist belanja ke cloud.",
+            onSignInClick = onSignInClick,
+            onGoToScan = onGoToScan,
+            testTag = "favorites_guest_state",
+            modifier = modifier
+        )
+        return
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -928,6 +959,98 @@ private fun CloudEmptyBox(
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(text = actionLabel, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudGuestBox(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    onSignInClick: () -> Unit,
+    onGoToScan: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = RakLensThemeTokens.colors
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(20.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceCard,
+            border = BorderStroke(1.dp, colors.borderHairline),
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = colors.surfaceSubtle,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.borderHairline),
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.inkPrimary
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = onSignInClick,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.ctaContainer,
+                        contentColor = colors.ctaContent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("${testTag}_sign_in_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Login,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(text = "Masuk dengan Google", style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onGoToScan,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.borderHairline),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Text(
+                        text = "Kembali ke Scan Rak",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.inkPrimary
+                    )
                 }
             }
         }

@@ -22,7 +22,8 @@ private const val TAG = "ImageUtils"
 
 object ImageUtils {
 
-    private const val MAX_DIMENSION_PX = 1600
+    // 2048px keeps small minimarket price tags and ml/g labels crisp for Vision OCR
+    private const val MAX_DIMENSION_PX = 2048
     private const val MAX_CACHED_CAMERA_FILES = 5
 
     fun createCameraOutputFile(context: Context): File {

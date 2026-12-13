@@ -1,5 +1,6 @@
 package com.example.ui.auth
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -65,6 +67,7 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit,
     darkTheme: Boolean = false,
     onToggleDarkTheme: (Boolean) -> Unit = {},
+    onContinueWithoutLogin: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -72,23 +75,31 @@ fun AuthScreen(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    if (onContinueWithoutLogin != null) {
+        BackHandler {
+            onContinueWithoutLogin()
+        }
+    }
+
+    var isCheckingAutoSignIn by remember { mutableStateOf(onContinueWithoutLogin == null) }
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isCheckingAutoSignIn = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isCheckingAutoSignIn = false
-            },
-            scope = scope
-        )
+        if (onContinueWithoutLogin == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    isCheckingAutoSignIn = false
+                    onAuthSuccess()
+                },
+                onUnauthenticated = {
+                    isCheckingAutoSignIn = false
+                },
+                scope = scope
+            )
+        }
     }
 
     Box(
@@ -306,6 +317,25 @@ fun AuthScreen(
                         Text(
                             text = "Masuk dengan Google",
                             style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                if (onContinueWithoutLogin != null) {
+                    OutlinedButton(
+                        onClick = onContinueWithoutLogin,
+                        enabled = !isSigningIn,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, colors.borderHairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("continue_without_login_button")
+                    ) {
+                        Text(
+                            text = "Lanjut Tanpa Login",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.inkPrimary
                         )
                     }
                 }

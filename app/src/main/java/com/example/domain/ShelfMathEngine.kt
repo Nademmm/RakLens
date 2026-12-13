@@ -50,7 +50,9 @@ object ShelfMathEngine {
     fun evaluate(
         products: List<RawShelfProduct>,
         goal: ShoppingGoal,
-        aiShelfSummary: String
+        aiShelfSummary: String,
+        duplicateMergedCount: Int = 0,
+        skippedObscuredCount: Int = 0
     ): ShelfAnalysisResult {
         if (products.isEmpty()) {
             return ShelfAnalysisResult(
@@ -68,7 +70,9 @@ object ShelfMathEngine {
                 minPricePer100 = 0.0,
                 maxSugarPer100 = 0.0,
                 maxProteinPer10k = 0.0,
-                hasMixedUnits = false
+                hasMixedUnits = false,
+                duplicateMergedCount = duplicateMergedCount,
+                skippedObscuredCount = skippedObscuredCount
             )
         }
 
@@ -101,23 +105,30 @@ object ShelfMathEngine {
 
         val distinctUnits = metricsList.map { it.product.netContentUnit }.toSet()
         val hasMixedUnits = distinctUnits.size > 1
+        val nonFoodCount = metricsList.count { !it.product.category.supportsNutrition }
+        val isAllNonFood = nonFoodCount == metricsList.size
 
-        // Compare unit prices and sugar density within the same NetUnit cohort so mixed-unit photos
-        // (e.g. drinks in ml next to snacks in g) never trigger false overpriced or fake-promo flags.
+        // Compare unit prices within each NetUnit cohort; compute sugar/protein normalization
+        // strictly from food & beverage items so non-food items (0g sugar/protein) never distort scores.
         val cohortBoundsByUnit = metricsList.groupBy { it.product.netContentUnit }.mapValues { (_, group) ->
+            val foodGroup = group.filter { it.product.category.supportsNutrition }
+            val sugarSource = foodGroup.ifEmpty { group }
             UnitBounds(
                 minPrice = group.minOf { it.pricePer100 },
                 maxPrice = group.maxOf { it.pricePer100 },
-                minSugar = group.minOf { it.sugarPer100 },
-                maxSugar = group.maxOf { it.sugarPer100 }
+                minSugar = sugarSource.minOf { it.sugarPer100 },
+                maxSugar = sugarSource.maxOf { it.sugarPer100 }
             )
         }
 
+        val foodMetrics = metricsList.filter { it.product.category.supportsNutrition }
+        val proteinSource = foodMetrics.ifEmpty { metricsList }
+
         val globalMinPrice = metricsList.minOf { it.pricePer100 }
         val globalMaxPrice = metricsList.maxOf { it.pricePer100 }
-        val globalMaxSugar = metricsList.maxOf { it.sugarPer100 }
-        val minProtein = metricsList.minOf { it.proteinPer10k }
-        val maxProtein = metricsList.maxOf { it.proteinPer10k }
+        val globalMaxSugar = (foodMetrics.ifEmpty { metricsList }).maxOf { it.sugarPer100 }
+        val minProtein = proteinSource.minOf { it.proteinPer10k }
+        val maxProtein = proteinSource.maxOf { it.proteinPer10k }
 
         fun normalize(value: Double, min: Double, max: Double, invert: Boolean): Double {
             if (max - min < 1e-6) return 1.0
@@ -127,20 +138,29 @@ object ShelfMathEngine {
 
         val computed = metricsList.map { m ->
             val bounds = cohortBoundsByUnit.getValue(m.product.netContentUnit)
+            val supportsNutrition = m.product.category.supportsNutrition
             val valueScore = normalize(m.pricePer100, bounds.minPrice, bounds.maxPrice, invert = true)
-            val sugarScore = normalize(m.sugarPer100, bounds.minSugar, bounds.maxSugar, invert = true)
-            val proteinScore = normalize(m.proteinPer10k, minProtein, maxProtein, invert = false)
-            val smartScore = (valueScore * 45.0) + (sugarScore * 35.0) + (proteinScore * 20.0)
+            val smartScore = if (supportsNutrition) {
+                val sugarScore = normalize(m.sugarPer100, bounds.minSugar, bounds.maxSugar, invert = true)
+                val proteinScore = normalize(m.proteinPer10k, minProtein, maxProtein, invert = false)
+                (valueScore * 45.0) + (sugarScore * 35.0) + (proteinScore * 20.0)
+            } else {
+                // Non-food products have no sugar/protein; Smart Score is 100% unit-price efficiency.
+                valueScore * 100.0
+            }
 
             val isOverpriced = bounds.minPrice > 0.0 && m.pricePer100 > bounds.minPrice * 1.15
             val hasPromo = !m.product.promoLabelSeen.isNullOrBlank()
             val isFakePromo = isOverpriced && hasPromo
 
-            // For PCS items, dividing sugar by piece count * 100 inflates small snacks (e.g. 3g/1pcs -> 300g/100pcs).
-            // Apply per-100 density threshold only to ML and G; use per-pack threshold for PCS.
-            val isHighSugar = when (m.product.netContentUnit) {
-                NetUnit.ML, NetUnit.G -> m.product.sugarGPerPack > 20.0 || m.sugarPer100 > 10.0
-                NetUnit.PCS -> m.product.sugarGPerPack > 20.0
+            // Never flag non-food items as high sugar. For PCS food items, use per-pack threshold only.
+            val isHighSugar = if (!supportsNutrition) {
+                false
+            } else {
+                when (m.product.netContentUnit) {
+                    NetUnit.ML, NetUnit.G -> m.product.sugarGPerPack > 20.0 || m.sugarPer100 > 10.0
+                    NetUnit.PCS -> m.product.sugarGPerPack > 20.0
+                }
             }
 
             val percentMoreExpensive = if (bounds.minPrice > 0.0) {
@@ -171,10 +191,21 @@ object ShelfMathEngine {
         val comparator: Comparator<RankedProduct> = when (goal) {
             ShoppingGoal.PALING_HEMAT -> compareBy<RankedProduct> { it.pricePer100Unit }
                 .thenBy { it.sugarPer100Unit }
-            ShoppingGoal.RENDAH_GULA -> compareBy<RankedProduct> { it.sugarPer100Unit }
-                .thenBy { it.pricePer100Unit }
-            ShoppingGoal.TINGGI_PROTEIN -> compareByDescending<RankedProduct> { it.proteinPer10kIdr }
-                .thenBy { it.pricePer100Unit }
+            ShoppingGoal.RENDAH_GULA -> if (isAllNonFood) {
+                compareBy<RankedProduct> { it.pricePer100Unit }
+            } else {
+                // Keep edible items ahead of non-food items so shampoo never wins "Rendah Gula"
+                compareBy<RankedProduct> { !it.product.category.supportsNutrition }
+                    .thenBy { it.sugarPer100Unit }
+                    .thenBy { it.pricePer100Unit }
+            }
+            ShoppingGoal.TINGGI_PROTEIN -> if (isAllNonFood) {
+                compareBy<RankedProduct> { it.pricePer100Unit }
+            } else {
+                compareBy<RankedProduct> { !it.product.category.supportsNutrition }
+                    .thenByDescending { it.proteinPer10kIdr }
+                    .thenBy { it.pricePer100Unit }
+            }
             ShoppingGoal.PILIHAN_CERDAS -> compareByDescending<RankedProduct> { it.smartScore }
                 .thenBy { it.pricePer100Unit }
         }
@@ -189,7 +220,7 @@ object ShelfMathEngine {
         val winner = sorted.firstOrNull()
         val worstValue = sorted.maxByOrNull { it.pricePer100Unit }
 
-        val (heroBadge, heroReason) = buildHeroVerdictCopy(goal, winner, worstValue, sorted)
+        val (heroBadge, heroReason) = buildHeroVerdictCopy(goal, winner, worstValue, sorted, isAllNonFood)
 
         return ShelfAnalysisResult(
             goal = goal,
@@ -206,7 +237,11 @@ object ShelfMathEngine {
             minPricePer100 = globalMinPrice,
             maxSugarPer100 = globalMaxSugar,
             maxProteinPer10k = maxProtein,
-            hasMixedUnits = hasMixedUnits
+            hasMixedUnits = hasMixedUnits,
+            duplicateMergedCount = duplicateMergedCount,
+            skippedObscuredCount = skippedObscuredCount,
+            nonFoodCount = nonFoodCount,
+            isAllNonFood = isAllNonFood
         )
     }
 
@@ -221,12 +256,27 @@ object ShelfMathEngine {
         goal: ShoppingGoal,
         winner: RankedProduct?,
         worstValue: RankedProduct?,
-        sorted: List<RankedProduct>
+        sorted: List<RankedProduct>,
+        isAllNonFood: Boolean
     ): Pair<String, String> {
         if (winner == null) return "" to ""
         val unit = winner.product.netContentUnit.symbol
         val sameUnitPeers = sorted.filter { it.product.netContentUnit == winner.product.netContentUnit }
         val comparableWorst = sameUnitPeers.maxByOrNull { it.pricePer100Unit } ?: worstValue
+        val foodPeers = sorted.filter { it.product.category.supportsNutrition }
+        val sameUnitFoodPeers = foodPeers.filter { it.product.netContentUnit == winner.product.netContentUnit }
+
+        if (isAllNonFood && (goal == ShoppingGoal.RENDAH_GULA || goal == ShoppingGoal.TINGGI_PROTEIN)) {
+            val badge = if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
+                val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
+                val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
+                "Hemat ${formatIdr(savings)} per 100$unit ($pct% lebih murah)"
+            } else {
+                "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} per 100$unit"
+            }
+            val reason = "Bukan makanan/minuman, sehingga gula & protein tidak berlaku. Peringkat otomatis difokuskan ke harga paling hemat per 100$unit."
+            return badge to reason
+        }
 
         return when (goal) {
             ShoppingGoal.PALING_HEMAT -> {
@@ -242,8 +292,8 @@ object ShelfMathEngine {
                 }
             }
             ShoppingGoal.RENDAH_GULA -> {
-                val highestSugar = sameUnitPeers.maxByOrNull { it.sugarPer100Unit }
-                    ?: sorted.maxByOrNull { it.sugarPer100Unit }
+                val highestSugar = sameUnitFoodPeers.maxByOrNull { it.sugarPer100Unit }
+                    ?: foodPeers.maxByOrNull { it.sugarPer100Unit }
                 if (highestSugar != null && highestSugar.product.id != winner.product.id && highestSugar.sugarPer100Unit > winner.sugarPer100Unit) {
                     val diff = highestSugar.sugarPer100Unit - winner.sugarPer100Unit
                     val pct = ((diff / highestSugar.sugarPer100Unit) * 100.0).roundToInt()
@@ -256,7 +306,7 @@ object ShelfMathEngine {
                 }
             }
             ShoppingGoal.TINGGI_PROTEIN -> {
-                val lowestProt = sorted.minByOrNull { it.proteinPer10kIdr }
+                val lowestProt = foodPeers.minByOrNull { it.proteinPer10kIdr }
                 if (lowestProt != null && lowestProt.product.id != winner.product.id && winner.proteinPer10kIdr > lowestProt.proteinPer10kIdr) {
                     val diff = winner.proteinPer10kIdr - lowestProt.proteinPer10kIdr
                     val badge = "+${formatDecimal(diff)}g protein lebih banyak per Rp 10.000"
@@ -274,9 +324,15 @@ object ShelfMathEngine {
                     val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
                     " • Hemat $pct% per 100$unit"
                 } else ""
-                val badge = "Skor Cerdas $pctScore/100$savingsPart"
-                val reason = "${formatIdr(winner.pricePer100Unit)}/100$unit, ${formatDecimal(winner.sugarPer100Unit)}g gula/100$unit, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
-                badge to reason
+                if (!winner.product.category.supportsNutrition) {
+                    val badge = "Skor Hemat $pctScore/100$savingsPart"
+                    val reason = "Produk non-makanan: dinilai dari efisiensi harga (${formatIdr(winner.pricePer100Unit)}/100$unit), tanpa perhitungan gizi."
+                    badge to reason
+                } else {
+                    val badge = "Skor Cerdas $pctScore/100$savingsPart"
+                    val reason = "${formatIdr(winner.pricePer100Unit)}/100$unit, ${formatDecimal(winner.sugarPer100Unit)}g gula/100$unit, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
+                    badge to reason
+                }
             }
         }
     }

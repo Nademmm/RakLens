@@ -23,6 +23,7 @@ import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
 import com.example.model.FavoriteProductEntity
 import com.example.model.NetUnit
+import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
 import com.example.model.ShoppingGoal
@@ -310,5 +311,88 @@ class RakLensUiVerificationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("cloud_retry_button").performClick()
         assertTrue(retriedFavorites)
+    }
+
+    @Test
+    fun guestMode_topBarAndHistoryShowOptionalSignInWithoutBlocking() {
+        var signInRequested = false
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                Column {
+                    TopControlBar(
+                        selectedGoal = ShoppingGoal.PALING_HEMAT,
+                        onSelectGoal = {},
+                        showGoalBar = false,
+                        showRescanButton = false,
+                        onRescanClick = {},
+                        isSignedIn = false,
+                        userDisplayName = null,
+                        userEmail = null,
+                        darkTheme = false,
+                        onToggleDarkTheme = {},
+                        onSignInClick = { signInRequested = true },
+                        onSignOutClick = {}
+                    )
+                    HistoryTabScreen(
+                        state = CloudUiState.Success(emptyList()),
+                        isSignedIn = false,
+                        onSignInClick = { signInRequested = true },
+                        onDeleteHistory = {},
+                        onRetry = {},
+                        onGoToScan = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("history_guest_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("account_menu_button").performClick()
+        composeRule.onNodeWithTag("sign_in_menu_item").performClick()
+        assertTrue(signInRequested)
+    }
+
+    @Test
+    fun nonFoodShelf_displaysHonestNoticeAndHidesNutritionMetrics() {
+        val shampoo = RawShelfProduct(
+            id = "nf_1",
+            brand = "Lifebuoy",
+            name = "Lifebuoy Sabun Cair 450ml",
+            priceIdr = 25000.0,
+            isPriceEstimated = false,
+            netContentValue = 450.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = null,
+            sugarGPerPack = 0.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 0.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 100, 600, 400),
+            shortInsight = "Isi ulang 450ml paling ekonomis.",
+            category = ProductCategory.NON_FOOD
+        )
+        val analysis = ShelfMathEngine.evaluate(
+            products = listOf(shampoo),
+            goal = ShoppingGoal.RENDAH_GULA,
+            aiShelfSummary = "Sabun cair non-makanan."
+        )
+
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    HeroVerdictCard(analysis = analysis)
+                    RankedProductCard(
+                        item = analysis.rankedProducts.first(),
+                        analysis = analysis,
+                        isSelected = false,
+                        onClick = {},
+                        onEditClick = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("non_food_notice_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Non-Makanan").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Tidak berlaku").performScrollTo().assertIsDisplayed()
     }
 }

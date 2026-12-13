@@ -1,0 +1,324 @@
+package com.example
+
+import com.example.domain.IndonesianProductCatalog
+import com.example.domain.ShelfMathEngine
+import com.example.domain.ShelfProductPostProcessor
+import com.example.model.BoundingBox
+import com.example.model.DetectionConfidence
+import com.example.model.NetUnit
+import com.example.model.ProductCategory
+import com.example.model.RawShelfProduct
+import com.example.model.ShoppingGoal
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShelfAccuracyPipelineTest {
+
+    private fun product(
+        id: String,
+        brand: String,
+        name: String,
+        price: Double,
+        isPriceEstimated: Boolean = false,
+        priceEvidence: String? = null,
+        netValue: Double = 250.0,
+        unit: NetUnit = NetUnit.ML,
+        sugar: Double = 10.0,
+        protein: Double = 5.0,
+        kcal: Double = 120.0,
+        box: BoundingBox = BoundingBox(100, 100, 500, 300),
+        facingCount: Int = 1,
+        confidence: DetectionConfidence = DetectionConfidence.HIGH
+    ) = RawShelfProduct(
+        id = id,
+        brand = brand,
+        name = name,
+        priceIdr = price,
+        isPriceEstimated = isPriceEstimated,
+        priceEvidence = priceEvidence,
+        netContentValue = netValue,
+        netContentUnit = unit,
+        promoLabelSeen = null,
+        sugarGPerPack = sugar,
+        proteinGPerPack = protein,
+        caloriesKcalPerPack = kcal,
+        isNutritionEstimated = true,
+        box2d = box,
+        shortInsight = "Ringkas.",
+        facingCount = facingCount,
+        confidence = confidence
+    )
+
+    @Test
+    fun deduplicatesIdenticalFacings_andKeepsBestVerifiedInstance() {
+        val facing1 = product(
+            id = "p1",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 250ml",
+            price = 7500.0,
+            isPriceEstimated = true,
+            box = BoundingBox(100, 100, 500, 260)
+        )
+        val facing2 = product(
+            id = "p2",
+            brand = "Ultra Milk",
+            name = "Ultra Milk UHT Full Cream 250 ml",
+            price = 6900.0,
+            isPriceEstimated = false,
+            priceEvidence = "Rp 6.900",
+            box = BoundingBox(100, 270, 500, 430)
+        )
+        val facing3 = product(
+            id = "p3",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 250ml",
+            price = 6900.0,
+            isPriceEstimated = true,
+            box = BoundingBox(100, 440, 500, 600)
+        )
+
+        val processed = ShelfProductPostProcessor.process(listOf(facing1, facing2, facing3))
+        assertEquals(1, processed.products.size)
+        assertEquals(2, processed.duplicateMergedCount)
+
+        val kept = processed.products.single()
+        assertEquals("p2", kept.id)
+        assertEquals(6900.0, kept.priceIdr, 0.01)
+        assertFalse(kept.isPriceEstimated)
+        assertEquals(3, kept.facingCount)
+    }
+
+    @Test
+    fun preservesDifferentSizesAndDifferentFlavorVariants() {
+        val fullCream250 = product(
+            id = "p1",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 250ml",
+            price = 6900.0,
+            netValue = 250.0,
+            box = BoundingBox(100, 50, 500, 200)
+        )
+        val fullCream1000 = product(
+            id = "p2",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 1000ml",
+            price = 19500.0,
+            netValue = 1000.0,
+            box = BoundingBox(100, 220, 500, 420)
+        )
+        val chocolate250 = product(
+            id = "p3",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Cokelat 250ml",
+            price = 7200.0,
+            netValue = 250.0,
+            box = BoundingBox(100, 440, 500, 600)
+        )
+
+        val processed = ShelfProductPostProcessor.process(listOf(fullCream250, fullCream1000, chocolate250))
+        assertEquals(3, processed.products.size)
+        assertEquals(0, processed.duplicateMergedCount)
+    }
+
+    @Test
+    fun filtersObscuredAndGenericHallucinatedItems() {
+        val realItem = product(
+            id = "p1",
+            brand = "Teh Pucuk Harum",
+            name = "Teh Pucuk Harum 350ml",
+            price = 5500.0,
+            netValue = 350.0
+        )
+        val genericHallucination = product(
+            id = "p2",
+            brand = "",
+            name = "Minuman Botol 350ml",
+            price = 5000.0,
+            isPriceEstimated = true
+        )
+        val tinyBoxNoise = product(
+            id = "p3",
+            brand = "Frestea",
+            name = "Frestea 350ml",
+            price = 7800.0,
+            box = BoundingBox(100, 100, 110, 110)
+        )
+        val lowConfidenceUnpriced = product(
+            id = "p4",
+            brand = "Ichitan",
+            name = "Ichitan Thai Milk Tea 310ml",
+            price = 9000.0,
+            isPriceEstimated = true,
+            confidence = DetectionConfidence.LOW
+        )
+
+        val processed = ShelfProductPostProcessor.process(
+            rawProducts = listOf(realItem, genericHallucination, tinyBoxNoise, lowConfidenceUnpriced),
+            reportedSkippedObscured = 2
+        )
+        assertEquals(1, processed.products.size)
+        assertEquals("p1", processed.products.single().id)
+        assertEquals(5, processed.skippedObscuredCount)
+    }
+
+    @Test
+    fun reconcilesZeroDroppedPriceAgainstOcrPriceEvidence() {
+        val zeroDropped = product(
+            id = "p1",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 1000ml",
+            price = 1950.0, // OCR dropped a trailing zero!
+            isPriceEstimated = true,
+            priceEvidence = "Rp 19.500",
+            netValue = 1000.0
+        )
+
+        val discounted = product(
+            id = "p2",
+            brand = "Frestea",
+            name = "Frestea Jasmine 350ml",
+            price = 780.0,
+            isPriceEstimated = true,
+            priceEvidence = "DISKON Rp 8.500 -> Rp 7.800",
+            netValue = 350.0
+        )
+
+        val fixed1 = ShelfProductPostProcessor.reconcilePriceWithEvidence(zeroDropped)
+        assertEquals(19500.0, fixed1.priceIdr, 0.01)
+        assertFalse(fixed1.isPriceEstimated)
+
+        val fixed2 = ShelfProductPostProcessor.reconcilePriceWithEvidence(discounted)
+        assertEquals(7800.0, fixed2.priceIdr, 0.01)
+        assertFalse(fixed2.isPriceEstimated)
+    }
+
+    @Test
+    fun calibratesBpomNutritionAccuratelyAndDistinguishesLessSugarVariant() {
+        // LLM mistakenly returned per-serving (12g/8g/150kcal) for 1000ml carton -> must calibrate to 4x!
+        val ultra1L = product(
+            id = "p1",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 1000ml",
+            price = 19500.0,
+            netValue = 1000.0,
+            sugar = 12.0,
+            protein = 8.0,
+            kcal = 150.0
+        )
+        val calibratedMilk = IndonesianProductCatalog.calibrate(ultra1L)
+        assertTrue(calibratedMilk.isNutritionVerified)
+        assertFalse(calibratedMilk.isNutritionEstimated)
+        assertEquals(48.0, calibratedMilk.sugarGPerPack, 0.01)
+        assertEquals(32.0, calibratedMilk.proteinGPerPack, 0.01)
+        assertEquals(600.0, calibratedMilk.caloriesKcalPerPack, 0.01)
+
+        val pucukOriginal = product(
+            id = "p2",
+            brand = "Teh Pucuk Harum",
+            name = "Teh Pucuk Harum 350ml",
+            price = 5500.0,
+            netValue = 350.0
+        )
+        val pucukLessSugar = product(
+            id = "p3",
+            brand = "Teh Pucuk Harum",
+            name = "Teh Pucuk Harum Less Sugar 350ml",
+            price = 5500.0,
+            netValue = 350.0
+        )
+
+        val calOrig = IndonesianProductCatalog.calibrate(pucukOriginal)
+        val calLess = IndonesianProductCatalog.calibrate(pucukLessSugar)
+        assertTrue(calOrig.isNutritionVerified)
+        assertTrue(calLess.isNutritionVerified)
+        assertTrue("Less sugar must have substantially less sugar than original", calLess.sugarGPerPack < calOrig.sugarGPerPack - 8.0)
+    }
+
+    @Test
+    fun nutritionPhysicsValidator_fixesImpossibleLowCaloriesOnUnknownProduct() {
+        val unknown = product(
+            id = "u1",
+            brand = "Merek Baru XYZ",
+            name = "Merek Baru XYZ Matcha Latte 300ml",
+            price = 11000.0,
+            netValue = 300.0,
+            sugar = 30.0,
+            protein = 5.0,
+            kcal = 40.0 // Physically impossible: 30*4 + 5*4 = 140 kcal minimum!
+        )
+
+        val validated = ShelfProductPostProcessor.calibrateAndValidateNutrition(unknown)
+        assertFalse(validated.isNutritionVerified)
+        assertTrue(validated.caloriesKcalPerPack >= 140.0)
+    }
+
+    @Test
+    fun nonFoodProducts_autoClassifiedZeroedAndNeverWinNutritionGoalsOverDrinks() {
+        // Simulate LLM mistakenly tagging shampoo as food_beverage with fabricated calories
+        val shampooSmall = product(
+            id = "s1",
+            brand = "Pantene",
+            name = "Pantene Shampoo Anti Dandruff 160ml",
+            price = 24000.0, // Rp 15.000 / 100ml
+            netValue = 160.0,
+            sugar = 5.0,
+            protein = 2.0,
+            kcal = 50.0,
+            box = BoundingBox(100, 100, 500, 300)
+        )
+        val shampooLarge = product(
+            id = "s2",
+            brand = "Pantene",
+            name = "Pantene Shampoo Anti Dandruff 340ml",
+            price = 38000.0, // Rp 11.176 / 100ml (best value!)
+            netValue = 340.0,
+            sugar = 0.0,
+            protein = 0.0,
+            kcal = 0.0,
+            box = BoundingBox(100, 350, 500, 600)
+        )
+
+        val processedAllNonFood = ShelfProductPostProcessor.process(listOf(shampooSmall, shampooLarge))
+        assertEquals(2, processedAllNonFood.products.size)
+        processedAllNonFood.products.forEach {
+            assertEquals(ProductCategory.NON_FOOD, it.category)
+            assertEquals(0.0, it.sugarGPerPack, 0.01)
+            assertEquals(0.0, it.proteinGPerPack, 0.01)
+            assertEquals(0.0, it.caloriesKcalPerPack, 0.01)
+            assertFalse(it.isNutritionEstimated)
+            assertFalse(it.isNutritionVerified)
+        }
+
+        // On an all-non-food shelf, RENDAH_GULA falls back honestly to cheapest per 100ml
+        val nonFoodResult = ShelfMathEngine.evaluate(
+            products = processedAllNonFood.products,
+            goal = ShoppingGoal.RENDAH_GULA,
+            aiShelfSummary = "Kemasan 340ml lebih hemat per 100ml."
+        )
+        assertTrue(nonFoodResult.isAllNonFood)
+        assertEquals(2, nonFoodResult.nonFoodCount)
+        assertEquals("s2", nonFoodResult.winner?.product?.id)
+        assertTrue(nonFoodResult.heroReasonDetail.contains("Bukan makanan/minuman"))
+
+        // On a mixed shelf (shampoo + drink), the edible drink must win RENDAH_GULA, not shampoo!
+        val drink = product(
+            id = "d1",
+            brand = "Teh Pucuk Harum",
+            name = "Teh Pucuk Harum Less Sugar 350ml",
+            price = 5500.0,
+            netValue = 350.0,
+            box = BoundingBox(100, 650, 500, 900)
+        )
+        val processedMixed = ShelfProductPostProcessor.process(listOf(shampooLarge, drink))
+        val mixedLowSugar = ShelfMathEngine.evaluate(
+            products = processedMixed.products,
+            goal = ShoppingGoal.RENDAH_GULA,
+            aiShelfSummary = "Campuran."
+        )
+        assertFalse(mixedLowSugar.isAllNonFood)
+        assertEquals(1, mixedLowSugar.nonFoodCount)
+        assertEquals("d1", mixedLowSugar.winner?.product?.id)
+    }
+}

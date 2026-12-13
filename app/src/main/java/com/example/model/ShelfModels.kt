@@ -59,6 +59,35 @@ data class BoundingBox(
     val widthFraction: Float get() = (safeXmax - safeXmin) / 1000f
 }
 
+enum class ProductCategory(
+    val displayLabel: String,
+    val supportsNutrition: Boolean
+) {
+    FOOD_BEVERAGE("Makanan & Minuman", supportsNutrition = true),
+    NON_FOOD("Non-Makanan", supportsNutrition = false);
+
+    companion object {
+        fun fromRaw(raw: String?): ProductCategory = when (raw?.trim()?.lowercase()) {
+            "non_food", "non-food", "nonfood", "household", "personal_care", "toiletries", "non_makanan" -> NON_FOOD
+            else -> FOOD_BEVERAGE
+        }
+    }
+}
+
+enum class DetectionConfidence {
+    HIGH,
+    MEDIUM,
+    LOW;
+
+    companion object {
+        fun fromRaw(raw: String?): DetectionConfidence = when (raw?.trim()?.lowercase()) {
+            "high", "tinggi" -> HIGH
+            "low", "rendah" -> LOW
+            else -> MEDIUM
+        }
+    }
+}
+
 data class RawShelfProduct(
     val id: String,
     val name: String,
@@ -73,12 +102,20 @@ data class RawShelfProduct(
     val isNutritionEstimated: Boolean,
     val box2d: BoundingBox,
     val shortInsight: String,
-    val isUserEdited: Boolean = false
+    val isUserEdited: Boolean = false,
+    val brand: String = "",
+    val priceEvidence: String? = null,
+    val facingCount: Int = 1,
+    val isNutritionVerified: Boolean = false,
+    val confidence: DetectionConfidence = DetectionConfidence.HIGH,
+    val category: ProductCategory = ProductCategory.FOOD_BEVERAGE
 )
 
 data class GeminiShelfResponse(
     val products: List<RawShelfProduct>,
-    val shelfSummary: String
+    val shelfSummary: String,
+    val duplicateMergedCount: Int = 0,
+    val skippedObscuredCount: Int = 0
 )
 
 data class RankedProduct(
@@ -113,7 +150,11 @@ data class ShelfAnalysisResult(
     val minPricePer100: Double,
     val maxSugarPer100: Double,
     val maxProteinPer10k: Double,
-    val hasMixedUnits: Boolean = false
+    val hasMixedUnits: Boolean = false,
+    val duplicateMergedCount: Int = 0,
+    val skippedObscuredCount: Int = 0,
+    val nonFoodCount: Int = 0,
+    val isAllNonFood: Boolean = false
 )
 
 enum class ComparisonViewMode {

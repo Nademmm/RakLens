@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Balance
@@ -66,6 +67,8 @@ fun TopControlBar(
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
     onSignOutClick: () -> Unit,
+    isSignedIn: Boolean = true,
+    onSignInClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -182,17 +185,23 @@ fun TopControlBar(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Pengguna RakLens",
+                                    text = if (isSignedIn) {
+                                        userDisplayName?.takeIf { it.isNotBlank() } ?: "Pengguna RakLens"
+                                    } else {
+                                        "Mode Tamu"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = colors.inkPrimary
                                 )
-                                if (!userEmail.isNullOrBlank()) {
-                                    Text(
-                                        text = userEmail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary
-                                    )
-                                }
+                                Text(
+                                    text = if (isSignedIn) {
+                                        userEmail?.takeIf { it.isNotBlank() } ?: "Sinkronisasi cloud aktif"
+                                    } else {
+                                        "Tanpa login (scan tetap aktif)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.inkSecondary
+                                )
                             }
                             HorizontalDivider(color = colors.borderHairline)
                             DropdownMenuItem(
@@ -217,28 +226,53 @@ fun TopControlBar(
                                 },
                                 modifier = Modifier.testTag("theme_toggle_menu_item")
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Keluar Akun",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.redText
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Logout,
-                                        contentDescription = null,
-                                        tint = colors.redText,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    accountMenuExpanded = false
-                                    onSignOutClick()
-                                },
-                                modifier = Modifier.testTag("sign_out_menu_item")
-                            )
+                            if (isSignedIn) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Keluar Akun",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.redText
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = null,
+                                            tint = colors.redText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onSignOutClick()
+                                    },
+                                    modifier = Modifier.testTag("sign_out_menu_item")
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Masuk dengan Google",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.cobaltText
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Login,
+                                            contentDescription = null,
+                                            tint = colors.cobaltAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onSignInClick()
+                                    },
+                                    modifier = Modifier.testTag("sign_in_menu_item")
+                                )
+                            }
                         }
                     }
                 }

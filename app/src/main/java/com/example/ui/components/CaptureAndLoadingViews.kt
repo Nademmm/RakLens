@@ -345,9 +345,9 @@ fun StagedLoadingView(
 ) {
     val colors = RakLensThemeTokens.colors
     val stages = listOf(
-        "Mendeteksi produk di rak...",
-        "Membaca harga & takaran bersih...",
-        "Menghitung perbandingan per 100ml/g..."
+        "Mendeteksi semua produk unik di rak...",
+        "Memverifikasi label harga & gizi BPOM...",
+        "Menyaring duplikat & menghitung per 100ml/g..."
     )
 
     // Active progress feedback while Vision model streams structured JSON; stops immediately once complete.

@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
 import com.example.model.ShelfAnalysisResult
+import com.example.model.ShoppingGoal
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
 import com.example.ui.theme.TabularSmallStyle
@@ -51,6 +52,12 @@ fun HeroVerdictCard(
     val winner = analysis.winner ?: return
     val colors = RakLensThemeTokens.colors
     val unit = winner.product.netContentUnit.symbol
+    val isNutritionGoal = analysis.goal == ShoppingGoal.RENDAH_GULA || analysis.goal == ShoppingGoal.TINGGI_PROTEIN
+    val effectiveWinnerBadge = if (analysis.isAllNonFood && isNutritionGoal) {
+        "#1 TERHEMAT (NON-MAKANAN)"
+    } else {
+        analysis.goal.winnerBadge
+    }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -82,7 +89,7 @@ fun HeroVerdictCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "REKOMENDASI TERBAIK • ${analysis.goal.winnerBadge}",
+                        text = "REKOMENDASI TERBAIK • $effectiveWinnerBadge",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.emeraldText
                     )
@@ -169,6 +176,41 @@ fun HeroVerdictCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.inkSecondary
                     )
+                }
+
+                // Non-food nutrition transparency notice
+                if (analysis.nonFoodCount > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = colors.surfaceSubtle,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, colors.borderStrong),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("non_food_notice_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = colors.cobaltAccent,
+                                modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                            )
+                            Text(
+                                text = if (analysis.isAllNonFood) {
+                                    "Produk di rak ini bukan makanan/minuman, sehingga komposisi gizi (gula, protein, kalori) tidak berlaku. Perbandingan difokuskan pada harga per 100$unit dan deteksi promo jebakan."
+                                } else {
+                                    "Terdapat ${analysis.nonFoodCount} produk non-makanan di foto ini. Komposisi gizi hanya dihitung untuk produk makanan & minuman."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.inkPrimary
+                            )
+                        }
+                    }
                 }
 
                 // Mixed-unit transparency note
