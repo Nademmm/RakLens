@@ -16,6 +16,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestOptions
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
@@ -27,9 +28,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,11 +43,23 @@ import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 private const val TAG = "ShelfScannerRepo"
-private const val PRIMARY_TIMEOUT_MS = 45_000L
-private const val FALLBACK_TIMEOUT_MS = 38_000L
-private const val RETRY_BACKOFF_MS = 1_200L
+private const val PRIMARY_TIMEOUT_MS = 30_000L
+private const val FALLBACK_TIMEOUT_MS = 22_000L
+private const val RESCUE_TIMEOUT_MS = 18_000L
+private const val PRIMARY_RETRY_BACKOFF_MS = 1_600L
+private const val FALLBACK_RETRY_BACKOFF_MS = 2_500L
+private const val FINAL_OVERLOAD_RETRY_BACKOFF_MS = 3_500L
 private const val MAX_SCAN_CACHE_ENTRIES = 12
+private const val LOW_RECALL_RESCUE_THRESHOLD = 4
 
+private val QUOTA_HTTP_STATUS_REGEX = Regex("\\b429\\b")
+private val QUOTA_ERROR_PHRASES = listOf(
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests"
+)
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val MODEL_UNAVAILABLE_REGEX = Regex("\\b404\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -87,60 +102,71 @@ class ShelfScannerRepository(
 
     private val productItemSchema = Schema.obj(
         properties = mapOf(
-            "id" to Schema.string(description = "Unique short identifier such as prod_1"),
-            "brand" to Schema.string(description = "Official brand name read from packaging, e.g. Ultra Milk, Teh Pucuk Harum, Pantene, Rinso"),
-            "name" to Schema.string(description = "Exact retail product name including flavor/variant and size, e.g. Ultra Milk Full Cream 1000ml or Lifebuoy Sabun Cair 450ml"),
+            "id" to Schema.string(description = "Short ID e.g. prod_1", nullable = true),
+            "brand" to Schema.string(description = "Official brand on pack, e.g. Ultra Milk, Pantene"),
+            "name" to Schema.string(description = "Exact retail name + variant + size, e.g. Ultra Milk Full Cream 1000ml"),
             "product_category" to Schema.enumeration(
                 values = listOf("food_beverage", "non_food"),
-                description = "Use 'food_beverage' ONLY for edible food, drinks, milk, snacks, cooking ingredients, or supplements. Use 'non_food' for non-edible retail items such as shampoo, soap, detergent, toothpaste, skincare, tissue, diapers, household cleaners, stationery, or batteries."
+                description = "'food_beverage' for food/drinks/supplements; 'non_food' for toiletries, cleaners, tissue, diapers, etc."
             ),
             "price_idr" to Schema.double(
-                description = "Final price in Indonesian Rupiah read directly from the aligned shelf price tag, or realistic typical Indonesian minimarket price ONLY if no tag is visible",
+                description = "Final IDR price from aligned shelf tag, or realistic market estimate if tag unseen",
                 nullable = true
             ),
             "price_evidence" to Schema.string(
-                description = "Exact raw price text visibly read on the shelf tag aligned with this product (e.g. 'Rp 19.500' or 'DISKON Rp 7.800'), or null if no price tag is clearly readable",
+                description = "Exact price text seen on tag (e.g. 'Rp 19.500'), or null if unreadable",
                 nullable = true
             ),
-            "is_price_estimated" to Schema.boolean(description = "False ONLY when the exact price was clearly read from a shelf tag in the photo; true if estimated"),
-            "net_content_value" to Schema.double(description = "Numeric volume or weight per single unit/pack in ml, g, or pcs, e.g. 250, 1000, 68"),
+            "is_price_estimated" to Schema.boolean(description = "False ONLY if price was read from tag; true if estimated"),
+            "net_content_value" to Schema.double(description = "Numeric content per pack (convert L->ml, kg->g)"),
             "net_content_unit" to Schema.enumeration(
                 values = listOf("ml", "g", "pcs"),
-                description = "Measurement unit of net content (convert L to ml and kg to g)"
+                description = "Normalized unit"
             ),
             "promo_label_seen" to Schema.string(
-                description = "Exact promo text seen on tag or pack such as 'DISKON', 'Beli 2 Rp 12.000', or 'Hemat 15%', or null if none",
+                description = "Exact promo text on tag/pack, or null",
                 nullable = true
             ),
-            "facing_count" to Schema.integer(description = "How many identical packages of this exact same SKU (same brand, variant, and size) appear side by side on the shelf (at least 1)"),
+            "facing_count" to Schema.integer(description = "Identical side-by-side facings of this SKU (>= 1)", nullable = true),
             "visibility_confidence" to Schema.enumeration(
                 values = listOf("high", "medium", "low"),
-                description = "Visual certainty of identifying this product: high if brand and variant are clearly readable, medium if partially visible but certain, low if blurry/uncertain"
+                description = "Identification confidence",
+                nullable = true
             ),
-            "sugar_g_per_pack" to Schema.double(description = "TOTAL sugar in grams for the ENTIRE single pack/bottle (multiply serving size by servings per pack!). MUST be 0 for 'non_food' items."),
-            "protein_g_per_pack" to Schema.double(description = "TOTAL protein in grams for the ENTIRE single pack/bottle. MUST be 0 for 'non_food' items."),
-            "calories_kcal_per_pack" to Schema.double(description = "TOTAL energy in kcal for the ENTIRE single pack/bottle. MUST be 0 for 'non_food' items."),
-            "is_nutrition_estimated" to Schema.boolean(description = "For 'food_beverage': true if the nutrition facts panel is not directly readable in the photo. For 'non_food': always false."),
+            "sugar_g_per_pack" to Schema.double(description = "Total sugar (g) per ENTIRE pack; 0 for non_food"),
+            "protein_g_per_pack" to Schema.double(description = "Total protein (g) per ENTIRE pack; 0 for non_food"),
+            "calories_kcal_per_pack" to Schema.double(description = "Total kcal per ENTIRE pack; 0 for non_food"),
+            "is_nutrition_estimated" to Schema.boolean(description = "True if food nutrition estimated; false for non_food", nullable = true),
             "box_2d" to Schema.array(
                 items = Schema.integer(),
-                description = "Exact bounding box [ymin, xmin, ymax, xmax] normalized 0 to 1000 around ONE single clearest front-most unit of this unique SKU"
+                description = "[ymin, xmin, ymax, xmax] 0..1000 around ONE front unit of this SKU"
             ),
-            "short_insight" to Schema.string(description = "Concise factual insight in natural Bahasa Indonesia, max 12 words")
+            "short_insight" to Schema.string(description = "Factual Bahasa Indonesia note, max 6 words", nullable = true)
         ),
-        optionalProperties = listOf("price_idr", "price_evidence", "promo_label_seen")
+        optionalProperties = listOf(
+            "id",
+            "price_idr",
+            "price_evidence",
+            "promo_label_seen",
+            "facing_count",
+            "visibility_confidence",
+            "is_nutrition_estimated",
+            "short_insight"
+        )
     )
 
+    // Keep "products" FIRST so dense multi-row shelves enumerate every SKU before summarizing
     private val shelfResponseSchema = Schema.obj(
         properties = mapOf(
-            "shelf_summary" to Schema.string(
-                description = "1-2 punchy factual sentences in natural Bahasa Indonesia summarizing the smartest buy and any fake promo or high sugar warning"
-            ),
-            "skipped_obscured_count" to Schema.integer(
-                description = "Number of blurry, cut-off, or obscured background items intentionally skipped to avoid hallucination"
-            ),
             "products" to Schema.array(
                 items = productItemSchema,
-                description = "Exhaustive list of ALL identifiable UNIQUE retail SKUs across EVERY visible shelf row (top, middle, bottom) and edges (up to 25 unique items; never skip clear lower-row or side-edge products, and never duplicate identical facings)"
+                description = "Exhaustive list of ALL identifiable UNIQUE retail SKUs (1 to 35 items) scanning row-by-row top to bottom, left to right, including edges and bottom shelves; merge only identical facings"
+            ),
+            "skipped_obscured_count" to Schema.integer(
+                description = "Count of completely unreadable >85% obscured background items skipped"
+            ),
+            "shelf_summary" to Schema.string(
+                description = "1 punchy Bahasa Indonesia sentence summarizing the smartest buy and any fake promo or high sugar warning"
             )
         )
     )
@@ -149,7 +175,7 @@ class ShelfScannerRepository(
         temperature = 0.1f
         responseMimeType = "application/json"
         responseSchema = shelfResponseSchema
-        maxOutputTokens = 16384
+        maxOutputTokens = 8192
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -158,21 +184,16 @@ class ShelfScannerRepository(
     private val primaryModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.MEDIUM)
-        )
-    }
-
-    private val secondaryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = buildConfig(ThinkingLevel.MEDIUM)
+            generationConfig = buildConfig(ThinkingLevel.LOW),
+            requestOptions = RequestOptions(timeoutInMillis = 38_000L)
         )
     }
 
     private val fallbackModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MEDIUM)
+            generationConfig = buildConfig(ThinkingLevel.MEDIUM),
+            requestOptions = RequestOptions(timeoutInMillis = 28_000L)
         )
     }
 
@@ -212,13 +233,6 @@ class ShelfScannerRepository(
         )
     }
 
-    private val labelSecondaryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = buildLabelConfig()
-        )
-    }
-
     private val labelFallbackModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
@@ -241,36 +255,16 @@ class ShelfScannerRepository(
         }
 
         val promptText = """
-            Kamu adalah auditor ritel & ahli gizi minimarket Indonesia (Indomaret/Alfamart) dengan standar akurasi 100% dan cakupan menyeluruh.
-            Lakukan pemindaian SISTEMATIS BARIS DEMI BARIS:
-            - Periksa SEMUA rak yang terlihat di foto: RAK ATAS, RAK TENGAH, hingga RAK BAWAH, dari KIRI paling pinggir sampai KANAN paling pinggir.
-            - Jangan berhenti hanya di rak tengah atau 4-6 produk utama!
-
-            ATURAN MUTLAK:
-            1. CAKUPAN MENYELURUH (WAJIB SCAN SEMUA PRODUK UNIK YANG TERBACA - MAKANAN & NON-MAKANAN):
-               - Deteksi SEMUA produk ritel unik yang merek atau kemasannya dapat dikenali di foto (1 hingga 25 produk unik) di seluruh baris rak, baik makanan/minuman maupun produk non-makanan (sampo, sabun, deterjen, pembersih lantai, pasta gigi, tisu, popok, skincare, dll.).
-               - Produk yang berada di RAK BAWAH/ATAS atau di tepi kanan/kiri foto (termasuk yang terpotong sebagian oleh tepi kamera, atau yang label harganya tidak ikut terfoto) TETAP WAJIB DIDETEKSI selama merek/logo kemasannya masih terbaca! Berikan 'visibility_confidence': 'medium' atau 'low' dan estimasikan harga wajarnya jika tag harga terpotong.
-               - Klasifikasikan secara tepat ke 'product_category': 'food_beverage' khusus untuk produk yang dimakan/diminum, dan 'non_food' untuk semua produk non-makanan/non-minuman.
-            2. DEDUPLIKASI KEMASAN IDENTIK (WAJIB):
-               - Jika ada beberapa botol/kotak/bungkus dengan MEREK, VARIAN RASA/AROMA, dan UKURAN BERSIH yang SAMA PERSIS berderet di rak (duplikat facing), JANGAN masukkan lebih dari 1 kali.
-               - Cukup keluarkan 1 entri dan 1 'box_2d' yang membungkus SATU unit paling jelas/depan/paling dekat label harga, lalu catat jumlah kemasan identik tersebut pada 'facing_count'.
-               - SEBALIKNYA, jika merek sama tetapi VARIAN RASA/WARNA/AROMA berbeda (mis. Full Cream vs Cokelat, Sereh vs Rose vs Lavender, Original vs Keju) atau UKURAN berbeda (mis. 250ml vs 1000ml), itu adalah SKU BERBEDA dan WAJIB dideteksi masing-masing.
-            3. ANTI-HALUSINASI KETAT (HANYA LEWATI JIKA BENAR-BENAR TIDAK TERBACA):
-               - Hanya lewati produk di latar belakang jauh/buram total yang merek maupun produknya SAMA SEKALI tidak dapat dikenali oleh mata manusia, lalu catat jumlahnya di 'skipped_obscured_count'.
-               - DILARANG mengarang nama merek atau membuat item generik seperti "Minuman Botol" atau "Snack Tidak Jelas".
-            4. AKURASI HARGA (BUKTI OCR):
-               - Di rak minimarket Indonesia, label harga umumnya berada pada rel rak TEPAT DI BAWAH produk (atau tepat di atasnya). Cocokkan posisi horizontal produk dengan label harganya secara teliti.
-               - Salin teks angka harga yang kamu baca persis ke 'price_evidence' (contoh: "Rp 19.500" atau "DISKON Rp 7.800"), lalu tulis angka Rupiah finalnya ke 'price_idr' dan set 'is_price_estimated': false.
-               - Jika ada harga coret dan harga diskon final, gunakan HARGA FINAL yang berlaku.
-               - Jika label harga tidak ada di foto atau terpotong (mis. produk di rak bawah), wajib set 'price_evidence': null, 'is_price_estimated': true, dan berikan estimasi harga wajar minimarket Indonesia.
-            5. AKURASI TAKARAN BERSIH:
-               - Baca netto kemasan dalam 'ml', 'g', atau 'pcs'. Konversikan 1L -> 1000 ml, 1.5L -> 1500 ml, 0.5kg -> 500 g. Jika angka gram/ml di kemasan terpotong, gunakan ukuran kemasan standar resmi produk tersebut di Indonesia.
-            6. AKURASI KOMPOSISI GIZI (KHUSUS 'food_beverage'; NOL UNTUK 'non_food'):
-               - Jika 'product_category' = 'food_beverage': berikan gula (gram), protein (gram), dan kalori (kcal) untuk 1 KEMASAN UTUH berdasarkan data label BPOM resmi produk Indonesia. WAJIB kalikan dengan jumlah sajian per kemasan! Contoh: Susu UHT Full Cream 1000ml = 4 sajian x 250ml -> gula 48g, protein 32g, kalori 600 kcal (BUKAN 12g/8g/150kcal). Air mineral murni -> 0g gula, 0g protein, 0 kcal.
-               - Jika 'product_category' = 'non_food' (sampo, sabun, deterjen, pembersih lantai, tisu, dll.): JANGAN mengarang nilai gizi; wajib set 'sugar_g_per_pack': 0, 'protein_g_per_pack': 0, 'calories_kcal_per_pack': 0, 'is_nutrition_estimated': false, dan fokuskan 'short_insight' pada perbandingan harga per unit serta promo.
-            7. KOORDINAT 'box_2d':
-               - Berikan [ymin, xmin, ymax, xmax] skala 0..1000 yang presisi membungkus fisik SATU kemasan produk (bukan deretan seluruh duplikatnya).
-            8. Gunakan Bahasa Indonesia yang natural, faktual, dan ringkas (maks 12 kata untuk 'short_insight'). Kembalikan JSON sesuai skema tanpa teks tambahan.
+            Auditor ritel & ahli gizi minimarket Indonesia. Lakukan SAPUAN SISTEMATIS seluruh rak:
+            - Pindai baris per baris dari RAK PALING ATAS ke RAK PALING BAWAH, dan dari TEPI KIRI ke TEPI KANAN.
+            - Ekstrak SEMUA SKU unik (1-35 produk) yang merek atau kemasannya bisa dikenali, baik 'food_beverage' maupun 'non_food' (sampo/sabun/deterjen/pembersih/tisu/popok/skincare/baterai).
+            - JANGAN berhenti setelah beberapa produk pertama; lanjutkan hingga seluruh baris rak di foto selesai dipindai!
+            Aturan Wajib:
+            1. Cakupan Maksimal: Sertakan produk di tepi kiri/kanan, baris bawah, atau yang tag harganya terpotong/tidak terlihat (set price_evidence: null, is_price_estimated: true, visibility_confidence: 'medium'/'low'). Lewati HANYA barang belakang yang buram total atau tertutup >85%.
+            2. Anti-Duplikat Cerdas: Gabung jadi 1 entri + 'facing_count' HANYA jika merek, varian/rasa, DAN ukuran sama persis. Beda merek, beda rasa/varian, atau beda ukuran (mis. 250ml vs 1L) WAJIB entri terpisah.
+            3. Harga & Netto: Salin angka tag rak persis ke 'price_evidence' (gunakan harga final jika ada coretan) + 'is_price_estimated': false; jika tidak terbaca, set null + true. Konversi 1L=1000ml, 1kg=1000g.
+            4. Kategori & Gizi BPOM: 'non_food' wajib gula=0, protein=0, kalori=0, is_nutrition_estimated=false. 'food_beverage' isi gizi TOTAL 1 kemasan utuh (per sajian x jumlah sajian; air mineral=0).
+            5. 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 membungkus 1 unit terdepan. Kembalikan JSON sesuai skema.
         """.trimIndent()
 
         val inputContent = content {
@@ -278,29 +272,25 @@ class ShelfScannerRepository(
             text(promptText)
         }
 
-        val baseResponse = runWithFallback(onFallback = {
-            onStageText("Server utama sibuk, beralih ke model cepat...")
-        }) { model ->
+        val (baseResponse, usedFallback) = executeShelfScanWithFallback(
+            onStatus = onStageText
+        ) { model ->
             onStageText("Mendeteksi semua produk unik di rak...")
-            val buffer = StringBuilder()
-            var stageUpdatedToRead = false
-            var stageUpdatedToMath = false
-
-            model.generateContentStream(inputContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    val len = buffer.length
-                    if (!stageUpdatedToRead && len > 180) {
-                        stageUpdatedToRead = true
-                        onStageText("Memverifikasi label harga & gizi BPOM...")
-                    } else if (!stageUpdatedToMath && len > 650) {
-                        stageUpdatedToMath = true
-                        onStageText("Menyaring duplikat & menghitung per 100ml/g...")
-                    }
+            val jsonText = coroutineScope {
+                val stageTicker = launch {
+                    delay(3_500L)
+                    onStageText("Menyapu seluruh baris rak (atas ke bawah)...")
+                    delay(5_500L)
+                    onStageText("Memverifikasi label harga & gizi BPOM...")
+                    delay(6_000L)
+                    onStageText("Menyaring duplikat & menghitung per 100ml/g...")
+                }
+                try {
+                    model.generateContent(inputContent).text.orEmpty()
+                } finally {
+                    stageTicker.cancel()
                 }
             }
-            val jsonText = buffer.toString()
             if (jsonText.isBlank()) {
                 throw IOException("AI mengembalikan respons kosong.")
             }
@@ -308,51 +298,80 @@ class ShelfScannerRepository(
             parseResponse(jsonText, cloudProfiles)
         }
 
-        // Tier 2 Waterfall: best-effort enrichment via Open Food Facts (capped to 4 items, max 3.8s).
-        // Wrapped in supervisorScope + try/catch so external API failures can NEVER break shelf analysis.
-        val unverifiedIds = baseResponse.products
-            .filter { it.category.supportsNutrition && !it.isNutritionVerified && it.netContentUnit != NetUnit.PCS }
-            .take(4)
-            .map { it.id }
-            .toSet()
-        val finalResponse = if (unverifiedIds.isEmpty()) {
-            baseResponse
+        val finalResponse = if (shouldTriggerLowRecallRescue(baseResponse, usedFallback)) {
+            onStageText("Menyisir ulang produk lain yang terlewat...")
+            attemptLowRecallRescue(
+                bitmap = optimizedBitmap,
+                baseResponse = baseResponse,
+                useFallbackModel = usedFallback,
+                cloudProfiles = cloudProfiles
+            )
         } else {
-            onStageText("Memverifikasi komposisi via Open Food Facts...")
-            val enrichedProducts = try {
-                withTimeoutOrNull(3_800L) {
-                    supervisorScope {
-                        baseResponse.products.map { product ->
-                            async {
-                                if (product.id in unverifiedIds) {
-                                    try {
-                                        openFoodFactsClient.enrichProduct(product)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        Log.w(TAG, "Skipping OFF lookup for '${product.name}': ${e.message}")
-                                        product
-                                    }
-                                } else {
-                                    product
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                } ?: baseResponse.products
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Open Food Facts enrichment batch skipped: ${e.message}")
-                baseResponse.products
-            }
-            baseResponse.copy(products = enrichedProducts)
+            baseResponse
         }
 
         if (finalResponse.products.isNotEmpty()) {
             putCachedShelfResponse(fingerprint, finalResponse)
         }
         return finalResponse
+    }
+
+    /**
+     * Non-blocking Tier-2 enrichment run after initial shelf results are already visible on screen.
+     * Avoids holding the loading spinner for external Open Food Facts HTTP calls.
+     */
+    suspend fun enrichProductsWithOpenFoodFacts(
+        products: List<RawShelfProduct>,
+        sourceBitmap: Bitmap? = null
+    ): List<RawShelfProduct>? {
+        val unverifiedIds = products
+            .filter { it.category.supportsNutrition && !it.isNutritionVerified && it.netContentUnit != NetUnit.PCS }
+            .take(4)
+            .map { it.id }
+            .toSet()
+        if (unverifiedIds.isEmpty()) return null
+
+        val enrichedProducts = try {
+            withTimeoutOrNull(4_000L) {
+                supervisorScope {
+                    products.map { product ->
+                        async {
+                            if (product.id in unverifiedIds) {
+                                try {
+                                    openFoodFactsClient.enrichProduct(product)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Skipping OFF lookup for '${product.name}': ${e.message}")
+                                    product
+                                }
+                            } else {
+                                product
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } ?: return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Open Food Facts enrichment batch skipped: ${e.message}")
+            return null
+        }
+
+        val anyUpdated = enrichedProducts.zip(products).any { (newItem, oldItem) ->
+            newItem.isNutritionVerified && !oldItem.isNutritionVerified
+        }
+        if (!anyUpdated) return null
+
+        if (sourceBitmap != null) {
+            val optimized = ImageUtils.compressForTransport(sourceBitmap)
+            val fp = computeBitmapFingerprint(optimized)
+            getCachedShelfResponse(fp)?.let { cached ->
+                putCachedShelfResponse(fp, cached.copy(products = enrichedProducts))
+            }
+        }
+        return enrichedProducts
     }
 
     suspend fun analyzeNutritionLabelImage(
@@ -378,7 +397,7 @@ class ShelfScannerRepository(
         }
 
         val jsonText = runWithModelChain(
-            models = listOf(labelPrimaryModel, labelSecondaryModel, labelFallbackModel)
+            models = listOf(labelPrimaryModel, labelFallbackModel)
         ) { model ->
             val response = model.generateContent(input)
             response.text.orEmpty()
@@ -436,10 +455,16 @@ class ShelfScannerRepository(
         )
     }
 
-    internal fun parseResponse(
+    internal data class ParsedRawShelf(
+        val rawProducts: List<RawShelfProduct>,
+        val summary: String,
+        val reportedSkipped: Int
+    )
+
+    internal fun parseRawProductsFromJson(
         jsonString: String,
-        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
-    ): GeminiShelfResponse {
+        idPrefix: String = ""
+    ): ParsedRawShelf {
         Log.d(TAG, "Gemini JSON response (${jsonString.length} chars)")
         val cleaned = extractJsonObject(jsonString)
         val root = try {
@@ -450,21 +475,15 @@ class ShelfScannerRepository(
             Log.w(TAG, "Recovered truncated shelf JSON (${cleaned.length} -> ${repaired.length} chars)")
             JSONObject(repaired)
         }
-        val summary = root.optString(
-            "shelf_summary",
-            "Tidak ada produk kemasan yang terdeteksi secara jelas pada foto ini."
-        ).trim().ifBlank {
-            "Tidak ada produk kemasan yang terdeteksi secara jelas pada foto ini."
-        }
+        val rawSummary = root.optString("shelf_summary", "").trim()
         val reportedSkipped = root.optInt("skipped_obscured_count", 0).coerceAtLeast(0)
 
         val arr = root.optJSONArray("products")
         if (arr == null || arr.length() == 0) {
-            return GeminiShelfResponse(
-                products = emptyList(),
-                shelfSummary = summary,
-                duplicateMergedCount = 0,
-                skippedObscuredCount = reportedSkipped
+            return ParsedRawShelf(
+                rawProducts = emptyList(),
+                summary = rawSummary,
+                reportedSkipped = reportedSkipped
             )
         }
 
@@ -473,7 +492,10 @@ class ShelfScannerRepository(
 
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            val rawId = obj.optString("id").trim().ifBlank { "prod_${i + 1}" }
+            val fallbackId = if (idPrefix.isNotBlank()) "${idPrefix}${i + 1}" else "prod_${i + 1}"
+            val rawId = obj.optString("id").trim().ifBlank { fallbackId }.let {
+                if (idPrefix.isNotBlank() && !it.startsWith(idPrefix)) "${idPrefix}$it" else it
+            }
             val uniqueId = deduplicateId(rawId, seenIds)
             val brand = obj.optString("brand").trim()
             val name = obj.optString("name").trim().ifBlank { "Produk ${i + 1}" }
@@ -522,7 +544,12 @@ class ShelfScannerRepository(
             val calories = obj.optDouble("calories_kcal_per_pack", 0.0).let {
                 if (it.isFinite()) it.coerceAtLeast(0.0) else 0.0
             }
-            val isNutritionEstimated = obj.optBoolean("is_nutrition_estimated", true)
+            val defaultEst = category.supportsNutrition
+            val isNutritionEstimated = if (obj.has("is_nutrition_estimated") && !obj.isNull("is_nutrition_estimated")) {
+                obj.optBoolean("is_nutrition_estimated", defaultEst)
+            } else {
+                defaultEst
+            }
 
             val boxArr = obj.optJSONArray("box_2d")
             val box = if (boxArr != null && boxArr.length() >= 4) {
@@ -548,7 +575,11 @@ class ShelfScannerRepository(
             }
 
             val shortInsight = obj.optString("short_insight").trim().ifBlank {
-                "Perbandingan unit dihitung otomatis."
+                when {
+                    category == ProductCategory.NON_FOOD -> "Produk non-makanan; cek harga per unit."
+                    sugar == 0.0 -> "Tanpa gula tambahan."
+                    else -> "Perbandingan harga & gizi dihitung otomatis."
+                }
             }
 
             rawItems.add(
@@ -575,25 +606,141 @@ class ShelfScannerRepository(
             )
         }
 
+        return ParsedRawShelf(
+            rawProducts = rawItems,
+            summary = rawSummary,
+            reportedSkipped = reportedSkipped
+        )
+    }
+
+    internal fun parseResponse(
+        jsonString: String,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
+    ): GeminiShelfResponse {
+        val parsed = parseRawProductsFromJson(jsonString)
+        if (parsed.rawProducts.isEmpty()) {
+            val emptySummary = parsed.summary.ifBlank {
+                "Tidak ada produk kemasan yang terdeteksi secara jelas pada foto ini."
+            }
+            return GeminiShelfResponse(
+                products = emptyList(),
+                shelfSummary = emptySummary,
+                duplicateMergedCount = 0,
+                skippedObscuredCount = parsed.reportedSkipped
+            )
+        }
+
         // Run deterministic anti-hallucination, OCR price verification, BPOM nutrition calibration,
         // and duplicate-facing deduplication before returning to ViewModel.
         val processed = ShelfProductPostProcessor.process(
-            rawProducts = rawItems,
-            reportedSkippedObscured = reportedSkipped,
+            rawProducts = parsed.rawProducts,
+            reportedSkippedObscured = parsed.reportedSkipped,
             cloudProfiles = cloudProfiles
         )
 
+        val finalSummary = parsed.summary.ifBlank {
+            "Terdeteksi ${processed.products.size} produk unik di rak."
+        }
+
         Log.d(
             TAG,
-            "Post-processed shelf: raw=${rawItems.size}, unique=${processed.products.size}, mergedDuplicates=${processed.duplicateMergedCount}, skippedObscured=${processed.skippedObscuredCount}"
+            "Post-processed shelf: raw=${parsed.rawProducts.size}, unique=${processed.products.size}, mergedDuplicates=${processed.duplicateMergedCount}, skippedObscured=${processed.skippedObscuredCount}"
         )
 
         return GeminiShelfResponse(
             products = processed.products,
-            shelfSummary = summary,
+            shelfSummary = finalSummary,
             duplicateMergedCount = processed.duplicateMergedCount,
             skippedObscuredCount = processed.skippedObscuredCount
         )
+    }
+
+    internal fun shouldTriggerLowRecallRescue(
+        baseResponse: GeminiShelfResponse,
+        usedFallback: Boolean
+    ): Boolean {
+        val count = baseResponse.products.size
+        if (count == 0) return false
+        return (usedFallback && count <= LOW_RECALL_RESCUE_THRESHOLD) ||
+            (!usedFallback && count <= 3 && baseResponse.skippedObscuredCount >= 2)
+    }
+
+    internal fun mergeRescueProducts(
+        baseResponse: GeminiShelfResponse,
+        rescueJson: String,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
+    ): GeminiShelfResponse {
+        val rescueParsed = parseRawProductsFromJson(rescueJson, idPrefix = "rescue_")
+        if (rescueParsed.rawProducts.isEmpty()) return baseResponse
+
+        val combinedRaw = baseResponse.products + rescueParsed.rawProducts
+        val processed = ShelfProductPostProcessor.process(
+            rawProducts = combinedRaw,
+            reportedSkippedObscured = 0,
+            cloudProfiles = cloudProfiles
+        )
+
+        val mergedList = processed.products
+        if (mergedList.size <= baseResponse.products.size) {
+            return baseResponse
+        }
+
+        val updatedSummary = rescueParsed.summary
+            .takeIf { it.isNotBlank() && mergedList.size > baseResponse.products.size }
+            ?: "Terdeteksi ${mergedList.size} produk unik di rak setelah pemindaian menyeluruh."
+
+        Log.d(
+            TAG,
+            "Low-recall rescue expanded shelf: ${baseResponse.products.size} -> ${mergedList.size} unique products"
+        )
+
+        return GeminiShelfResponse(
+            products = mergedList,
+            shelfSummary = updatedSummary,
+            duplicateMergedCount = baseResponse.duplicateMergedCount + processed.duplicateMergedCount,
+            skippedObscuredCount = baseResponse.skippedObscuredCount
+        )
+    }
+
+    private suspend fun attemptLowRecallRescue(
+        bitmap: Bitmap,
+        baseResponse: GeminiShelfResponse,
+        useFallbackModel: Boolean,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>
+    ): GeminiShelfResponse {
+        val rescueModel = if (useFallbackModel) fallbackModel else primaryModel
+        val alreadyListed = baseResponse.products.joinToString("\n") { p ->
+            "- ${p.name} [box: ${p.box2d.ymin},${p.box2d.xmin},${p.box2d.ymax},${p.box2d.xmax}]"
+        }
+        val rescuePrompt = """
+            PEMINDAIAN ULANG KHUSUS PRODUK TERLEWAT.
+            Sebelumnya baru ${baseResponse.products.size} produk terdeteksi:
+            $alreadyListed
+
+            TUGAS: Periksa kembali SELURUH foto dari baris rak paling atas hingga paling bawah serta sisi kiri dan kanan.
+            Ekstrak SEMUA produk unik LAIN (merek, varian, atau ukuran berbeda, baik food_beverage maupun non_food) yang BELUM masuk daftar di atas.
+            - JANGAN ulangi produk/kotak yang sudah terdaftar di atas.
+            - Jika tag harga tidak terlihat atau produk di tepi/rak bawah agak miring, TETAP masukkan dengan price_evidence: null dan is_price_estimated: true.
+            - Kembalikan hingga 25 produk tambahan dalam format JSON sesuai skema.
+        """.trimIndent()
+
+        val rescueContent = content {
+            image(bitmap)
+            text(rescuePrompt)
+        }
+
+        return try {
+            val rescueJson = withTimeout(RESCUE_TIMEOUT_MS) {
+                rescueModel.generateContent(rescueContent).text.orEmpty()
+            }
+            if (rescueJson.isBlank()) baseResponse
+            else mergeRescueProducts(baseResponse, rescueJson, cloudProfiles)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Low-recall rescue pass skipped (${e.javaClass.simpleName}): ${e.message}")
+            baseResponse
+        }
     }
 
     private fun extractJsonObject(raw: String): String {
@@ -720,6 +867,17 @@ class ShelfScannerRepository(
         return digest.digest().take(16).joinToString("") { "%02x".format(it) }
     }
 
+    internal fun isQuotaLimitFailure(e: Exception): Boolean {
+        val chain = generateSequence<Throwable>(e) { it.cause }.toList()
+        return chain.any { t ->
+            val msg = t.message.orEmpty()
+            val msgLower = msg.lowercase()
+            t is QuotaExceededException ||
+                QUOTA_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+                QUOTA_ERROR_PHRASES.any { phrase -> phrase in msgLower }
+        }
+    }
+
     internal fun isTransientAiFailure(e: Exception): Boolean {
         val chain = generateSequence<Throwable>(e) { it.cause }.toList()
         // Never silently retry permanent auth/App Check/bad-request failures
@@ -744,14 +902,85 @@ class ShelfScannerRepository(
         }
     }
 
-    private suspend fun <T> runWithFallback(
-        onFallback: () -> Unit,
+    private suspend fun <T> executeShelfScanWithFallback(
+        onStatus: (String) -> Unit,
         block: suspend (GenerativeModel) -> T
-    ): T = runWithModelChain(
-        models = listOf(primaryModel, secondaryModel, fallbackModel),
-        onFallback = onFallback,
-        block = block
-    )
+    ): Pair<T, Boolean> {
+        var primaryError: Exception? = null
+        val tier0Start = System.currentTimeMillis()
+        try {
+            val result = withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            Log.d(TAG, "Model tier #0 succeeded in ${System.currentTimeMillis() - tier0Start}ms")
+            return result to false
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            primaryError = e
+            Log.w(TAG, "Model tier #0 timed out after ${PRIMARY_TIMEOUT_MS}ms", e)
+            onStatus("Analisis foto padat terlalu lama, beralih ke model cepat...")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            primaryError = e
+            Log.w(TAG, "Model tier #0 hit transient error (${e.javaClass.simpleName}) after ${System.currentTimeMillis() - tier0Start}ms", e)
+
+            if (isQuotaLimitFailure(e)) {
+                onStatus("Batas kuota model utama tercapai, beralih ke model cepat...")
+            } else {
+                // Retry primary model once after backoff on non-quota server overload / network glitches
+                onStatus("Server Google padat sementara, mencoba ulang...")
+                delay(PRIMARY_RETRY_BACKOFF_MS)
+                val retryStart = System.currentTimeMillis()
+                try {
+                    val retryResult = withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+                    Log.d(TAG, "Model tier #0 succeeded on retry in ${System.currentTimeMillis() - retryStart}ms")
+                    return retryResult to false
+                } catch (retryErr: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    primaryError = retryErr
+                    Log.w(TAG, "Model tier #0 retry timed out after ${PRIMARY_TIMEOUT_MS}ms", retryErr)
+                    onStatus("Server utama lambat, beralih ke model cepat...")
+                } catch (retryErr: CancellationException) {
+                    throw retryErr
+                } catch (retryErr: Exception) {
+                    if (!isTransientAiFailure(retryErr)) throw retryErr
+                    primaryError = retryErr
+                    Log.w(TAG, "Model tier #0 retry failed (${retryErr.javaClass.simpleName}); falling back", retryErr)
+                    onStatus("Server utama masih sibuk, beralih ke model cepat...")
+                }
+            }
+        }
+
+        // Tier #1 fallback (gemini-3.5-flash-lite with ThinkingLevel.MEDIUM) + exponential backoff on 503 overload spikes
+        val fallbackBackoffs = listOf(FALLBACK_RETRY_BACKOFF_MS, FINAL_OVERLOAD_RETRY_BACKOFF_MS)
+        var lastFallbackError: Exception = primaryError
+        for (attempt in 0..fallbackBackoffs.size) {
+            val tier1Start = System.currentTimeMillis()
+            try {
+                val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+                Log.d(TAG, "Model tier #1 succeeded (attempt ${attempt + 1}) in ${System.currentTimeMillis() - tier1Start}ms")
+                return fallbackResult to true
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Model tier #1 timed out after ${FALLBACK_TIMEOUT_MS}ms", e)
+                throw primaryError
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientAiFailure(e)) throw e
+                lastFallbackError = e
+                // Stop early if quota is exhausted or we exhausted retry budget
+                if (isQuotaLimitFailure(e) || attempt >= fallbackBackoffs.size) {
+                    throw e
+                }
+                val waitMs = fallbackBackoffs[attempt]
+                Log.w(TAG, "Model tier #1 hit transient overload (attempt ${attempt + 1}); retrying after ${waitMs}ms", e)
+                onStatus("Server AI Google sedang padat, mencoba ulang otomatis...")
+                delay(waitMs)
+            }
+        }
+        throw lastFallbackError
+    }
 
     private suspend fun <T> runWithModelChain(
         models: List<GenerativeModel>,
@@ -764,12 +993,15 @@ class ShelfScannerRepository(
 
         for ((index, model) in models.withIndex()) {
             val timeoutMs = if (index == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            val tierStart = System.currentTimeMillis()
             try {
-                return withTimeout(timeoutMs) { block(model) }
+                val result = withTimeout(timeoutMs) { block(model) }
+                Log.d(TAG, "Model chain tier #$index succeeded in ${System.currentTimeMillis() - tierStart}ms")
+                return result
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
-                Log.w(TAG, "Model tier #$index timed out after ${timeoutMs}ms", e)
+                Log.w(TAG, "Model chain tier #$index timed out after ${timeoutMs}ms", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -777,7 +1009,7 @@ class ShelfScannerRepository(
                     throw e
                 }
                 lastError = e
-                Log.w(TAG, "Model tier #$index hit transient/limit error (${e.javaClass.simpleName})", e)
+                Log.w(TAG, "Model chain tier #$index hit transient/limit error (${e.javaClass.simpleName}) after ${System.currentTimeMillis() - tierStart}ms", e)
             }
 
             if (index < models.lastIndex) {
@@ -786,9 +1018,8 @@ class ShelfScannerRepository(
                     onFallback()
                 }
             } else {
-                // One final retry with short backoff on last tier before surfacing error
-                Log.w(TAG, "Final model tier retrying once after ${RETRY_BACKOFF_MS}ms")
-                delay(RETRY_BACKOFF_MS)
+                Log.w(TAG, "Final model tier retrying once after ${PRIMARY_RETRY_BACKOFF_MS}ms")
+                delay(PRIMARY_RETRY_BACKOFF_MS)
                 return withTimeout(FALLBACK_TIMEOUT_MS) { block(model) }
             }
         }

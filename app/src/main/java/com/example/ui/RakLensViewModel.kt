@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "RakLensViewModel"
 
@@ -83,6 +84,18 @@ class RakLensViewModel(
     private var cachedCloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
     private var activeAnalysisJob: Job? = null
     private var labelScanJob: Job? = null
+    private var offEnrichmentJob: Job? = null
+
+    init {
+        if (catalogRepository != null) {
+            viewModelScope.launch {
+                val loaded = catalogRepository.getCloudProfiles()
+                if (loaded.isNotEmpty()) {
+                    cachedCloudProfiles = loaded
+                }
+            }
+        }
+    }
 
     fun analyzeImageUri(context: Context, uri: Uri) {
         activeAnalysisJob?.cancel()
@@ -190,9 +203,12 @@ class RakLensViewModel(
 
         try {
             if (cachedCloudProfiles.isEmpty() && catalogRepository != null) {
-                cachedCloudProfiles = catalogRepository.getCloudProfiles()
+                cachedCloudProfiles = withTimeoutOrNull(400L) {
+                    catalogRepository.getCloudProfiles()
+                }.orEmpty()
             }
 
+            val startMs = System.currentTimeMillis()
             val response = repository.analyzeShelfImage(
                 bitmap = bitmap,
                 cloudProfiles = cachedCloudProfiles
@@ -201,7 +217,7 @@ class RakLensViewModel(
                     stage.contains("label harga", ignoreCase = true) || stage.contains("takaran", ignoreCase = true) -> 1
                     stage.contains("duplikat", ignoreCase = true) ||
                         stage.contains("perbandingan", ignoreCase = true) ||
-                        stage.contains("Open Food Facts", ignoreCase = true) -> 2
+                        stage.contains("menyisir", ignoreCase = true) -> 2
                     else -> 0
                 }
                 _uiState.update { state ->
@@ -215,6 +231,7 @@ class RakLensViewModel(
                     } else state
                 }
             }
+            Log.d(TAG, "Shelf analysis completed in ${System.currentTimeMillis() - startMs}ms")
 
             if (response.products.isEmpty()) {
                 val detail = response.shelfSummary.takeIf { it.isNotBlank() }
@@ -253,6 +270,34 @@ class RakLensViewModel(
                     selectedProductId = evaluated.winner?.product?.id
                 )
             }
+
+            // Enrich remaining unverified edible SKUs quietly in the background without blocking scan UI
+            offEnrichmentJob?.cancel()
+            offEnrichmentJob = viewModelScope.launch {
+                val enriched = repository.enrichProductsWithOpenFoodFacts(rawProducts, bitmap) ?: return@launch
+                val enrichedById = enriched.associateBy { it.id }
+                rawProducts = rawProducts.map { current ->
+                    val candidate = enrichedById[current.id]
+                    if (candidate != null && !current.isUserEdited && !current.isNutritionVerified && candidate.isNutritionVerified) {
+                        candidate
+                    } else {
+                        current
+                    }
+                }
+                _uiState.update { state ->
+                    val currentScreen = state.screenState
+                    if (currentScreen is ScanScreenState.Success && currentScreen.bitmap === bitmap) {
+                        val updated = ShelfMathEngine.evaluate(
+                            products = rawProducts,
+                            goal = state.selectedGoal,
+                            aiShelfSummary = aiSummary,
+                            duplicateMergedCount = lastDuplicateMergedCount,
+                            skippedObscuredCount = lastSkippedObscuredCount
+                        )
+                        state.copy(screenState = currentScreen.copy(analysis = updated))
+                    } else state
+                }
+            }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini analysis timed out", e)
             _uiState.update {
@@ -281,13 +326,16 @@ class RakLensViewModel(
 
     private fun mapFriendlyError(e: Exception): String {
         val raw = e.localizedMessage.orEmpty()
+        val lower = raw.lowercase()
         return when {
-            "403" in raw || "app check" in raw.lowercase() ->
+            "403" in lower || "app check" in lower ->
                 "Akses AI belum terverifikasi (App Check 403). Coba tutup dan buka ulang aplikasi."
-            "429" in raw || "quota" in raw.lowercase() ->
-                "Server AI sedang sibuk (batas kuota). Tunggu sebentar lalu ketuk Coba Lagi."
-            "unable to resolve host" in raw.lowercase() || "network" in raw.lowercase() ->
-                "Koneksi internet terputus. Pastikan perangkat terhubung ke internet lalu coba lagi."
+            "overloaded" in lower || "503" in lower || "unavailable" in lower || "high demand" in lower ->
+                "Server AI Google sedang padat sementara (503 Overloaded), bukan kuota habis. Tunggu 10-30 detik lalu ketuk Coba Lagi."
+            "429" in lower || "quota" in lower || "resource_exhausted" in lower || "resource exhausted" in lower ->
+                "Kuota harian AI sedang mencapai batas (429). Tunggu sebentar atau coba lagi setelah kuota reset."
+            "unable to resolve host" in lower || "unknownhost" in lower || "network" in lower || "connection" in lower ->
+                "Koneksi internet terputus. Pastikan Wi-Fi atau data seluler aktif lalu ketuk Coba Lagi."
             raw.isNotBlank() -> raw
             else -> "Gagal menganalisis foto rak. Silakan coba foto ulang dengan cahaya lebih terang."
         }
@@ -583,6 +631,8 @@ class RakLensViewModel(
         activeAnalysisJob = null
         labelScanJob?.cancel()
         labelScanJob = null
+        offEnrichmentJob?.cancel()
+        offEnrichmentJob = null
         rawProducts = emptyList()
         aiSummary = ""
         lastDuplicateMergedCount = 0

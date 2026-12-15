@@ -155,4 +155,145 @@ class ShelfScannerRepositoryParseTest {
         assertNotNull(repository.getCachedShelfResponse(fpA2))
         assertNull(repository.getCachedShelfResponse(fpB))
     }
+
+    @Test
+    fun parseResponse_supportsProductsFirstSchemaAndSynthesizesOptionalFields() {
+        val productsFirstTruncated = """
+            {
+              "products": [
+                {
+                  "brand": "Indomie",
+                  "name": "Indomie Goreng 85g",
+                  "product_category": "food_beverage",
+                  "price_idr": 3100,
+                  "price_evidence": "Rp 3.100",
+                  "is_price_estimated": false,
+                  "net_content_value": 85,
+                  "net_content_unit": "g",
+                  "sugar_g_per_pack": 6,
+                  "protein_g_per_pack": 8,
+                  "calories_kcal_per_pack": 380,
+                  "box_2d": [100, 80, 420, 280]
+                },
+                {
+                  "brand": "Mie Sedaap",
+                  "name": "Mie Sedaap Goreng 90g",
+                  "price_idr": 3200
+        """.trimIndent()
+
+        val parsed = repository.parseResponse(productsFirstTruncated)
+        assertEquals(1, parsed.products.size)
+        assertEquals("prod_1", parsed.products.single().id)
+        assertTrue(parsed.shelfSummary.contains("1 produk unik"))
+        assertTrue(parsed.products.single().shortInsight.isNotBlank())
+    }
+
+    @Test
+    fun lowRecallRescue_mergesMissedBrandsWithoutDuplicatingExistingSkus() {
+        val initialJson = """
+            {
+              "products": [
+                {
+                  "id": "p1",
+                  "brand": "Ultra Milk",
+                  "name": "Ultra Milk Full Cream 250ml",
+                  "product_category": "food_beverage",
+                  "price_idr": 6900,
+                  "price_evidence": "Rp 6.900",
+                  "is_price_estimated": false,
+                  "net_content_value": 250,
+                  "net_content_unit": "ml",
+                  "sugar_g_per_pack": 12,
+                  "protein_g_per_pack": 8,
+                  "calories_kcal_per_pack": 150,
+                  "box_2d": [100, 100, 450, 260]
+                },
+                {
+                  "id": "p2",
+                  "brand": "Teh Pucuk Harum",
+                  "name": "Teh Pucuk Harum 350ml",
+                  "product_category": "food_beverage",
+                  "price_idr": 5000,
+                  "is_price_estimated": false,
+                  "net_content_value": 350,
+                  "net_content_unit": "ml",
+                  "sugar_g_per_pack": 18,
+                  "protein_g_per_pack": 0,
+                  "calories_kcal_per_pack": 80,
+                  "box_2d": [100, 280, 450, 430]
+                }
+              ],
+              "skipped_obscured_count": 3,
+              "shelf_summary": "Baru 2 produk."
+            }
+        """.trimIndent()
+
+        val base = repository.parseResponse(initialJson)
+        assertEquals(2, base.products.size)
+        assertTrue(repository.shouldTriggerLowRecallRescue(base, usedFallback = true))
+        assertTrue(repository.shouldTriggerLowRecallRescue(base, usedFallback = false))
+
+        val rescueJson = """
+            {
+              "products": [
+                {
+                  "id": "p1",
+                  "brand": "Ultra Milk",
+                  "name": "Ultra Milk Full Cream 250ml",
+                  "product_category": "food_beverage",
+                  "price_idr": 6900,
+                  "is_price_estimated": false,
+                  "net_content_value": 250,
+                  "net_content_unit": "ml",
+                  "sugar_g_per_pack": 12,
+                  "protein_g_per_pack": 8,
+                  "calories_kcal_per_pack": 150,
+                  "box_2d": [105, 102, 448, 258]
+                },
+                {
+                  "id": "p_new_1",
+                  "brand": "Pocari Sweat",
+                  "name": "Pocari Sweat 500ml",
+                  "product_category": "food_beverage",
+                  "price_idr": 8500,
+                  "is_price_estimated": true,
+                  "net_content_value": 500,
+                  "net_content_unit": "ml",
+                  "sugar_g_per_pack": 27,
+                  "protein_g_per_pack": 0,
+                  "calories_kcal_per_pack": 110,
+                  "box_2d": [500, 120, 860, 280]
+                },
+                {
+                  "id": "p_new_2",
+                  "brand": "Sosro",
+                  "name": "Fruit Tea Apple 350ml",
+                  "product_category": "food_beverage",
+                  "price_idr": 5500,
+                  "is_price_estimated": true,
+                  "net_content_value": 350,
+                  "net_content_unit": "ml",
+                  "sugar_g_per_pack": 20,
+                  "protein_g_per_pack": 0,
+                  "calories_kcal_per_pack": 80,
+                  "box_2d": [500, 520, 860, 700]
+                }
+              ],
+              "skipped_obscured_count": 0,
+              "shelf_summary": "Total 4 produk unik terdeteksi di seluruh rak."
+            }
+        """.trimIndent()
+
+        val merged = repository.mergeRescueProducts(base, rescueJson)
+        assertEquals(4, merged.products.size)
+        assertTrue(merged.products.any { it.name.contains("Pocari Sweat") })
+        assertTrue(merged.products.any { it.name.contains("Fruit Tea Apple") })
+    }
+
+    @Test
+    fun isQuotaLimitFailure_distinguishes429FromServerOverloaded() {
+        assertTrue(repository.isQuotaLimitFailure(RuntimeException("HTTP 429 RESOURCE_EXHAUSTED quota")))
+        assertFalse(repository.isQuotaLimitFailure(RuntimeException("Gemini Developer API is overloaded. Please try again later.")))
+        assertTrue(repository.isTransientAiFailure(RuntimeException("Gemini Developer API is overloaded. Please try again later.")))
+    }
 }

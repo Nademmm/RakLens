@@ -67,7 +67,11 @@ object ShelfProductPostProcessor {
         setOf("hijau", "green", "matcha"),
         setOf("moka", "mocha", "kopi", "coffee", "latte", "cappuccino", "americano"),
         setOf("taro", "pisang", "banana", "melon", "karamel", "caramel", "almond", "cashew", "tempe", "singkong"),
-        setOf("rose", "mawar", "lavender", "sereh", "lemongrass", "pine", "cemara", "mint", "menthol", "cool", "sakura", "bali", "classic", "fresh")
+        setOf("rendang", "soto", "kari", "curry", "kaldu", "seafood", "jagung", "corn"),
+        setOf("hazelnut", "gulaaren", "aren", "tarik", "kelapa", "coconut", "pandan"),
+        setOf("rose", "mawar", "lavender", "sereh", "lemongrass", "pine", "cemara", "mint", "menthol", "cool", "sakura", "bali", "classic", "fresh"),
+        setOf("dandruff", "hairfall", "damage", "smooth", "silky", "hijab", "gentle", "sensitive", "charcoal"),
+        setOf("gold", "black", "white", "pink", "blue", "red", "purple", "kids", "junior")
     )
 
     private val sizeTokenRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg|pcs)\b""")
@@ -148,11 +152,11 @@ object ShelfProductPostProcessor {
 
         if (!hasSpecificIdentity) return true
 
-        // Only drop low-confidence items if they are also tiny/ambiguous (single weak token + no price).
-        // Never discard real recognizable edge/lower-shelf products (e.g., cropped Chiki/Taro/Dettol) just
-        // because their price tag is outside the camera frame!
+        // Only drop low-confidence items if they are truly tiny specks or ambiguous single-token guesses.
+        // Preserve slender vertical bottles (e.g. boxW=20, boxH=180) and cropped edge products whose
+        // price tag is outside the camera frame.
         if (item.confidence == DetectionConfidence.LOW && item.isPriceEstimated) {
-            val isTinyBox = boxW < 28 || boxH < 28
+            val isTinyBox = boxW < 16 || boxH < 16 || (boxW * boxH) < 400
             val isWeakSingleToken = (specificNameTokens.size + specificBrandTokens.size) <= 1
             if (isTinyBox || isWeakSingleToken) {
                 return true
@@ -271,7 +275,7 @@ object ShelfProductPostProcessor {
             return false
         }
 
-        if (jaccard >= 0.82) return true
+        if (jaccard >= 0.90) return true
 
         // Physical bounding box overlap on the same bottle/pack (IoU >= 0.65) with shared brand token
         if (iou >= 0.65 && jaccard >= 0.45) return true
@@ -291,8 +295,8 @@ object ShelfProductPostProcessor {
     private fun hasConflictingVariants(tokensA: Set<String>, tokensB: Set<String>): Boolean {
         val groupsA = variantGroups.indices.filter { idx -> variantGroups[idx].any { it in tokensA } }.toSet()
         val groupsB = variantGroups.indices.filter { idx -> variantGroups[idx].any { it in tokensB } }.toSet()
-        // If both explicitly declare variant markers and they differ, they are distinct SKUs.
-        return groupsA.isNotEmpty() && groupsB.isNotEmpty() && groupsA != groupsB
+        // Prevent merging whenever declared flavor/variant/scent/color markers differ (including one-sided Less Sugar / Low Fat).
+        return groupsA != groupsB
     }
 
     private fun jaccardSimilarity(a: Set<String>, b: Set<String>): Double {

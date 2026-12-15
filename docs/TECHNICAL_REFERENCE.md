@@ -1,310 +1,199 @@
 # RakLens - Technical Reference
 
-Dokumen ini merinci arsitektur internal, kontrak data, logika AI, rumus matematika deterministik, aturan keamanan Firestore, serta spesifikasi komponen UI pada proyek **RakLens**.
+Dokumen ini merinci arsitektur internal, kontrak data, logika AI Vision & fallback, pipeline akurasi pasca-scan, 3-tier data gizi faktual, rumus matematika deterministik, aturan keamanan Firestore, serta spesifikasi komponen UI pada proyek **RakLens**.
 
 ---
 
 ## Daftar Isi
 
-1. [Integrasi AI Vision (`ShelfScannerRepository`)](#1-integrasi-ai-vision-shelfscannerrepository)
-2. [Mesin Kalkulasi Deterministik (`ShelfMathEngine`)](#2-mesin-kalkulasi-deterministik-shelfmathengine)
-3. [Pipeline Gambar (`ImageUtils`)](#3-pipeline-gambar-imageutils)
-4. [Autentikasi & App Check (`GoogleAuthHelper` & `AppCheckHelper`)](#4-autentikasi--app-check-googleauthhelper--appcheckhelper)
-5. [Lapisan Cloud & Kontrak Firestore (`ShelfCloudRepository` & `firestore.rules`)](#5-lapisan-cloud--kontrak-firestore-shelfcloudrepository--firestorerules)
-6. [State Management (`RakLensViewModel` & `CloudHistoryViewModel`)](#6-state-management-raklensviewmodel--cloudhistoryviewmodel)
-7. [Desain Visual, Komponen UI & Katalog `testTag`](#7-desain-visual-komponen-ui--katalog-testtag)
-8. [Rekomendasi Pengembangan Lanjutan](#8-rekomendasi-pengembangan-lanjutan)
+1. [Integrasi AI Vision & OCR Label (`ShelfScannerRepository`)](#1-integrasi-ai-vision--ocr-label-shelfscannerrepository)
+2. [Pipeline Akurasi, Anti-Halusinasi & Non-Makanan (`ShelfProductPostProcessor`)](#2-pipeline-akurasi-anti-halusinasi--non-makanan-shelfproductpostprocessor)
+3. [3-Tier Data Gizi Faktual (`ProductCatalogRepository`, `IndonesianProductCatalog`, `OpenFoodFactsClient`)](#3-3-tier-data-gizi-faktual)
+4. [Mesin Kalkulasi Deterministik (`ShelfMathEngine`)](#4-mesin-kalkulasi-deterministik-shelfmathengine)
+5. [Pipeline Gambar & Optimasi Memori (`ImageUtils`)](#5-pipeline-gambar--optimasi-memori-imageutils)
+6. [Preferensi Diet & Detektor Alergen (`DietPreferences.kt`)](#6-preferensi-diet--detektor-alergen-dietpreferenceskt)
+7. [Autentikasi & App Check (`GoogleAuthHelper` & `AppCheckHelper`)](#7-autentikasi--app-check-googleauthhelper--appcheckhelper)
+8. [Lapisan Cloud & Kontrak Firestore (`ShelfCloudRepository` & `firestore.rules`)](#8-lapisan-cloud--kontrak-firestore-shelfcloudrepository--firestorerules)
+9. [State Management (`RakLensViewModel` & `CloudHistoryViewModel`)](#9-state-management-raklensviewmodel--cloudhistoryviewmodel)
+10. [Desain Visual, Komponen UI & Katalog `testTag`](#10-desain-visual-komponen-ui--katalog-testtag)
 
 ---
 
-## 1. Integrasi AI Vision (`ShelfScannerRepository`)
+## 1. Integrasi AI Vision & OCR Label (`ShelfScannerRepository`)
 
 File: [ShelfScannerRepository.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/data/ShelfScannerRepository.kt)
 
-### Model & Strategi Fallback
-RakLens mengakses Gemini melalui **Firebase AI Logic SDK** (`Firebase.ai.generativeModel`) sehingga tidak ada API key Gemini yang disimpan di sisi klien.
+### Model & Strategi Failover (`analyzeShelfImage` & `analyzeNutritionLabelImage`)
+RakLens mengakses Gemini melalui **Firebase AI Logic SDK** (`Firebase.ai.generativeModel`) tanpa menaruh API key Gemini mentah di kode klien.
 
-| Peran | Nama Model | `ThinkingLevel` | `maxOutputTokens` | Timeout |
-|---|---|---|---|---|
-| Primary | `gemini-4-hydrogen` | `ThinkingLevel.LOW` | `8192` | `25.000 ms` (25 detik) |
-| Fallback | `gemini-3.5-flash-lite` | `ThinkingLevel.MINIMAL` | `8192` | `35.000 ms` (35 detik) |
+| Tugas | Tier | Model | `ThinkingLevel` | `maxOutputTokens` | Timeout |
+|---|---|---|---|---|---|
+| Scan Rak (`analyzeShelfImage`) | Primary | `gemini-4-hydrogen` | `LOW` | `8192` | `30.000 ms` (`RequestOptions 38s`) |
+| Scan Rak (`analyzeShelfImage`) | Fallback | `gemini-3.5-flash-lite` | `MEDIUM` | `8192` | `22.000 ms` (`RequestOptions 28s`) |
+| OCR Label Gizi (`analyzeNutritionLabelImage`) | Primary | `gemini-4-hydrogen` | `LOW` (`temp 0.0f`) | `2048` | `30.000 ms` |
+| OCR Label Gizi (`analyzeNutritionLabelImage`) | Fallback | `gemini-3.5-flash-lite` | `LOW` (`temp 0.0f`) | `2048` | `22.000 ms` |
 
-**Kondisi pemicu fallback (`runWithFallback`)**:
-- Primary mengalami `TimeoutCancellationException` (> 25 detik).
-- Primary mengalami *transient failure* (`isTransientAiFailure`):
-  - `RequestTimeoutException` atau `QuotaExceededException`.
-  - `ServerException` dengan status HTTP `429`, `503`, `504` atau pesan berisi `"unavailable"`, `"overloaded"`, `"high demand"`, `"resource exhausted"`, `"resource_exhausted"`, `"quota"`, `"rate limit"`, `"too many requests"`, `"deadline exceeded"`.
-- **Tidak fallback** jika error non-transien: HTTP `400`, `401`, `403`, atau pesan mengandung `"app check"`, serta `CancellationException` coroutine.
+- Pemindaian rak memakai `model.generateContent(inputContent)` (single-shot JSON) disertai *coroutine stage ticker* agar tidak macet oleh buffering socket SSE.
+- **Cache Fingerprint Foto (LRU `12` entri)**: `computeBitmapFingerprint(bitmap)` menghitung digest SHA-256 dari dimensi + sampling piksel 24x24. Foto yang sama dalam sesi berjalan langsung dikembalikan dari memori tanpa memotong kuota harian API.
+- **Retry Overload + Failover Cerdas (`executeShelfScanWithFallback`)**:
+  - Timeout (`TimeoutCancellationException` setelah 30s) atau `429` (`isQuotaLimitFailure`) pada Primary langsung beralih ke Fallback (`gemini-3.5-flash-lite` `ThinkingLevel.MEDIUM`) tanpa memboroskan kuota.
+  - Error server/jaringan non-quota (`ServerException: overloaded`, `500`/`502`/`503`/`504`, `IOException`, `JSONException`) pada Primary mendapat **1x retry Primary** setelah `900ms` sebelum jatuh ke Fallback.
+  - Error otentikasi/App Check (`400`, `401`, `403`, `"app check"`) **tidak di-retry** dan langsung dilaporkan.
+- **Low-Recall Rescue Sweep (`shouldTriggerLowRecallRescue` & `mergeRescueProducts`)**: Jika model fallback hanya mendeteksi `<= 4` produk, atau Primary mendeteksi `<= 3` produk disertai `skipped_obscured_count >= 2`, sistem menjalankan 1x sapuan ulang (`RESCUE_TIMEOUT_MS = 18.000 ms`) yang menargetkan area/merek di luar kotak yang sudah ditemukan lalu menggabungkannya melalui `ShelfProductPostProcessor`.
+- **Recovery JSON Terpotong (`repairTruncatedShelfJson`)**: Jika respons JSON rak padat terpotong di tengah objek terakhir, parser memotong ke objek produk lengkap terakhir dan menutup array `"products"` secara valid.
 
-### Skema JSON Terstruktur (`responseSchema`)
-Output dikunci ke `responseMimeType = "application/json"` dengan struktur berikut:
+### Skema JSON Rak (`shelfResponseSchema`)
+Menempatkan array `products` di urutan pertama (1-35 item unik) diikuti `skipped_obscured_count` dan `shelf_summary`. Setiap item memuat:
+`id`, `brand`, `name`, `product_category` (`food_beverage` | `non_food`), `price_idr` (nullable), `price_evidence` (nullable), `is_price_estimated`, `net_content_value`, `net_content_unit` (`ml` | `g` | `pcs`), `promo_label_seen` (nullable), `facing_count`, `visibility_confidence` (`high` | `medium` | `low`), `sugar_g_per_pack`, `protein_g_per_pack`, `calories_kcal_per_pack`, `is_nutrition_estimated`, `box_2d`, `short_insight`.
 
-```json
-{
-  "shelf_summary": "String (1-2 kalimat Bahasa Indonesia ringkas tentang pilihan terpintar & peringatan)",
-  "products": [
-    {
-      "id": "prod_1",
-      "name": "Ultra Milk Full Cream 250ml",
-      "price_idr": 6500.0,
-      "is_price_estimated": false,
-      "net_content_value": 250.0,
-      "net_content_unit": "ml | g | pcs",
-      "promo_label_seen": "Beli 2 Rp 12.000 | null",
-      "sugar_g_per_pack": 12.0,
-      "protein_g_per_pack": 8.0,
-      "calories_kcal_per_pack": 150.0,
-      "is_nutrition_estimated": true,
-      "box_2d": [120, 100, 480, 320],
-      "short_insight": "Maksimal 12 kata Bahasa Indonesia"
-    }
-  ]
-}
-```
-
-Field opsional di skema: `price_idr`, `promo_label_seen`.
-
-### Sanitasi & Fallback Parsing (`parseResponse`)
-Untuk mencegah crash dari nilai JSON yang tidak lengkap atau menyimpang:
-- `id`: default `"prod_${i + 1}"` jika kosong.
-- `name`: default `"Produk ${i + 1}"` jika kosong.
-- `price_idr`: jika null atau `<= 0.0`, diisi fallback `10000.0` dan `isPriceEstimated = true`.
-- `net_content_value`: jika `<= 0.0`, diisi fallback `250.0`.
-- `net_content_unit`: dipetakan melalui `NetUnit.fromRaw()` (`ml`/`l`/`liter` -> `ML`, `g`/`gr`/`gram`/`kg` -> `G`, `pcs`/`buah`/`biji`/`sachet`/`pak` -> `PCS`, lainnya -> `ML`).
-- `sugarGPerPack`, `proteinGPerPack`, `caloriesKcalPerPack`: di-clamp `>= 0.0`.
-- `box_2d`: jika kurang dari 4 elemen, dibuat grid fallback 3 kolom yang tidak tumpang tindih. Kelas `BoundingBox` juga meng-clamp koordinat ke rentang aman `[0..999]` (min) dan `[min+1..1000]` (max).
-
-### Pembaruan Tahap Streaming
-Saat `generateContentStream()` berjalan, `onStageText` diperbarui berdasarkan panjang teks JSON yang sudah diterima:
-1. Awal request (stage 0): `"Mendeteksi produk di rak..."`
-2. Panjang buffer `> 120` karakter (stage 1): `"Membaca harga & takaran bersih..."`
-3. Panjang buffer `> 450` karakter (stage 2): `"Menghitung perbandingan per 100ml/g..."`
+### Skema OCR Label Gizi (`nutritionLabelSchema`)
+Mengembalikan `label_readable`, `serving_size_text`, `servings_per_pack`, `calories_per_serving`, `sugar_g_per_serving`, `protein_g_per_serving`, `fat_g_per_serving`, `saturated_fat_g_per_serving`, `carbs_g_per_serving`, `sodium_mg_per_serving`, `fiber_g_per_serving`, dan `ingredients_text`. Nilai per kemasan dihitung deterministik di Kotlin: `nilai_per_sajian * servings_per_pack` (`0.5..50.0`).
 
 ---
 
-## 2. Mesin Kalkulasi Deterministik (`ShelfMathEngine`)
+## 2. Pipeline Akurasi, Anti-Halusinasi & Non-Makanan (`ShelfProductPostProcessor`)
+
+File: [ShelfProductPostProcessor.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/domain/ShelfProductPostProcessor.kt)
+
+Setiap respons Gemini selalu melalui 4 tahap deterministik di `ShelfProductPostProcessor.process()`:
+1. **Filter Anti-Halusinasi (`isLikelyHallucinatedOrObscured`)**:
+   - Membuang kotak noise terlalu kecil (`boxW < 14 || boxH < 14`), nama < 3 karakter, atau nama generik saja setelah token ukuran dibersihkan (mis. `"Minuman Botol 350ml"`).
+   - Untuk deteksi `LOW confidence` tanpa harga: hanya dibuang jika kotaknya juga sangat kecil (`< 28`) atau hanya punya `<= 1` token identitas; produk tepi/rak bawah yang bermerek jelas tetap dipertahankan.
+2. **Rekonsiliasi Harga OCR (`reconcilePriceWithEvidence`)**:
+   - Mengekstrak angka Rupiah Indonesia (`6.900`, `19.500`, diskon final) dari `price_evidence` setelah membuang persen dan satuan isi (`ml`/`g`/`pcs`), memperbaiki bug OCR hilangnya angka nol (mis. `1950` -> `19500`).
+3. **Klasifikasi Pengaman Non-Makanan (`classifyCategory`)**:
+   - Selain mengikuti `product_category` dari AI, kamus lokal `nonFoodTokens` & `nonFoodPhrases` (75+ kata kunci ritel seperti `soklin`, `super pell`, `wipol`, `cif`, `lifebuoy`, `rinso`, `pantene`, `paseo`, `mamypoko`, `pepsodent`, dll.) memastikan produk non-konsumsi selalu berstatus `ProductCategory.NON_FOOD` dengan gizi `0.0` dan `NutritionSource.NOT_APPLICABLE`.
+4. **Deduplikasi Multi-Lapis (`deduplicateIdenticalProducts` & `areSameSkuFacing`)**:
+   - Hanya menggabungkan dua item jika satuan sama, selisih isi bersih `<= 3%`, tidak ada konflik pada `variantGroups` (rasa/aroma/kadar gula), dan:
+     - Token inti identik (`tokensA == tokensB`), atau
+     - Jaccard `>= 0.82` tanpa kata pembeda dua arah pada posisi berbeda (`IoU < 0.50`), atau
+     - Tumpang tindih fisik kotak `IoU >= 0.65` dengan `jaccard >= 0.45`.
+   - Saat digabung, kandidat terbaik (`candidateQualityScore`) dipertahankan dan `facingCount` dijumlahkan.
+
+---
+
+## 3. 3-Tier Data Gizi Faktual
+
+Data gizi pada produk `FOOD_BEVERAGE` diperkaya melalui tiga lapis sumber jujur (`NutritionSource`):
+
+1. **Tier 1A (`ProductCatalogRepository.kt`)**:
+   - File: [ProductCatalogRepository.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/data/ProductCatalogRepository.kt)
+   - Mengambil koleksi publik `/product_catalog` dari named database Cloud Firestore (limit 500, timeout 2.5s, di-pre-load saat ViewModel aktif) dengan cache memori + offline persistence Firestore.
+   - Dikelola lewat JSON [catalog/indonesia_catalog.json](file:///d:/myproject/RakLens/catalog/indonesia_catalog.json) dan script [scripts/seed-catalog.js](file:///d:/myproject/RakLens/scripts/seed-catalog.js).
+2. **Tier 1B (`IndonesianProductCatalog.kt`)**:
+   - File: [IndonesianProductCatalog.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/domain/IndonesianProductCatalog.kt)
+   - Katalog fallback BPOM bawaan berisi 55+ produk minimarket Indonesia (susu UHT, teh kemasan, kopi RTD, isotonik, air mineral, keripik, wafer, biskuit, roti, mi instan) lengkap dengan makro per 100ml/g, takaran saji, dan daftar komposisi bahan. Entri Cloud selalu diprioritaskan di atas entri lokal.
+3. **Tier 2 (`OpenFoodFactsClient.kt`)**:
+   - File: [OpenFoodFactsClient.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/data/OpenFoodFactsClient.kt)
+   - Dijalankan **non-blocking di background** oleh `RakLensViewModel` setelah hasil scan tampil di layar.
+   - Menggunakan OkHttp + `Semaphore(2)` ke `https://id.openfoodfacts.org/cgi/search.pl`, mensyaratkan brand token cocok + overlap token `>= 45%` + batas fisika makronutrisi, lalu mengisi `NutritionSource.OPEN_FOOD_FACTS`, barcode EAN, makronutrisi per kemasan, dan daftar komposisi.
+   - Cache memakai tipe sealed non-null (`CacheEntry.Hit` / `CacheEntry.Miss`) sehingga aman dari `NullPointerException` ketika server HTTP 503.
+4. **Tier 3 (`SCANNED_LABEL`)**:
+   - Jika produk belum terverifikasi atau pengguna ingin memverifikasi kemasan langsung, pengguna dapat memotret tabel Informasi Nilai Gizi belakang kemasan di `ProductDetailSheet`. Jika pengguna login, hasil verifikasi otomatis diarsipkan ke `/users/{uid}/nutrition_submissions`.
+
+---
+
+## 4. Mesin Kalkulasi Deterministik (`ShelfMathEngine`)
 
 File: [ShelfMathEngine.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/domain/ShelfMathEngine.kt)
 
-Seluruh perhitungan matematis dijalankan secara lokal di perangkat agar konsisten dan dapat diuji dengan unit test.
+### Metrik Dasar (`computeNormalizedUnitPrice` & `evaluate`)
+Dengan batas aman `safeContent = max(netContentValue, 1.0)` dan `safePrice = max(priceIdr, 100.0)`:
+- **Satuan `ML` atau `G`**:
+  $$\text{pricePer100Unit} = \frac{\text{safePrice}}{\text{safeContent}} \times 100 \quad (\text{label: per 100ml / per 100g})$$
+  $$\text{sugarPer100Unit} = \frac{\max(\text{sugarGPerPack}, 0)}{\text{safeContent}} \times 100$$
+- **Satuan `PCS`**:
+  $$\text{pricePer100Unit} = \frac{\text{safePrice}}{\text{safeContent}} \quad (\text{label UI: per 1 pcs})$$
+- **Efisiensi Protein**:
+  $$\text{proteinPer10kIdr} = \frac{\max(\text{proteinGPerPack}, 0)}{\text{safePrice}} \times 10000$$
 
-### Metrik Dasar per Produk
-Dengan pengaman batas bawah `safeContent = max(netContentValue, 1.0)` dan `safePrice = max(priceIdr, 100.0)`:
+### Normalisasi Cohort per Satuan (`ml` / `g` / `pcs`) & Non-Food Guard
+- Batas `minPrice`, `maxPrice`, `minSugar`, `maxSugar` dihitung **terpisah per kelompok `NetUnit` (`cohortBoundsByUnit`)** sehingga produk `ml` tidak dibandingkan dengan `g` atau `pcs`.
+- Item `NON_FOOD` tidak pernah memengaruhi perhitungan batas gula/protein dan menerima `smartScore = valueScore * 100`. Untuk produk `FOOD_BEVERAGE`:
+  $$\text{smartScore} = (\text{valueScore} \times 45) + (\text{sugarScore} \times 35) + (\text{proteinScore} \times 20)$$
+- Pada tujuan `RENDAH_GULA` dan `TINGGI_PROTEIN`, item `FOOD_BEVERAGE` selalu diprioritaskan di atas `NON_FOOD` kecuali seluruh rak berisi `NON_FOOD` (`isAllNonFood == true`).
 
-- **Harga per 100 unit**:
-  $$\text{pricePer100} = \frac{\text{safePrice}}{\text{safeContent}} \times 100$$
-- **Gula per 100 unit**:
-  $$\text{sugarPer100} = \frac{\max(\text{sugarGPerPack}, 0)}{\text{safeContent}} \times 100$$
-- **Protein per Rp 10.000**:
-  $$\text{proteinPer10k} = \frac{\max(\text{proteinGPerPack}, 0)}{\text{safePrice}} \times 10000$$
-
-### Normalisasi & Smart Score (`PILIHAN_CERDAS`)
-Setiap metrik dinormalisasi ke rentang $[0, 1]$ menggunakan min-max scaling lintas produk dalam satu foto (mengembalikan `1.0` jika $\max - \min < 10^{-6}$):
-- `valueScore` = normalisasi terbalik (lebih murah = lebih tinggi) dari `pricePer100`
-- `sugarScore` = normalisasi terbalik (lebih rendah gula = lebih tinggi) dari `sugarPer100`
-- `proteinScore` = normalisasi searah (lebih tinggi protein = lebih tinggi) dari `proteinPer10k`
-
-$$\text{smartScore} = (\text{valueScore} \times 45) + (\text{sugarScore} \times 35) + (\text{proteinScore} \times 20)$$
-
-Rentang `smartScore` adalah `0` hingga `100`.
-
-### Aturan Deteksi Flag & Peringatan
-| Flag | Kondisi Deterministik |
-|---|---|
-| `isBestValueOverall` | `abs(pricePer100 - minPrice) < 0.01` |
-| `isOverpriced` | `minPrice > 0.0 && pricePer100 > minPrice * 1.15` (>15% lebih mahal dari termurah) |
-| `isFakePromo` | `isOverpriced && !promoLabelSeen.isNullOrBlank()` |
-| `isHighSugar` | `sugarGPerPack > 20.0 || sugarPer100 > 10.0` |
-| `percentMoreExpensiveThanBest` | `round(((pricePer100 - minPrice) / minPrice) * 100).coerceAtLeast(0)` |
-
-Catatan agregasi pada `ShelfAnalysisResult`:
-- `fakePromoCount`: jumlah item dengan `isFakePromo == true`.
-- `overpricedCount`: jumlah item dengan `isOverpriced && !isFakePromo` (agar tidak dihitung ganda bersama promo jebakan).
-- `highSugarCount`: jumlah item dengan `isHighSugar == true`.
-
-### Aturan Pemeringkatan (Comparator & Tie-Breaker)
-| `ShoppingGoal` | Kriteria Utama | Tie-Breaker |
-|---|---|---|
-| `PALING_HEMAT` | `pricePer100Unit` (terkecil) | `sugarPer100Unit` (terkecil) |
-| `RENDAH_GULA` | `sugarPer100Unit` (terkecil) | `pricePer100Unit` (terkecil) |
-| `TINGGI_PROTEIN` | `proteinPer10kIdr` (terbesar) | `pricePer100Unit` (terkecil) |
-| `PILIHAN_CERDAS` | `smartScore` (terbesar) | `pricePer100Unit` (terkecil) |
-
-### Pemformatan Angka Indonesia
-- Pemisah ribuan: `.` (titik), pemisah desimal: `,` (koma) menggunakan `Locale("id", "ID")`.
-- `formatIdr(6500.0)` -> `"Rp 6.500"`.
-- `formatDecimal(12.5)` -> `"12,5"`, `formatDecimal(12.0)` -> `"12"`.
+### Aturan Flag & Bagikan
+- `isOverpriced`: `minPrice > 0.0 && pricePer100 > minPrice * 1.15` (dalam cohort satuan yang sama).
+- `isFakePromo`: `isOverpriced && !promoLabelSeen.isNullOrBlank()`.
+- `isHighSugar`: `false` untuk `NON_FOOD`; untuk `ML`/`G` -> `sugarGPerPack > 20.0 || sugarPer100 > 10.0`; untuk `PCS` -> `sugarGPerPack > 20.0`.
+- `buildShareSummaryText(analysis)`: menyusun ringkasan teks bersih (tanpa em dash) siap kirim ke WhatsApp / Android Sharesheet.
 
 ---
 
-## 3. Pipeline Gambar (`ImageUtils`)
+## 5. Pipeline Gambar & Optimasi Memori (`ImageUtils`)
 
 File: [ImageUtils.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/data/ImageUtils.kt)
 
-- **Batas Resolusi (`MAX_DIMENSION_PX = 1600`)**: Baik gambar dari kamera, galeri, maupun drawable sampel diturunkan skalanya agar sisi terpanjang maksimal `1600px` sebelum dianalisis AI.
-- **Decoding Hemat Memori**: `loadOrientedBitmap` membaca dimensi awal dengan `inJustDecodeBounds = true`, menghitung `inSampleSize` kelipatan 2 (`largest / inSampleSize > maxDim * 2`), lalu decode `ARGB_8888`.
-- **Koreksi Orientasi EXIF**: Membaca `ExifInterface.TAG_ORIENTATION` dan menerapkan rotasi (90/180/270 derajat) atau flip horizontal/vertikal via `Matrix` agar koordinat bounding box AI sejajar dengan gambar yang tampil.
-- **Penyimpanan Foto Kamera**: `createCameraOutputFile()` menulis ke `context.cacheDir/camera/shelf_scan_<timestamp>.jpg` yang diekspos aman ke aplikasi kamera lewat `FileProvider` (`${applicationId}.fileprovider`, didefinisikan di `res/xml/file_paths.xml`).
-- **Sinkronisasi Foto Contoh ke Galeri**: `ensureSamplePhotosInGallery()` menyimpan `raklens_contoh_minuman.jpg` dan `raklens_contoh_snack.jpg` ke `Pictures/RakLens` melalui `MediaStore` (API 29+ / Android 10+, tanpa runtime permission) dengan mekanisme cek duplikat `DISPLAY_NAME` dan flag `IS_PENDING`.
+- **`MAX_DIMENSION_PX = 1920`**: Gambar tampilan & zoom layar penuh dijaga hingga 1920px setelah koreksi rotasi EXIF (`applyExifRotation`) dengan pembersihan bitmap perantara (`recycle()`).
+- **`MAX_TRANSPORT_DIMENSION_PX = 1536`**: `compressForTransport()` menjaga resolusi hingga `1536px` (pas pada batas 2x2 tile `768px` Gemini Vision) sehingga logo tepi dan angka tag harga kecil tetap tajam saat dikirim ke Gemini.
+- **FileProvider & Prune Cache**: `createCameraOutputFile()` menyimpan maksimal 5 file foto kamera terbaru di `cacheDir/camera/` dan membersihkan file lama otomatis.
+- **Sample Gallery Sync**: `ensureSamplePhotosInGallery()` menyalin 2 foto contoh ke `Pictures/RakLens` melalui `MediaStore` (Android 10+).
 
 ---
 
-## 4. Autentikasi & App Check (`GoogleAuthHelper` & `AppCheckHelper`)
+## 6. Preferensi Diet & Detektor Alergen (`DietPreferences.kt`)
 
-### Firebase App Check
-File: [AppCheckHelper.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/appcheck/AppCheckHelper.kt)
+File: [DietPreferences.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/model/DietPreferences.kt) & [MainActivity.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/MainActivity.kt)
 
-Dipanggil di `MainActivity.onCreate()` **sebelum** `setContent` dan sebelum ViewModel/Firebase SDK lain diakses:
-- Memastikan `FirebaseApp.initializeApp(context)` dipanggil jika belum ada instance.
-- **Mode `BuildConfig.DEBUG`**:
-  - Mengecek Intent extra `FIREBASE_APPCHECK_DEBUG_TOKEN`. Jika ada, token disimpan sinkron (`.commit()`) ke `SharedPreferences` `com.google.firebase.appcheck.debug.store.<persistenceKey>` dengan key `com.google.firebase.appcheck.debug.DEBUG_SECRET`.
-  - Memasang `DebugAppCheckProviderFactory`.
-- **Mode Release**:
-  - Membaca string resource `recaptcha_site_key` (didefinisikan di `firebase_applet_config.xml`).
-  - Memasang `RecaptchaAppCheckProviderFactory.getInstance(siteKey)`.
-
-### Google Sign-In & Auth State
-File: [GoogleAuthHelper.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/auth/GoogleAuthHelper.kt)
-
-- **`authStateFlow()`**: Membungkus `FirebaseAuth.AuthStateListener` ke dalam `callbackFlow<FirebaseUser?>`. `RakLensApp` menggunakan `key(user.uid)` untuk me-reset penuh seluruh ViewModel & repository ketika user berganti atau logout.
-- **`attemptAutoSignIn()`**: Dijalankan otomatis di `AuthScreen` menggunakan `GetGoogleIdOption` (`setFilterByAuthorizedAccounts(true)`, `setAutoSelectEnabled(true)`) memakai `R.string.default_web_client_id`.
-- **`onGoogleSignInClicked()`**: Membuka dialog pemilih akun Google via `GetSignInWithGoogleOption`, menukar `idToken` dengan `GoogleAuthProvider.getCredential(idToken, null)` ke `Firebase.auth.signInWithCredential()`.
-- **`signOut()`**: Menggunakan `withContext(NonCancellable)` agar tetap tuntas meski UI berpindah, memanggil `credentialManager.clearCredentialState()` lalu `Firebase.auth.signOut()`.
-- **Pemetaan Error**: Menerjemahkan `NoCredentialException`, `DEVELOPER_ERROR` / SHA-1 mismatch, dan masalah jaringan ke pesan Bahasa Indonesia yang jelas.
+- Disimpan secara lokal di `SharedPreferences` (`raklens_prefs`): `daily_sugar_limit_g` (`50`, `35`, atau `25`) dan `avoided_allergens` (`MILK`, `NUTS`, `SOY`, `GLUTEN`, `EGG`, `CAFFEINE`, `ARTIFICIAL_SWEETENER`).
+- `AllergenDetector.findMatches()` mencocokkan kata kunci alergen secara deterministik terhadap nama produk dan daftar komposisi bahan (`ingredientsText`), menampilkan badge peringatan merah di `RankedProductCard` serta banner khusus di `ProductDetailSheet`.
 
 ---
 
-## 5. Lapisan Cloud & Kontrak Firestore (`ShelfCloudRepository` & `firestore.rules`)
+## 7. Autentikasi & App Check (`GoogleAuthHelper` & `AppCheckHelper`)
 
-File terkait:
-- [CloudModels.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/model/CloudModels.kt)
-- [ShelfCloudRepository.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/data/ShelfCloudRepository.kt)
-- [FirestoreErrorHandler.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/data/FirestoreErrorHandler.kt)
-- [firestore.rules](file:///d:/myproject/RakLens/firestore.rules)
-- [firebase-blueprint.json](file:///d:/myproject/RakLens/firebase-blueprint.json)
+- **App Check** ([AppCheckHelper.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/appcheck/AppCheckHelper.kt)): Memasang `DebugAppCheckProviderFactory` pada build `DEBUG` (mendukung Intent extra `FIREBASE_APPCHECK_DEBUG_TOKEN`) dan `RecaptchaAppCheckProviderFactory` pada build `RELEASE`.
+- **Google Auth** ([GoogleAuthHelper.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/auth/GoogleAuthHelper.kt)): Memakai AndroidX Credential Manager (`GetGoogleIdOption` auto sign-in & `GetSignInWithGoogleOption`), serta memetakan error SHA-1/`NoCredentialException` ke pesan Bahasa Indonesia. Dalam `RakLensApp.kt`, `REQUIRE_LOGIN_GATE = false` mengaktifkan Mode Tamu secara default.
 
-### Database & Path Koleksi
-- **Named Database ID**: `ai-studio-android-a66c2486-8e8b-46b7-9f0b-c5376e3eb364` (diambil dari `R.string.firestore_database_id`).
-- **Riwayat Scan**: `/users/{userId}/scan_history/{scanId}`
-- **Favorit / Checklist Belanja**: `/users/{userId}/favorites/{favoriteId}`
+---
 
-### Skema Dokumen `ScanHistoryEntity`
-| Field | Tipe | Batasan Validasi (`firestore.rules` & Repo) |
+## 8. Lapisan Cloud & Kontrak Firestore (`ShelfCloudRepository` & `firestore.rules`)
+
+File terkait: [CloudModels.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/model/CloudModels.kt), [ShelfCloudRepository.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/data/ShelfCloudRepository.kt), [firestore.rules](file:///d:/myproject/RakLens/firestore.rules), [firestore.test.js](file:///d:/myproject/RakLens/firestore.test.js).
+
+- **Named Database ID**: `ai-studio-android-a66c2486-8e8b-46b7-9f0b-c5376e3eb364` (dari `R.string.firestore_database_id`).
+
+| Koleksi Firestore | Aturan Akses (`firestore.rules`) | Batasan Penting |
 |---|---|---|
-| `userId` | `string` | Wajib sama dengan `request.auth.uid` (immutable saat update) |
-| `goalName` | `string` | Enum: `PALING_HEMAT`, `RENDAH_GULA`, `TINGGI_PROTEIN`, `PILIHAN_CERDAS` |
-| `shelfSummary` | `string` | Panjang `<= 600` karakter |
-| `winnerName` | `string` | Panjang `1..140` karakter |
-| `winnerPricePer100` | `number` | `0..100.000.000` |
-| `winnerUnit` | `string` | Enum: `ml`, `g`, `pcs` |
-| `heroSavingsBadge` | `string` | Panjang `<= 200` karakter |
-| `itemCount` | `int` | `1..10` |
-| `fakePromoCount` | `int` | `0..10` |
-| `highSugarCount` | `int` | `0..10` |
-| `summaryItems` | `list<map>` | `1..10` item, elemen pertama harus `map` (`name`, `priceIdr`, `netContentValue`, `netContentUnit`, `pricePer100Unit`, `sugarGPerPack`, `proteinGPerPack`, `caloriesKcalPerPack`, `shortInsight`) |
-| `createdAt` | `timestamp` | `FieldValue.serverTimestamp()`, wajib `<= request.time` (immutable) |
-| `updatedAt` | `timestamp` | `FieldValue.serverTimestamp()`, wajib `<= request.time` |
-
-### Skema Dokumen `FavoriteProductEntity`
-| Field | Tipe | Batasan Validasi (`firestore.rules` & Repo) |
-|---|---|---|
-| `userId` | `string` | Wajib sama dengan `request.auth.uid` (immutable) |
-| `productName` | `string` | Panjang `1..140` karakter |
-| `priceIdr` | `number` | `> 0` dan `<= 100.000.000` (repo clamp `100..100.000.000`) |
-| `netContentValue` | `number` | `> 0` dan `<= 1.000.000` (repo clamp `1..1.000.000`) |
-| `netContentUnit` | `string` | Enum: `ml`, `g`, `pcs` |
-| `pricePer100Unit` | `number` | `0..100.000.000` |
-| `sugarGPerPack` | `number` | `0..10.000` |
-| `proteinGPerPack` | `number` | `0..10.000` |
-| `caloriesKcalPerPack` | `number` | `0..50.000` |
-| `priceEstimated` | `bool` | `true` jika harga hasil estimasi AI & belum diedit manual |
-| `purchased` | `bool` | Status checklist belanja (default `false`) |
-| `note` | `string` | Panjang `<= 200` karakter (diisi dari `shortInsight`) |
-| `createdAt` | `timestamp` | `FieldValue.serverTimestamp()`, wajib `<= request.time` (immutable) |
-| `updatedAt` | `timestamp` | `FieldValue.serverTimestamp()`, wajib `<= request.time` |
-
-### Pertahanan Keamanan Firestore (`firestore.rules`)
-1. **Default Deny-All**: `match /{document=**} { allow read, write: if false; }`.
-2. **Isolasi Kepemilikan**: Semua operasi mensyaratkan `request.auth != null && request.auth.uid == userId`.
-3. **Validasi ID Dokumen**: `^[a-zA-Z0-9_\-]+$` dengan panjang `1..128`.
-4. **Exact Key Allowlist pada Create**: Menggunakan kombinasi `hasAll([...])` dan `hasOnly([...])` sehingga *ghost fields* atau field `@DocumentId` (`id`) akan ditolak.
-5. **Diff Allowlist pada Update**:
-   - `scan_history`: hanya boleh mengubah `goalName`, `winnerName`, `winnerPricePer100`, `winnerUnit`, `heroSavingsBadge`, `updatedAt`.
-   - `favorites`: hanya boleh mengubah `purchased`, `priceIdr`, `netContentValue`, `netContentUnit`, `pricePer100Unit`, `priceEstimated`, `note`, `updatedAt`.
-6. **Observabilitas Realtime**: Query `orderBy("createdAt", DESCENDING)` menggunakan `DocumentSnapshot.ServerTimestampBehavior.ESTIMATE` agar item baru langsung tampil mulus sebelum konfirmasi server selesai.
-7. **Structured Error Logging**: `FirestoreErrorHandler` mencatat detail error, `operationType`, `path`, dan metadata `authInfo` dalam format JSON ke Logcat (`FirestoreError`), lalu menerjemahkan kode `PERMISSION_DENIED`, `UNAVAILABLE`, dan `RESOURCE_EXHAUSTED` ke pesan Bahasa Indonesia.
+| `/product_catalog/{skuId}` | `list`, `get` publik (Guest-safe); semua write klien ditolak | Diisi khusus oleh Admin SDK (`scripts/seed-catalog.js`). |
+| `/users/{uid}/scan_history/{scanId}` | Owner-only (`request.auth.uid == uid`) | `itemCount`, `fakePromoCount`, `highSugarCount`, `summaryItems.size` dibatasi **`1..20`**; `createdAt` immutable & `<= request.time`. |
+| `/users/{uid}/favorites/{favoriteId}` | Owner-only (`request.auth.uid == uid`) | 14 field wajib + opsional `category` (`'FOOD_BEVERAGE'` \| `'NON_FOOD'`, immutable setelah create). |
+| `/users/{uid}/nutrition_submissions/{subId}` | Owner-only `list`/`get`/`create`/`delete`; `update` ditolak | Allowlist ketat 14 field hasil OCR label gizi kemasan. |
 
 ---
 
-## 6. State Management (`RakLensViewModel` & `CloudHistoryViewModel`)
+## 9. State Management (`RakLensViewModel` & `CloudHistoryViewModel`)
 
-### `RakLensViewModel`
-File: [RakLensViewModel.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/RakLensViewModel.kt)
-
-State machine layar pemindaian (`ScanScreenState`):
-- `Idle`: Beranda capture (`CaptureHomeView`).
-- `Loading(previewBitmap, stageText, stageIndex)`: Pemrosesan gambar & streaming AI (`StagedLoadingView`).
-- `Success(bitmap, analysis)`: Hasil lengkap (`SpatialShelfViewer` + `HeroVerdictCard` + `RankedProductCard` / `CompactComparisonTable`).
-- `Error(previewBitmap, message, isEmptyDetection)`: Pesan kegagalan atau deteksi kosong (`ScanErrorView`) dengan opsi *Coba Lagi* (`retryLastAnalysis()` menggunakan `lastBitmap`) atau *Pilih Foto Lain*.
-
-UI state tambahan (`RakLensUiState`):
-- `selectedGoal`: default `ShoppingGoal.PALING_HEMAT`.
-- `showOverlay`: default `true`.
-- `viewMode`: `CARDS` atau `TABLE`.
-- `selectedProductId`: sinkronisasi sorotan antara bounding box di foto dan kartu/baris tabel.
-- `editingProduct`: memicu penampilan `EditProductSheet` saat non-null.
-
-### `CloudHistoryViewModel`
-File: [CloudHistoryViewModel.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/CloudHistoryViewModel.kt)
-
-- Mengamati `historyState` dan `favoritesState` sebagai `StateFlow<CloudUiState<List<...>>>` dengan `SharingStarted.WhileSubscribed(5000L)`.
-- Menurunkan `favoriteNames: StateFlow<Set<String>>` (nama produk *lowercase trimmed*) untuk menandai tombol bookmark aktif pada kartu hasil scan.
-- **Deduplikasi Simpan Riwayat**: `buildScanSignature(analysis)` membentuk kunci `"${goal.name}|name:price:net,..."` dan menyimpannya di `savedSignatures` selama sesi berlangsung sehingga tombol *"Simpan ke Riwayat"* berubah menjadi *"Tersimpan di Riwayat Cloud"* dan tidak membuat duplikat tidak sengaja.
-- **One-shot Feedback**: `actionMessage` ditampilkan melalui `SnackbarHost` di `RakLensApp` lalu dibersihkan via `clearActionMessage()`.
+- **`RakLensViewModel`** ([RakLensViewModel.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/RakLensViewModel.kt)):
+  - Mem-pre-load `/product_catalog` di `init {}`.
+  - Mengelola `ScanScreenState` (`Idle`, `Loading`, `Success`, `Error`) dan `RakLensUiState` (`selectedGoal`, `showOverlay`, `viewMode`, `activeFilter`, `selectedProductId`, `editingProduct`, `detailProductId`, `isScanningNutritionLabel`, `nutritionScanError`).
+  - `saveProductEdit(...)` mendukung perubahan nama, harga, isi bersih, satuan, dan kategori; **melindungi** data ber-sumber `SCANNED_LABEL`/`OPEN_FOOD_FACTS` agar tidak tertimpa dan menskalakan gizi secara proporsional (`scaleNutritionProportionally`) bila ukuran bersih diubah.
+  - `removeProduct(...)` menghapus item yang keliru deteksi dan merangking ulang sisa produk.
+  - `scanNutritionLabelUri(...)` menjalankan OCR tabel gizi, mengupdate produk, menghitung ulang ranking, dan memicu callback simpan cloud.
+- **`CloudHistoryViewModel`** ([CloudHistoryViewModel.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/CloudHistoryViewModel.kt)):
+  - Mengamati `historyState` & `favoritesState`, mencegah duplikasi simpan riwayat via `buildScanSignature()`, serta mengelola operasi hapus & checklist belanja.
 
 ---
 
-## 7. Desain Visual, Komponen UI & Katalog `testTag`
+## 10. Desain Visual, Komponen UI & Katalog `testTag`
 
-### Sistem Desain (*Swiss-Grid Precision*)
-- **Palet Warna** ([Color.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/theme/Color.kt)):
-  - Kanvas & Permukaan: `SurfaceCanvas (#FAFAFA)`, `SurfaceCard (#FFFFFF)`, `SurfaceMuted (#F1F5F9)`, `SurfaceSubtle (#F8FAFC)`, `BorderHairline (#E2E8F0)`.
-  - Tinta: `InkPrimary (#0F172A)`, `InkSecondary (#475569)`, `InkMuted (#64748B)`.
-  - Aksen Semantik (khusus makna data): Emerald (`#10B981` = terbaik/hemat), Amber (`#F59E0B` = kurang hemat), Red (`#EF4444` = promo jebakan / gula tinggi / error), Cobalt (`#2563EB` = aktif/terpilih/interaksi).
-- **Tipografi** ([Type.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/theme/Type.kt)):
-  - Heading & Label: `Plus Jakarta Sans`.
-  - Body Copy: `Inter`.
-  - Angka Harga, Takaran & Nutrisi: `JetBrains Mono` dengan `fontFeatureSettings = "tnum"` (`TabularDisplayStyle`, `TabularMetricStyle`, `TabularSmallStyle`) agar kolom angka rata lurus saat dibandingkan.
+### Sistem Desain (*Swiss-Grid Precision*, Light & Dark Mode)
+- **Color Tokens** ([Color.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/theme/Color.kt) & [Theme.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/theme/Theme.kt)): `RakLensThemeTokens.colors` menyediakan token WCAG AA lengkap untuk `LightRakLensColors` dan `DarkRakLensColors` (`surfaceCanvas`, `surfaceCard`, `surfaceMuted`, `surfaceSubtle`, `inkPrimary`, `inkSecondary`, `inkMuted`, `emeraldText`/`Bg`/`Accent`, `amberText`/`Bg`, `redText`/`Bg`, `cobaltText`/`Bg`).
+- **Tipografi** ([Type.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/ui/theme/Type.kt)): Static TTF weight files (400/500/600/700) untuk `Plus Jakarta Sans`, `Inter`, dan `JetBrains Mono` (`tnum`).
 
-### Penanganan Navigasi & Tombol Back (`RakLensApp.kt`)
-- Menggunakan 3 tab di `NavigationBar`: `Scan Rak`, `Riwayat`, `Favorit`.
-- `BackHandler`:
-  - Jika berada di tab `Riwayat` atau `Favorit`, tombol Back kembali ke tab `Scan Rak`.
-  - Jika berada di tab `Scan Rak` dan state bukan `Idle`, tombol Back memanggil `resetToCapture()`.
-
-### Katalog `testTag` (untuk UI Automation / Compose Testing)
+### Katalog `testTag` Lengkap
 | Komponen | `testTag` |
 |---|---|
-| `AuthScreen` | `google_sign_in_button` |
-| `TopControlBar` | `rescan_button`, `account_menu_button`, `sign_out_menu_item`, `goal_chip_<goal_lowercase>` |
+| `AuthScreen` | `google_sign_in_button`, `continue_guest_button` |
+| `TopControlBar` | `rescan_button`, `account_menu_button`, `theme_toggle_menu_item`, `diet_preferences_menu_item`, `sign_in_menu_item`, `sign_out_menu_item`, `goal_chip_<goal_lowercase>` |
 | `RakLensApp` Navigation | `nav_tab_scan`, `nav_tab_history`, `nav_tab_favorites` |
 | `CaptureHomeView` | `camera_scan_button`, `gallery_upload_button`, `sample_drinks_button`, `sample_snacks_button` |
 | `StagedLoadingView` & `ScanErrorView` | `loading_stage_card`, `error_card`, `retry_button` |
-| `SpatialShelfViewer` | `overlay_toggle_switch`, `bbox_<productId>` |
-| `HeroVerdictCard` | `hero_verdict_card`, `save_history_button` |
-| `ProductComparisonSection` | `view_mode_cards`, `view_mode_table`, `product_card_<productId>`, `favorite_button_<productId>`, `edit_button_<productId>`, `comparison_table` |
-| `EditProductSheet` | `edit_price_input`, `edit_net_input`, `save_edit_button` |
-| `HistoryTabScreen` | `history_empty_state`, `history_list`, `history_card_<id>`, `delete_history_<id>` |
-| `FavoritesTabScreen` | `favorites_empty_state`, `favorites_list`, `favorite_card_<id>`, `toggle_favorite_<id>`, `delete_favorite_<id>` |
-
----
-
-## 8. Rekomendasi Pengembangan Lanjutan
-
-Berdasarkan pembacaan kode sumber saat ini, berikut area yang dapat ditingkatkan pada iterasi berikutnya:
-
-1. **Normalisasi Unit Lintas Kategori di `ShelfMathEngine`**: Saat ini `minPrice` dihitung lintas semua produk meski campur antara `ml`, `g`, dan `pcs`. Mengelompokkan evaluasi `isOverpriced` per `NetUnit` akan mencegah false positive ketika satu foto berisi minuman (`ml`) sekaligus snack (`g`).
-2. **Dukungan Dark Mode Penuh**: `DarkColorScheme` sudah didefinisikan di `Theme.kt`, tetapi komponen UI masih mengacu langsung ke konstanta warna terang (`SurfaceCard`, `InkPrimary`, dll.). Memigrasikan referensi warna komponen ke `MaterialTheme.colorScheme` akan mengaktifkan mode gelap secara otomatis.
-3. **Pembersihan File Cache Kamera**: `ImageUtils.createCameraOutputFile()` membuat file JPEG baru di `cacheDir/camera/` setiap kali foto diambil; pembersihan berkala file lama akan menjaga penggunaan penyimpanan cache.
-4. **Refactor Package Namespace**: Mengubah `namespace` dan struktur direktori `com.example` agar konsisten dengan brand `RakLens` / `applicationId` produksi.
-5. **Pengujian Lebih Luas**: Menambahkan unit test untuk `ShelfScannerRepository.parseResponse()` (uji edge case JSON/bounding box) dan Compose UI test memanfaatkan katalog `testTag` yang sudah tersedia lengkap.
+| `SpatialShelfViewer` | `overlay_toggle_switch`, `zoom_shelf_button`, `fullscreen_zoom_dialog`, `close_fullscreen_zoom_button`, `bbox_<productId>` |
+| `HeroVerdictCard` | `hero_verdict_card`, `non_food_notice_banner`, `save_history_button`, `share_verdict_button` |
+| `ProductComparisonSection` | `view_mode_cards`, `view_mode_table`, `product_filter_bar`, `filter_chip_<filter>`, `product_card_<productId>`, `favorite_button_<productId>`, `edit_button_<productId>`, `detail_button_<productId>`, `table_detail_button_<productId>`, `comparison_table` |
+| `ProductDetailSheet` | `product_detail_sheet`, `close_detail_button`, `nutrition_source_card`, `allergen_alert_card`, `nutrition_facts_table`, `ingredients_card`, `non_food_detail_notice`, `scan_nutrition_camera_button`, `scan_nutrition_gallery_button`, `detail_edit_button`, `detail_favorite_button` |
+| `EditProductSheet` | `edit_name_input`, `edit_price_input`, `edit_net_input`, `edit_unit_<symbol>`, `edit_category_<cat>`, `save_edit_button`, `delete_product_button`, `confirm_delete_product_button` |
+| `DietPreferencesSheet` | `diet_preferences_sheet`, `sugar_limit_<grams>`, `allergen_chip_<id>`, `save_diet_prefs_button` |
+| `HistoryTabScreen` & `FavoritesTabScreen` | `history_guest_state`, `history_empty_state`, `history_list`, `history_card_<id>`, `delete_history_<id>`, `favorites_guest_state`, `favorites_empty_state`, `favorites_list`, `favorite_card_<id>`, `toggle_favorite_<id>`, `delete_favorite_<id>`, `clear_purchased_button`, `confirm_delete_button`, `cloud_retry_button` |

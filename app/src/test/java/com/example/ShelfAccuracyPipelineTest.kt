@@ -444,4 +444,42 @@ class ShelfAccuracyPipelineTest {
         assertTrue(AllergenOption.SOY in matchedOptions)
         assertFalse(AllergenOption.NUTS in matchedOptions)
     }
+
+    @Test
+    fun preservesOneSidedVariantMarkersAndSlenderEdgeBottles() {
+        val regularTea = product(
+            id = "t1",
+            brand = "Teh Pucuk Harum",
+            name = "Teh Pucuk Harum 350ml",
+            price = 5000.0,
+            netValue = 350.0,
+            box = BoundingBox(100, 100, 500, 240)
+        )
+        val lessSugarTea = product(
+            id = "t2",
+            brand = "Teh Pucuk Harum",
+            name = "Teh Pucuk Harum Less Sugar 350ml",
+            price = 5000.0,
+            netValue = 350.0,
+            box = BoundingBox(100, 260, 500, 400)
+        )
+        // Slender vertical edge bottle (width=20, height=220 -> area 4400 >= 400) with LOW confidence & estimated price
+        val slenderEdgeBottle = product(
+            id = "b1",
+            brand = "Fruit Tea",
+            name = "Fruit Tea Blackcurrant 350ml",
+            price = 6000.0,
+            isPriceEstimated = true,
+            netValue = 350.0,
+            confidence = DetectionConfidence.LOW,
+            box = BoundingBox(200, 960, 420, 980)
+        )
+
+        val processed = ShelfProductPostProcessor.process(
+            listOf(regularTea, lessSugarTea, slenderEdgeBottle)
+        )
+        assertEquals(3, processed.products.size)
+        assertEquals(0, processed.duplicateMergedCount)
+        assertEquals(setOf("t1", "t2", "b1"), processed.products.map { it.id }.toSet())
+    }
 }

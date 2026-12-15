@@ -22,8 +22,9 @@ private const val TAG = "ImageUtils"
 
 object ImageUtils {
 
-    // 2048px keeps small minimarket price tags and ml/g labels crisp for Vision OCR
-    private const val MAX_DIMENSION_PX = 2048
+    // 1920px preserves zoomed UI sharpness; 1536px aligns with 2x2 (768px) Gemini Vision tiles for crisp logos & price tags
+    private const val MAX_DIMENSION_PX = 1920
+    private const val MAX_TRANSPORT_DIMENSION_PX = 1536
     private const val MAX_CACHED_CAMERA_FILES = 5
 
     fun createCameraOutputFile(context: Context): File {
@@ -149,7 +150,7 @@ object ImageUtils {
     }
 
     fun compressForTransport(bitmap: Bitmap): Bitmap {
-        return downscaleIfNeeded(bitmap, MAX_DIMENSION_PX)
+        return downscaleIfNeeded(bitmap, MAX_TRANSPORT_DIMENSION_PX)
     }
 
     private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
