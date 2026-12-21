@@ -1,0 +1,360 @@
+package com.example.ui.components
+
+import android.net.Uri
+import android.util.Log
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.ImageUtils
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+private const val CAM_TAG = "InAppShelfCamera"
+
+/**
+ * In-app CameraX shelf capture dialog with live shelf-row framing guide lines,
+ * real-time low-light warning via ImageAnalysis, torch toggle, and fallback to system camera.
+ */
+@Composable
+fun InAppShelfCameraDialog(
+    onImageCaptured: (Uri) -> Unit,
+    onFallbackSystemCamera: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var isLowLight by remember { mutableStateOf(false) }
+    var isCapturing by remember { mutableStateOf(false) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    val lastLumaSampleMs = remember { AtomicLong(0L) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { camera?.cameraControl?.enableTorch(false) }
+            runCatching { cameraProvider?.unbindAll() }
+            analysisExecutor.shutdown()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .testTag("in_app_camera_dialog")
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    val previewView = PreviewView(ctx).apply {
+                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                    }
+                    val providerFuture = ProcessCameraProvider.getInstance(ctx)
+                    providerFuture.addListener({
+                        try {
+                            val provider = providerFuture.get()
+                            cameraProvider = provider
+                            val mainExecutor = ContextCompat.getMainExecutor(ctx)
+                            val preview = Preview.Builder().build().also {
+                                it.surfaceProvider = previewView.surfaceProvider
+                            }
+                            val capture = ImageCapture.Builder()
+                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                .build()
+                            val analyzer = ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build().also { analysis ->
+                                    analysis.setAnalyzer(analysisExecutor) { proxy ->
+                                        try {
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastLumaSampleMs.get() >= 550L) {
+                                                lastLumaSampleMs.set(now)
+                                                val buffer = proxy.planes.firstOrNull()?.buffer
+                                                if (buffer != null && buffer.remaining() > 0) {
+                                                    val step = (buffer.remaining() / 200).coerceAtLeast(1)
+                                                    var sum = 0L
+                                                    var count = 0
+                                                    var idx = 0
+                                                    while (idx < buffer.remaining()) {
+                                                        sum += (buffer.get(idx).toInt() and 0xFF)
+                                                        count++
+                                                        idx += step
+                                                    }
+                                                    val avg = if (count > 0) sum.toDouble() / count else 128.0
+                                                    val lowLightNow = avg < 58.0
+                                                    mainExecutor.execute { isLowLight = lowLightNow }
+                                                }
+                                            }
+                                        } finally {
+                                            proxy.close()
+                                        }
+                                    }
+                                }
+
+                            provider.unbindAll()
+                            val bound = provider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview,
+                                capture,
+                                analyzer
+                            )
+                            camera = bound
+                            imageCapture = capture
+                        } catch (e: Exception) {
+                            Log.e(CAM_TAG, "Failed to bind CameraX", e)
+                            cameraError = "Kamera internal tidak tersedia di perangkat ini."
+                        }
+                    }, ContextCompat.getMainExecutor(ctx))
+                    previewView
+                }
+            )
+
+            // Shelf-Row Framing Guide Grid
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val guideColor = Color.White.copy(alpha = 0.32f)
+                val stroke = 1.5.dp.toPx()
+                val marginX = size.width * 0.05f
+                val topY = size.height * 0.16f
+                val bottomY = size.height * 0.78f
+                val midY1 = topY + (bottomY - topY) * 0.33f
+                val midY2 = topY + (bottomY - topY) * 0.66f
+
+                listOf(topY, midY1, midY2, bottomY).forEach { y ->
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(marginX, y),
+                        end = Offset(size.width - marginX, y),
+                        strokeWidth = stroke
+                    )
+                }
+            }
+
+            // Top Toolbar: Close, Guidance, Torch
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    color = Color(0xAA0F172A),
+                    modifier = Modifier.size(44.dp).testTag("close_in_app_camera_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Close, contentDescription = "Tutup kamera", tint = Color.White)
+                    }
+                }
+
+                Surface(
+                    color = Color(0xAA0F172A),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Sejajarkan rak & label harga",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+
+                Surface(
+                    onClick = {
+                        val next = !torchEnabled
+                        torchEnabled = next
+                        runCatching { camera?.cameraControl?.enableTorch(next) }
+                    },
+                    shape = CircleShape,
+                    color = if (torchEnabled) Color(0xFF059669) else Color(0xAA0F172A),
+                    modifier = Modifier.size(44.dp).testTag("toggle_camera_torch_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (torchEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                            contentDescription = "Lampu flash",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+
+            // Bottom Controls + Live Low-Light Banner
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(Color(0x99000000))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (isLowLight && !torchEnabled) {
+                    Surface(
+                        color = Color(0xFF92400E),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.LightMode, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Cahaya agak gelap, nyalakan flash di kanan atas",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                if (cameraError != null) {
+                    Text(
+                        text = cameraError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFCA5A5)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onFallbackSystemCamera()
+                        },
+                        modifier = Modifier.testTag("fallback_system_camera_button")
+                    ) {
+                        Text("Kamera HP", color = Color(0xFFCBD5E1))
+                    }
+
+                    // Shutter Button
+                    Surface(
+                        onClick = {
+                            val capture = imageCapture ?: return@Surface
+                            if (isCapturing) return@Surface
+                            isCapturing = true
+                            val file = ImageUtils.createCameraOutputFile(context)
+                            val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
+                            capture.takePicture(
+                                outputOptions,
+                                ContextCompat.getMainExecutor(context),
+                                object : ImageCapture.OnImageSavedCallback {
+                                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                        isCapturing = false
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        onImageCaptured(uri)
+                                    }
+
+                                    override fun onError(exception: ImageCaptureException) {
+                                        isCapturing = false
+                                        Log.e(CAM_TAG, "Capture failed", exception)
+                                        cameraError = "Gagal mengambil foto. Coba lagi atau pakai Kamera HP."
+                                    }
+                                }
+                            )
+                        },
+                        shape = CircleShape,
+                        color = Color.White,
+                        border = BorderStroke(4.dp, Color(0xFF10B981)),
+                        modifier = Modifier.size(72.dp).testTag("camera_shutter_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isCapturing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 3.dp,
+                                    color = Color(0xFF047857)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.CameraAlt,
+                                    contentDescription = "Ambil foto rak",
+                                    tint = Color(0xFF0F172A),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.size(72.dp))
+                }
+            }
+        }
+    }
+}

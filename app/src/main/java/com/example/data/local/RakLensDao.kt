@@ -1,0 +1,94 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface RakLensDao {
+
+    // === Local Scan History ===
+    @Query("SELECT * FROM local_scan_history ORDER BY createdAtMillis DESC LIMIT 60")
+    fun observeScanHistory(): Flow<List<LocalScanHistoryRow>>
+
+    @Query("SELECT * FROM local_scan_history ORDER BY createdAtMillis DESC LIMIT 60")
+    suspend fun getScanHistoryOnce(): List<LocalScanHistoryRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertScanHistory(row: LocalScanHistoryRow)
+
+    @Query("DELETE FROM local_scan_history WHERE id = :scanId")
+    suspend fun deleteScanHistory(scanId: String)
+
+    @Query("DELETE FROM local_scan_history")
+    suspend fun clearAllScanHistory()
+
+    // === Local Favorites / Shopping List ===
+    @Query("SELECT * FROM local_favorites ORDER BY purchased ASC, createdAtMillis DESC")
+    fun observeFavorites(): Flow<List<LocalFavoriteRow>>
+
+    @Query("SELECT * FROM local_favorites ORDER BY purchased ASC, createdAtMillis DESC")
+    suspend fun getFavoritesOnce(): List<LocalFavoriteRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFavorite(row: LocalFavoriteRow)
+
+    @Query("UPDATE local_favorites SET purchased = :purchased WHERE id = :favoriteId")
+    suspend fun setFavoritePurchased(favoriteId: String, purchased: Boolean)
+
+    @Query("UPDATE local_favorites SET quantity = :quantity WHERE id = :favoriteId")
+    suspend fun setFavoriteQuantity(favoriteId: String, quantity: Int)
+
+    @Query("DELETE FROM local_favorites WHERE id = :favoriteId")
+    suspend fun deleteFavorite(favoriteId: String)
+
+    @Query("DELETE FROM local_favorites WHERE purchased = 1")
+    suspend fun deletePurchasedFavorites()
+
+    @Query("DELETE FROM local_favorites")
+    suspend fun clearAllFavorites()
+
+    // === Offline Scan Queue ===
+    @Query("SELECT * FROM offline_scan_queue ORDER BY createdAtMillis ASC")
+    fun observeOfflineQueue(): Flow<List<OfflineScanQueueRow>>
+
+    @Query("SELECT * FROM offline_scan_queue ORDER BY createdAtMillis ASC")
+    suspend fun getOfflineQueueOnce(): List<OfflineScanQueueRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOfflineQueue(row: OfflineScanQueueRow)
+
+    @Query("UPDATE offline_scan_queue SET status = :status, lastError = :lastError WHERE id = :id")
+    suspend fun updateOfflineQueueStatus(id: String, status: String, lastError: String?)
+
+    @Query("DELETE FROM offline_scan_queue WHERE id = :id")
+    suspend fun deleteOfflineQueueItem(id: String)
+
+    // === Daily Sugar Diary ===
+    @Query("SELECT * FROM daily_sugar_log WHERE dateKey = :dateKey ORDER BY loggedAtMillis DESC")
+    fun observeDailySugar(dateKey: String): Flow<List<DailySugarLogRow>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSugarLog(row: DailySugarLogRow)
+
+    @Query("DELETE FROM daily_sugar_log WHERE id = :id")
+    suspend fun deleteSugarLog(id: String)
+
+    @Query("DELETE FROM daily_sugar_log WHERE dateKey = :dateKey")
+    suspend fun clearDailySugar(dateKey: String)
+
+    // === Verified Price History ===
+    @Query("SELECT * FROM price_history ORDER BY recordedAtMillis DESC LIMIT 200")
+    fun observeAllPriceHistory(): Flow<List<PriceHistoryRow>>
+
+    @Query("SELECT * FROM price_history WHERE productKey = :productKey ORDER BY recordedAtMillis DESC LIMIT 20")
+    suspend fun getPriceHistoryForProduct(productKey: String): List<PriceHistoryRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPriceHistory(rows: List<PriceHistoryRow>)
+
+    @Query("DELETE FROM price_history WHERE id = :id")
+    suspend fun deletePriceHistory(id: String)
+}

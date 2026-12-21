@@ -53,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.NutritionGrade
+import com.example.domain.NutritionGradeCalculator
 import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenDetector
 import com.example.model.DietPreferences
@@ -80,7 +82,10 @@ fun ProductDetailSheet(
     onEditClick: (RawShelfProduct) -> Unit,
     onToggleFavorite: (RankedProduct) -> Unit,
     onScanNutritionCamera: (String) -> Unit,
-    onScanNutritionGallery: (String) -> Unit
+    onScanNutritionGallery: (String) -> Unit,
+    isStandalone: Boolean = false,
+    onLogConsumed: ((RawShelfProduct) -> Unit)? = null,
+    onAddToShelf: (() -> Unit)? = null
 ) {
     val colors = RakLensThemeTokens.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -101,6 +106,9 @@ fun ProductDetailSheet(
             onEditClick = onEditClick,
             onToggleFavorite = onToggleFavorite,
             onScanNutritionCamera = onScanNutritionCamera,
+            isStandalone = isStandalone,
+            onLogConsumed = onLogConsumed,
+            onAddToShelf = onAddToShelf,
             onScanNutritionGallery = onScanNutritionGallery,
             modifier = Modifier
                 .fillMaxWidth()
@@ -124,6 +132,9 @@ fun ProductDetailContent(
     onToggleFavorite: (RankedProduct) -> Unit,
     onScanNutritionCamera: (String) -> Unit,
     onScanNutritionGallery: (String) -> Unit,
+    isStandalone: Boolean = false,
+    onLogConsumed: ((RawShelfProduct) -> Unit)? = null,
+    onAddToShelf: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -318,6 +329,56 @@ fun ProductDetailContent(
         )
 
         if (supportsNutrition) {
+            // Deterministic GGL Grade A-D Card (Honest: Unverified if still AI estimate)
+            val gradeResult = NutritionGradeCalculator.evaluate(product)
+            val (gBg, gFg, gBorder) = when (gradeResult.grade) {
+                NutritionGrade.A -> Triple(colors.emeraldBg, colors.emeraldText, colors.emeraldAccent.copy(alpha = 0.45f))
+                NutritionGrade.B -> Triple(colors.cobaltBg, colors.cobaltText, colors.cobaltAccent.copy(alpha = 0.45f))
+                NutritionGrade.C -> Triple(colors.amberBg, colors.amberText, colors.amberAccent.copy(alpha = 0.45f))
+                NutritionGrade.D -> Triple(colors.redBg, colors.redText, colors.redAccent.copy(alpha = 0.45f))
+                else -> Triple(colors.surfaceMuted, colors.inkSecondary, colors.borderHairline)
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = gBg,
+                border = BorderStroke(1.dp, gBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("nutrition_grade_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = gFg,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = gradeResult.grade.code,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Skor GGL: ${gradeResult.grade.shortTitle}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = gFg
+                        )
+                        Text(
+                            text = gradeResult.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = gFg
+                        )
+                    }
+                }
+            }
+
             // Personal Allergen Alert Banner (only shown if user enabled avoided allergens and product matches)
             val allergenMatches = AllergenDetector.findMatches(product, dietPreferences.avoidedAllergens)
             if (allergenMatches.isNotEmpty()) {
@@ -379,14 +440,37 @@ fun ProductDetailContent(
             )
 
             // Stage 3: Live Back-of-Pack Nutrition Label OCR Verification
-            VerifyLabelOcrCard(
-                productId = product.id,
-                nutritionSource = product.nutritionSource,
-                isScanning = isScanningNutritionLabel,
-                errorMessage = nutritionScanError,
-                onCameraClick = onScanNutritionCamera,
-                onGalleryClick = onScanNutritionGallery
-            )
+            if (!isStandalone) {
+                VerifyLabelOcrCard(
+                    productId = product.id,
+                    nutritionSource = product.nutritionSource,
+                    isScanning = isScanningNutritionLabel,
+                    errorMessage = nutritionScanError,
+                    onCameraClick = onScanNutritionCamera,
+                    onGalleryClick = onScanNutritionGallery
+                )
+            }
+
+            if (onLogConsumed != null) {
+                OutlinedButton(
+                    onClick = { onLogConsumed(product) },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.emeraldBg,
+                        contentColor = colors.emeraldText
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("log_consumed_sugar_button")
+                ) {
+                    Text(
+                        text = "Catat Dikonsumsi Hari Ini (+${ShelfMathEngine.formatDecimal(product.sugarGPerPack)}g gula)",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
         } else {
             // Honest Non-Food Explanation Card
             Surface(
@@ -434,12 +518,29 @@ fun ProductDetailContent(
             }
         }
 
+        if (isStandalone && onAddToShelf != null) {
+            Button(
+                onClick = onAddToShelf,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.ctaContainer,
+                    contentColor = colors.ctaContent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("add_barcode_to_shelf_button")
+            ) {
+                Text("Tambahkan ke Perbandingan Rak Aktif")
+            }
+        }
+
         // Bottom Quick Actions Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedButton(
+            if (!isStandalone) OutlinedButton(
                 onClick = {
                     onDismiss()
                     onEditClick(product)

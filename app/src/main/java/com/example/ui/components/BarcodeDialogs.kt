@@ -1,0 +1,145 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.model.NetUnit
+import com.example.ui.BarcodeDraft
+import com.example.ui.theme.RakLensThemeTokens
+
+private fun formatInitialNet(value: Double?): String = when {
+    value == null -> ""
+    value % 1.0 == 0.0 -> value.toInt().toString()
+    else -> value.toString()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BarcodeInputDialog(
+    draft: BarcodeDraft,
+    onConfirm: (priceIdr: Double, netValue: Double, unit: NetUnit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = RakLensThemeTokens.colors
+    var priceText by remember(draft.barcode) { mutableStateOf("") }
+    var netText by remember(draft.barcode) { mutableStateOf(formatInitialNet(draft.netValue)) }
+    var unit by remember(draft.barcode) { mutableStateOf(draft.suggestedUnit) }
+    var showError by remember(draft.barcode) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("barcode_input_dialog"),
+        title = { Text(text = draft.name, style = MaterialTheme.typography.titleMedium, color = colors.inkPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Data gizi dari ${draft.sourceLabel}. Isi harga di rak dan isi bersih supaya harga per satuan bisa dihitung.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary
+                )
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { priceText = it.filter(Char::isDigit).take(9) },
+                    label = { Text("Harga di rak (Rp)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().testTag("barcode_price_input")
+                )
+                OutlinedTextField(
+                    value = netText,
+                    onValueChange = { netText = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(8) },
+                    label = { Text("Isi bersih") },
+                    singleLine = true,
+                    suffix = if (draft.allowedUnits.size == 1) {
+                        { Text(draft.allowedUnits.first().symbol) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("barcode_net_input")
+                )
+                if (draft.allowedUnits.size > 1) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        draft.allowedUnits.forEach { option ->
+                            FilterChip(
+                                selected = unit == option,
+                                onClick = { unit = option },
+                                label = { Text(option.symbol) },
+                                modifier = Modifier.testTag("barcode_unit_${option.symbol}")
+                            )
+                        }
+                    }
+                }
+                if (showError) {
+                    Text(
+                        text = "Isi harga dan isi bersih dengan angka lebih dari 0.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.redText
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val price = priceText.toDoubleOrNull()
+                    val net = netText.replace(',', '.').toDoubleOrNull()
+                    if (price == null || price <= 0.0 || net == null || net <= 0.0) {
+                        showError = true
+                    } else {
+                        onConfirm(price, net, unit)
+                    }
+                },
+                modifier = Modifier.testTag("barcode_confirm_button")
+            ) { Text("Lihat Detail") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+fun BarcodeLookingDialog(code: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("barcode_looking_dialog"),
+        title = { Text("Mencari produk...") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator()
+                Text("Barcode $code", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+    )
+}
+
+@Composable
+fun BarcodeMessageDialog(title: String, body: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("barcode_message_dialog"),
+        title = { Text(title) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Mengerti") } }
+    )
+}

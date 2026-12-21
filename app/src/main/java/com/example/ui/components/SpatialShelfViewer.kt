@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -28,14 +30,21 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.ZoomOutMap
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -55,6 +64,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,8 +76,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import com.example.model.BoundingBox
 import com.example.model.RankedProduct
 import com.example.model.ShoppingGoal
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import com.example.ui.theme.Amber500
 import com.example.ui.theme.Cobalt600
 import com.example.ui.theme.Emerald500
@@ -88,6 +102,10 @@ fun SpatialShelfViewer(
     duplicateMergedCount: Int = 0,
     skippedObscuredCount: Int = 0,
     isAllNonFood: Boolean = false,
+    photoQualityAdvice: String? = null,
+    isRescanningRegion: Boolean = false,
+    onRescanRegion: ((BoundingBox) -> Unit)? = null,
+    onAddManualClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -96,6 +114,8 @@ fun SpatialShelfViewer(
         (bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.45f, 2.2f)
     }
     var showFullscreenZoom by remember(bitmap) { mutableStateOf(false) }
+    var isSelectRegionMode by remember(bitmap) { mutableStateOf(false) }
+    var draftRegion by remember(bitmap) { mutableStateOf<BoundingBox?>(null) }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -192,6 +212,22 @@ fun SpatialShelfViewer(
             }
 
             // Tightly-wrapped image container so bounding boxes never drift
+            if (isSelectRegionMode) {
+                Surface(
+                    color = colors.cobaltBg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("region_select_instruction_banner")
+                ) {
+                    Text(
+                        text = "Seret jari di atas foto untuk menggambar kotak pada produk yang terlewat, lalu ketuk Pindai Area Ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.cobaltText,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -201,6 +237,9 @@ fun SpatialShelfViewer(
             ) {
                 val containerW = maxWidth
                 val containerH = maxHeight
+                val density = LocalDensity.current
+                val containerWPx = with(density) { containerW.toPx().coerceAtLeast(1f) }
+                val containerHPx = with(density) { containerH.toPx().coerceAtLeast(1f) }
 
                 Image(
                     bitmap = imageBitmap,
@@ -308,6 +347,95 @@ fun SpatialShelfViewer(
                         }
                     }
                 }
+
+                if (isSelectRegionMode) {
+                    var dragStart by remember { mutableStateOf(Offset.Zero) }
+                    var dragCurrent by remember { mutableStateOf(Offset.Zero) }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(10f)
+                            .pointerInput(containerWPx, containerHPx) {
+                                detectDragGestures(
+                                    onDragStart = { start ->
+                                        dragStart = start
+                                        dragCurrent = start
+                                        draftRegion = null
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        dragCurrent = change.position
+                                        val x1 = ((min(dragStart.x, dragCurrent.x) / containerWPx) * 1000f).roundToInt().coerceIn(0, 1000)
+                                        val x2 = ((max(dragStart.x, dragCurrent.x) / containerWPx) * 1000f).roundToInt().coerceIn(0, 1000)
+                                        val y1 = ((min(dragStart.y, dragCurrent.y) / containerHPx) * 1000f).roundToInt().coerceIn(0, 1000)
+                                        val y2 = ((max(dragStart.y, dragCurrent.y) / containerHPx) * 1000f).roundToInt().coerceIn(0, 1000)
+                                        if (x2 - x1 >= 30 && y2 - y1 >= 30) {
+                                            draftRegion = BoundingBox(ymin = y1, xmin = x1, ymax = y2, xmax = x2)
+                                        }
+                                    }
+                                )
+                            }
+                    ) {
+                        draftRegion?.let { box ->
+                            val boxW = (containerW * box.widthFraction).coerceIn(24.dp, containerW)
+                            val boxH = (containerH * box.heightFraction).coerceIn(24.dp, containerH)
+                            val offsetX = (containerW * box.leftFraction).coerceIn(0.dp, (containerW - boxW).coerceAtLeast(0.dp))
+                            val offsetY = (containerH * box.topFraction).coerceIn(0.dp, (containerH - boxH).coerceAtLeast(0.dp))
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = offsetX, y = offsetY)
+                                    .size(width = boxW, height = boxH)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Cobalt600.copy(alpha = 0.22f))
+                                    .border(2.5.dp, Cobalt600, RoundedCornerShape(6.dp))
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isSelectRegionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            isSelectRegionMode = false
+                            draftRegion = null
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, colors.borderStrong),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("cancel_region_rescan_button")
+                    ) {
+                        Text("Batal", color = colors.inkPrimary)
+                    }
+                    Button(
+                        onClick = {
+                            val selected = draftRegion ?: return@Button
+                            isSelectRegionMode = false
+                            draftRegion = null
+                            onRescanRegion?.invoke(selected)
+                        },
+                        enabled = draftRegion != null && !isRescanningRegion,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.cobaltAccent,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(44.dp)
+                            .testTag("confirm_region_rescan_button")
+                    ) {
+                        Text("Pindai Area Ini")
+                    }
+                }
             }
 
             // Compact Color Legend Bar (wraps cleanly on narrow phones)
@@ -338,6 +466,120 @@ fun SpatialShelfViewer(
                     color = colors.inkSecondary,
                     modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
                 )
+            }
+
+            if (!photoQualityAdvice.isNullOrBlank()) {
+                Surface(
+                    color = colors.amberBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, colors.amberAccent.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                        .testTag("photo_quality_advice_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = colors.amberText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = photoQualityAdvice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.amberText
+                        )
+                    }
+                }
+            }
+
+            if (!isSelectRegionMode && (onRescanRegion != null || onAddManualClick != null)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onRescanRegion != null) {
+                        OutlinedButton(
+                            onClick = {
+                                draftRegion = null
+                                isSelectRegionMode = true
+                            },
+                            enabled = !isRescanningRegion,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, colors.cobaltAccent.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(44.dp)
+                                .testTag("region_rescan_toggle_button")
+                        ) {
+                            if (isRescanningRegion) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.cobaltText
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Memindai area...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.cobaltText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.CropFree,
+                                    contentDescription = null,
+                                    tint = colors.cobaltText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Tandai Terlewat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.cobaltText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (onAddManualClick != null) {
+                        OutlinedButton(
+                            onClick = onAddManualClick,
+                            enabled = !isRescanningRegion,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, colors.borderStrong),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("add_manual_product_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = null,
+                                tint = colors.inkPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Tambah Manual",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }

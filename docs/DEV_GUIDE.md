@@ -194,7 +194,7 @@ $device = "O7DQSGZHJ7JFEQMF"
 
 ## 8. Menjalankan Unit Test, UI Test & Rules Test
 
-### A. Android Unit Test & Robolectric Compose UI Test (41 Tests)
+### A. Android Unit Test & Robolectric Compose UI Test (53 Tests)
 ```powershell
 $env:JAVA_HOME = "D:\AndroidStudio\jbr"
 & "D:\Android\gradle-9.3.1\bin\gradle.bat" :app:testDebugUnitTest --no-daemon --stacktrace

@@ -887,6 +887,25 @@ object IndonesianProductCatalog {
     ): RawShelfProduct {
         if (!product.category.supportsNutrition) return product
         val match = findMatch(product.brand, product.name, product.netContentUnit, cloudEntries) ?: return product
+        return applyProfile(product, match)
+    }
+
+    /** Exact lookup by EAN/UPC barcode (normalizing leading zero between EAN-13 and UPC-A). */
+    fun findByBarcode(
+        barcode: String,
+        cloudEntries: List<NutritionProfile> = emptyList()
+    ): NutritionProfile? {
+        val code = barcode.trim()
+        if (code.isBlank()) return null
+        val stripped = code.trimStart('0')
+        return (cloudEntries + bundledEntries).firstOrNull { entry ->
+            val candidate = entry.barcode?.trim() ?: return@firstOrNull false
+            candidate == code || (stripped.length >= 8 && candidate.trimStart('0') == stripped)
+        }
+    }
+
+    /** Applies a verified per-100 profile to a product, scaled to its net content. */
+    fun applyProfile(product: RawShelfProduct, match: NutritionProfile): RawShelfProduct {
         val factor = product.netContentValue.coerceAtLeast(1.0) / 100.0
         val unitSym = product.netContentUnit.symbol
 

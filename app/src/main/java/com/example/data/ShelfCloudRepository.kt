@@ -330,6 +330,30 @@ class ShelfCloudRepository(
         }
     }
 
+    /** Deletes all Firestore subcollections owned by the current authenticated user (Google Play Data Safety). */
+    suspend fun deleteAllUserCloudData(): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        return try {
+            val collections = listOf("scan_history", "favorites", "nutrition_submissions")
+            for (col in collections) {
+                val snap = db.collection("users").document(uid).collection(col).get().await()
+                if (!snap.isEmpty) {
+                    snap.documents.chunked(400).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { doc -> batch.delete(doc.reference) }
+                        batch.commit().await()
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
     private fun Double.safeBounded(min: Double, max: Double): Double {
         return if (isFinite()) coerceIn(min, max) else min
     }

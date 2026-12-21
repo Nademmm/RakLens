@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChevronRight
@@ -49,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.NutritionGrade
+import com.example.domain.NutritionGradeCalculator
 import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenDetector
 import com.example.model.AllergenOption
@@ -68,47 +71,92 @@ fun ComparisonSectionHeader(
     productCount: Int,
     viewMode: ComparisonViewMode,
     onChangeViewMode: (ComparisonViewMode) -> Unit,
+    isCompareMode: Boolean = false,
+    selectedCompareCount: Int = 0,
+    onToggleCompareMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
-    Row(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-                text = "Perbandingan Produk ($productCount)",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.inkPrimary
-            )
-            Text(
-                text = "Ketuk kartu untuk sorot di foto, atau buka Detail Gizi",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.inkSecondary
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    text = "Perbandingan Produk ($productCount)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.inkPrimary
+                )
+                Text(
+                    text = if (isCompareMode) {
+                        "Pilih 2 produk untuk dibandingkan berdampingan ($selectedCompareCount/2)"
+                    } else {
+                        "Ketuk kartu untuk sorot di foto, atau buka Detail Gizi"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isCompareMode) colors.cobaltText else colors.inkSecondary
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = colors.surfaceMuted,
+                border = BorderStroke(1.dp, colors.borderHairline)
+            ) {
+                Row(modifier = Modifier.padding(2.dp)) {
+                    ViewToggleButton(
+                        icon = Icons.Filled.GridView,
+                        label = "Kartu",
+                        selected = viewMode == ComparisonViewMode.CARDS,
+                        onClick = { onChangeViewMode(ComparisonViewMode.CARDS) },
+                        testTag = "view_mode_cards"
+                    )
+                    ViewToggleButton(
+                        icon = Icons.Filled.TableRows,
+                        label = "Tabel",
+                        selected = viewMode == ComparisonViewMode.TABLE,
+                        onClick = { onChangeViewMode(ComparisonViewMode.TABLE) },
+                        testTag = "view_mode_table"
+                    )
+                }
+            }
         }
 
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = colors.surfaceMuted,
-            border = BorderStroke(1.dp, colors.borderHairline)
-        ) {
-            Row(modifier = Modifier.padding(2.dp)) {
-                ViewToggleButton(
-                    icon = Icons.Filled.GridView,
-                    label = "Kartu",
-                    selected = viewMode == ComparisonViewMode.CARDS,
-                    onClick = { onChangeViewMode(ComparisonViewMode.CARDS) },
-                    testTag = "view_mode_cards"
-                )
-                ViewToggleButton(
-                    icon = Icons.Filled.TableRows,
-                    label = "Tabel",
-                    selected = viewMode == ComparisonViewMode.TABLE,
-                    onClick = { onChangeViewMode(ComparisonViewMode.TABLE) },
-                    testTag = "view_mode_table"
-                )
+        if (onToggleCompareMode != null && productCount >= 2) {
+            Surface(
+                onClick = onToggleCompareMode,
+                shape = RoundedCornerShape(8.dp),
+                color = if (isCompareMode) colors.cobaltBg else colors.surfaceCard,
+                border = BorderStroke(
+                    1.dp,
+                    if (isCompareMode) colors.cobaltAccent else colors.borderHairline
+                ),
+                modifier = Modifier
+                    .height(44.dp)
+                    .testTag("compare_mode_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                        contentDescription = null,
+                        tint = if (isCompareMode) colors.cobaltText else colors.inkSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (isCompareMode) "Batal Bandingkan ($selectedCompareCount/2)" else "Bandingkan 2 Produk",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isCompareMode) colors.cobaltText else colors.inkPrimary
+                    )
+                }
             }
         }
     }
@@ -238,6 +286,9 @@ fun RankedProductCard(
     avoidedAllergens: Set<AllergenOption> = emptySet(),
     isFavorite: Boolean = false,
     onToggleFavorite: ((RankedProduct) -> Unit)? = null,
+    isCompareMode: Boolean = false,
+    isSelectedForCompare: Boolean = false,
+    priceTrendNote: String? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -245,12 +296,13 @@ fun RankedProductCard(
     val supportsNutrition = item.product.category.supportsNutrition
     val isNutritionGoal = analysis.goal == ShoppingGoal.RENDAH_GULA || analysis.goal == ShoppingGoal.TINGGI_PROTEIN
     val borderColor = when {
+        isSelectedForCompare -> colors.cobaltAccent
         isSelected -> colors.cobaltAccent
         item.isWinnerForGoal -> colors.emeraldAccent
         item.isFakePromo -> colors.redAccent.copy(alpha = 0.6f)
         else -> colors.borderHairline
     }
-    val borderWidth = if (isSelected || item.isWinnerForGoal) 1.5.dp else 1.dp
+    val borderWidth = if (isSelectedForCompare || isSelected || item.isWinnerForGoal) 2.dp else 1.dp
 
     val barProgress = computeRelativeProgress(item, analysis)
     val barColor = when {
@@ -494,6 +546,39 @@ fun RankedProductCard(
                         }
                         NutritionSource.NOT_APPLICABLE -> Unit
                     }
+                }
+                if (supportsNutrition) {
+                    val ggl = NutritionGradeCalculator.evaluate(item.product)
+                    if (ggl.grade in listOf(NutritionGrade.A, NutritionGrade.B, NutritionGrade.C, NutritionGrade.D)) {
+                        val (gglBg, gglFg, gglBorder) = when (ggl.grade) {
+                            NutritionGrade.A -> Triple(colors.emeraldBg, colors.emeraldText, colors.emeraldAccent.copy(alpha = 0.45f))
+                            NutritionGrade.B -> Triple(colors.cobaltBg, colors.cobaltText, colors.cobaltAccent.copy(alpha = 0.4f))
+                            NutritionGrade.C -> Triple(colors.amberBg, colors.amberText, colors.amberAccent.copy(alpha = 0.45f))
+                            else -> Triple(colors.redBg, colors.redText, colors.redAccent.copy(alpha = 0.45f))
+                        }
+                        BadgePill(
+                            text = "GGL ${ggl.grade.code}",
+                            bgColor = gglBg,
+                            textColor = gglFg,
+                            borderColor = gglBorder
+                        )
+                    }
+                }
+                if (isCompareMode) {
+                    BadgePill(
+                        text = if (isSelectedForCompare) "Dipilih Bandingkan" else "Ketuk untuk Bandingkan",
+                        bgColor = if (isSelectedForCompare) colors.cobaltBg else colors.surfaceMuted,
+                        textColor = if (isSelectedForCompare) colors.cobaltText else colors.inkSecondary,
+                        borderColor = if (isSelectedForCompare) colors.cobaltAccent else colors.borderHairline
+                    )
+                }
+                if (!priceTrendNote.isNullOrBlank()) {
+                    BadgePill(
+                        text = priceTrendNote,
+                        bgColor = colors.cobaltBg,
+                        textColor = colors.cobaltText,
+                        borderColor = colors.cobaltAccent.copy(alpha = 0.4f)
+                    )
                 }
                 if (item.product.facingCount > 1) {
                     BadgePill(

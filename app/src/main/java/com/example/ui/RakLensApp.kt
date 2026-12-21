@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
@@ -74,40 +75,62 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ACTION_SHORTCUT_SCAN_BARCODE
+import com.example.ACTION_SHORTCUT_SCAN_SHELF
 import com.example.R
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.ImageUtils
 import com.example.data.ProductCatalogRepository
+import com.example.data.ShareCardRenderer
 import com.example.data.ShelfCloudRepository
+import com.example.data.local.LocalRakLensRepository
+import com.example.data.local.RakLensDatabase
 import com.example.domain.ShelfMathEngine
 import com.example.model.ComparisonViewMode
 import com.example.model.DietPreferences
 import com.example.model.ProductFilter
 import com.example.model.ShelfAnalysisResult
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.BarcodeInputDialog
+import com.example.ui.components.BarcodeLookingDialog
+import com.example.ui.components.BarcodeMessageDialog
 import com.example.ui.components.CaptureHomeView
 import com.example.ui.components.CompactComparisonTable
+import com.example.ui.components.CompareProductsSheet
 import com.example.ui.components.ComparisonSectionHeader
+import com.example.ui.components.DeleteAccountOrDataDialog
 import com.example.ui.components.DietPreferencesSheet
 import com.example.ui.components.EditProductSheet
 import com.example.ui.components.FavoritesTabScreen
 import com.example.ui.components.HeroVerdictCard
 import com.example.ui.components.HistoryTabScreen
+import com.example.ui.components.InAppShelfCameraDialog
+import com.example.ui.components.ManualAddProductSheet
+import com.example.ui.components.OnboardingDialog
+import com.example.ui.components.PriceHistoryAnalyzer
+import com.example.ui.components.PriceHistorySheet
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.ProductDetailSheet
 import com.example.ui.components.ProductFilterBar
 import com.example.ui.components.RankedProductCard
+import com.example.ui.components.SaveWithStoreDialog
 import com.example.ui.components.ScanErrorView
 import com.example.ui.components.SpatialShelfViewer
 import com.example.ui.components.StagedLoadingView
+import com.example.ui.components.SugarDiarySheet
 import com.example.ui.components.TopControlBar
 import com.example.ui.components.filterRankedProducts
 import com.example.ui.theme.RakLensThemeTokens
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.io.File
 
 // Set true when ready to require Google Sign-In before entering the app.
@@ -124,7 +147,12 @@ fun RakLensApp(
     darkTheme: Boolean = false,
     onToggleDarkTheme: (Boolean) -> Unit = {},
     dietPreferences: DietPreferences = DietPreferences(),
-    onUpdateDietPreferences: (DietPreferences) -> Unit = {}
+    onUpdateDietPreferences: (DietPreferences) -> Unit = {},
+    shoppingBudgetIdr: Double = 0.0,
+    onUpdateShoppingBudget: (Double) -> Unit = {},
+    showOnboarding: Boolean = false,
+    onDismissOnboarding: () -> Unit = {},
+    initialShortcutAction: String? = null
 ) {
     val currentUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
@@ -153,6 +181,11 @@ fun RakLensApp(
                 onToggleDarkTheme = onToggleDarkTheme,
                 dietPreferences = dietPreferences,
                 onUpdateDietPreferences = onUpdateDietPreferences,
+                shoppingBudgetIdr = shoppingBudgetIdr,
+                onUpdateShoppingBudget = onUpdateShoppingBudget,
+                showOnboarding = showOnboarding,
+                onDismissOnboarding = onDismissOnboarding,
+                initialShortcutAction = initialShortcutAction,
                 onRequestSignIn = { showOptionalAuth = true }
             )
         }
@@ -166,6 +199,11 @@ private fun RakLensMainShell(
     onToggleDarkTheme: (Boolean) -> Unit,
     dietPreferences: DietPreferences,
     onUpdateDietPreferences: (DietPreferences) -> Unit,
+    shoppingBudgetIdr: Double,
+    onUpdateShoppingBudget: (Double) -> Unit,
+    showOnboarding: Boolean,
+    onDismissOnboarding: () -> Unit,
+    initialShortcutAction: String?,
     onRequestSignIn: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
@@ -175,6 +213,9 @@ private fun RakLensMainShell(
     val sessionKey = user?.uid ?: "guest"
     val cloudRepository = remember(sessionKey, context) { ShelfCloudRepository(context) }
     val catalogRepository = remember(context) { ProductCatalogRepository(context) }
+    val localRepository = remember(context) {
+        LocalRakLensRepository(RakLensDatabase.getInstance(context).dao())
+    }
 
     val scannerViewModel: RakLensViewModel = viewModel(
         key = "scanner_$sessionKey",
@@ -190,7 +231,8 @@ private fun RakLensMainShell(
             initializer {
                 CloudHistoryViewModel(
                     repository = cloudRepository,
-                    currentUserId = user?.uid.orEmpty()
+                    currentUserId = user?.uid.orEmpty(),
+                    localRepository = localRepository
                 )
             }
         }
@@ -200,6 +242,9 @@ private fun RakLensMainShell(
     val historyState by cloudViewModel.historyState.collectAsStateWithLifecycle()
     val favoritesState by cloudViewModel.favoritesState.collectAsStateWithLifecycle()
     val favoriteNames by cloudViewModel.favoriteNames.collectAsStateWithLifecycle()
+    val offlineQueue by cloudViewModel.offlineQueue.collectAsStateWithLifecycle()
+    val todaySugarLogs by cloudViewModel.todaySugarLogs.collectAsStateWithLifecycle()
+    val priceHistory by cloudViewModel.priceHistory.collectAsStateWithLifecycle()
     val isSavingScan by cloudViewModel.isSavingScan.collectAsStateWithLifecycle()
     val savedSignatures by cloudViewModel.savedSignatures.collectAsStateWithLifecycle()
     val actionMessage by cloudViewModel.actionMessage.collectAsStateWithLifecycle()
@@ -207,18 +252,40 @@ private fun RakLensMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(RakLensTab.SCAN) }
     var showDietPrefsSheet by rememberSaveable { mutableStateOf(false) }
+    var showSugarDiarySheet by rememberSaveable { mutableStateOf(false) }
+    var showPriceHistorySheet by rememberSaveable { mutableStateOf(false) }
+    var showPrivacyPolicyDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteAccountDialog by rememberSaveable { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
+    var showInAppCamera by remember { mutableStateOf(false) }
+    var pendingSaveAnalysis by remember { mutableStateOf<ShelfAnalysisResult?>(null) }
+    var shortcutHandled by rememberSaveable { mutableStateOf(false) }
 
-    fun shareAnalysisVerdict(analysis: ShelfAnalysisResult) {
+    fun shareAnalysisVerdict(bitmap: Bitmap?, analysis: ShelfAnalysisResult) {
         val summaryText = ShelfMathEngine.buildShareSummaryText(analysis)
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Hasil Perbandingan RakLens")
-            putExtra(Intent.EXTRA_TEXT, summaryText)
-        }
-        try {
-            context.startActivity(Intent.createChooser(sendIntent, "Bagikan hasil scan RakLens"))
-        } catch (e: ActivityNotFoundException) {
-            scope.launch {
+        scope.launch {
+            val imageUri = if (bitmap != null) {
+                runCatching { ShareCardRenderer.renderAndSaveShareCard(context, bitmap, analysis) }.getOrNull()
+            } else null
+
+            val sendIntent = if (imageUri != null) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "image/jpeg"
+                    putExtra(Intent.EXTRA_STREAM, imageUri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Hasil Perbandingan RakLens")
+                    putExtra(Intent.EXTRA_TEXT, summaryText)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } else {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Hasil Perbandingan RakLens")
+                    putExtra(Intent.EXTRA_TEXT, summaryText)
+                }
+            }
+            try {
+                context.startActivity(Intent.createChooser(sendIntent, "Bagikan hasil scan RakLens"))
+            } catch (e: ActivityNotFoundException) {
                 snackbarHostState.showSnackbar("Tidak ada aplikasi berbagi yang tersedia.")
             }
         }
@@ -396,7 +463,11 @@ private fun RakLensMainShell(
     ) { granted ->
         if (granted) {
             permissionWarning = null
-            launchCameraCapture()
+            if (pendingNutritionProductId != null) {
+                launchCameraCapture()
+            } else {
+                showInAppCamera = true
+            }
         } else {
             pendingNutritionProductId = null
             permissionWarning = rationaleText
@@ -410,7 +481,7 @@ private fun RakLensMainShell(
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (hasPermission) {
-            launchCameraCapture()
+            showInAppCamera = true
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -421,6 +492,39 @@ private fun RakLensMainShell(
         photoPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
+    }
+
+    fun handleScanBarcode() {
+        permissionWarning = null
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(
+                Barcode.FORMAT_EAN_13,
+                Barcode.FORMAT_EAN_8,
+                Barcode.FORMAT_UPC_A,
+                Barcode.FORMAT_UPC_E
+            )
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(context, options)
+            .startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue
+                if (!raw.isNullOrBlank()) {
+                    scannerViewModel.onBarcodeDetected(raw)
+                } else {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Barcode tidak terbaca. Coba arahkan ulang ke kode batang.")
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                Log.w("RakLensApp", "ML Kit Barcode Scanner unavailable/failed: ${e.message}")
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Scanner barcode belum siap (${e.localizedMessage ?: "cek Google Play Services"})."
+                    )
+                }
+            }
     }
 
     fun handleScanNutritionCamera(productId: String) {
@@ -453,15 +557,13 @@ private fun RakLensMainShell(
         }
     }
 
-    fun promptSignInForCloud(featureLabel: String) {
-        scope.launch {
-            val result = snackbarHostState.showSnackbar(
-                message = "Masuk Google dulu untuk $featureLabel ke cloud.",
-                actionLabel = "Masuk",
-                duration = SnackbarDuration.Short
-            )
-            if (result == SnackbarResult.ActionPerformed) {
-                onRequestSignIn()
+    LaunchedEffect(initialShortcutAction, shortcutHandled) {
+        if (!shortcutHandled && !initialShortcutAction.isNullOrBlank()) {
+            shortcutHandled = true
+            if (showOnboarding) onDismissOnboarding()
+            when (initialShortcutAction) {
+                ACTION_SHORTCUT_SCAN_SHELF -> handleOpenCamera()
+                ACTION_SHORTCUT_SCAN_BARCODE -> handleScanBarcode()
             }
         }
     }
@@ -486,7 +588,11 @@ private fun RakLensMainShell(
                 onSignOutClick = {
                     signOut(credentialManager = credentialManager, scope = scope)
                 },
-                onOpenDietPreferences = { showDietPrefsSheet = true }
+                onOpenDietPreferences = { showDietPrefsSheet = true },
+                onOpenSugarDiary = { showSugarDiarySheet = true },
+                onOpenPriceHistory = { showPriceHistorySheet = true },
+                onOpenPrivacyPolicy = { showPrivacyPolicyDialog = true },
+                onOpenDeleteAccountOrData = { showDeleteAccountDialog = true }
             )
         },
         bottomBar = {
@@ -578,7 +684,8 @@ private fun RakLensMainShell(
                         onSignInClick = onRequestSignIn,
                         onDeleteHistory = cloudViewModel::deleteHistory,
                         onRetry = cloudViewModel::retryHistory,
-                        onGoToScan = { selectedTab = RakLensTab.SCAN }
+                        onGoToScan = { selectedTab = RakLensTab.SCAN },
+                        onOpenPriceHistory = { showPriceHistorySheet = true }
                     )
                 }
 
@@ -591,7 +698,10 @@ private fun RakLensMainShell(
                         onDeleteFavorite = cloudViewModel::deleteFavorite,
                         onClearPurchased = cloudViewModel::clearPurchasedFavorites,
                         onRetry = cloudViewModel::retryFavorites,
-                        onGoToScan = { selectedTab = RakLensTab.SCAN }
+                        onGoToScan = { selectedTab = RakLensTab.SCAN },
+                        budgetIdr = shoppingBudgetIdr,
+                        onUpdateBudget = onUpdateShoppingBudget,
+                        onUpdateQuantity = cloudViewModel::updateFavoriteQuantity
                     )
                 }
 
@@ -608,6 +718,26 @@ private fun RakLensMainShell(
                                 CaptureHomeView(
                                     onOpenCamera = ::handleOpenCamera,
                                     onUploadPhoto = ::handleUploadPhoto,
+                                    onScanBarcode = ::handleScanBarcode,
+                                    offlineQueue = offlineQueue,
+                                    onProcessOfflineItem = { queued ->
+                                        val file = File(queued.imageFilePath)
+                                        if (file.exists()) {
+                                            scannerViewModel.analyzeImageUri(
+                                                context = context,
+                                                uri = Uri.fromFile(file),
+                                                onAnalysisSucceeded = {
+                                                    cloudViewModel.removeOfflineQueueItem(queued)
+                                                }
+                                            )
+                                        } else {
+                                            cloudViewModel.removeOfflineQueueItem(queued)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("File foto antrean sudah tidak ditemukan.")
+                                            }
+                                        }
+                                    },
+                                    onRemoveOfflineItem = cloudViewModel::removeOfflineQueueItem,
                                     onSelectSample = { resId ->
                                         permissionWarning = null
                                         scannerViewModel.analyzeSampleDrawable(context, resId)
@@ -657,6 +787,15 @@ private fun RakLensMainShell(
                                     onChooseAnotherPhoto = {
                                         scannerViewModel.resetToCapture()
                                     },
+                                    onSaveToOfflineQueue = screen.previewBitmap?.let { bmp ->
+                                        {
+                                            scope.launch {
+                                                val file = ImageUtils.saveBitmapToOfflineQueueFile(context, bmp)
+                                                cloudViewModel.enqueueOfflinePhoto(file.absolutePath)
+                                                scannerViewModel.resetToCapture()
+                                            }
+                                        }
+                                    },
                                     modifier = Modifier.widthIn(max = 600.dp)
                                 )
                             }
@@ -694,6 +833,14 @@ private fun RakLensMainShell(
                                             duplicateMergedCount = analysis.duplicateMergedCount,
                                             skippedObscuredCount = analysis.skippedObscuredCount,
                                             isAllNonFood = analysis.isAllNonFood,
+                                            photoQualityAdvice = uiState.photoQualityAdvice,
+                                            isRescanningRegion = uiState.isRescanningRegion,
+                                            onRescanRegion = { region ->
+                                                scannerViewModel.rescanMissedRegion(region) { msg ->
+                                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                                }
+                                            },
+                                            onAddManualClick = scannerViewModel::openManualAddSheet,
                                             onSelectProduct = { id ->
                                                 scannerViewModel.selectProduct(id)
                                                 if (uiState.activeFilter != ProductFilter.SEMUA) {
@@ -714,13 +861,9 @@ private fun RakLensMainShell(
                                             isSavingHistory = isSavingScan,
                                             isSavedHistory = isSavedHistory,
                                             onSaveHistoryClick = {
-                                                if (user != null) {
-                                                    cloudViewModel.saveCurrentScan(analysis)
-                                                } else {
-                                                    promptSignInForCloud("menyimpan riwayat")
-                                                }
+                                                pendingSaveAnalysis = analysis
                                             },
-                                            onShareClick = { shareAnalysisVerdict(analysis) }
+                                            onShareClick = { shareAnalysisVerdict(screen.bitmap, analysis) }
                                         )
                                     }
 
@@ -736,7 +879,10 @@ private fun RakLensMainShell(
                                             ComparisonSectionHeader(
                                                 productCount = filteredProducts.size,
                                                 viewMode = uiState.viewMode,
-                                                onChangeViewMode = scannerViewModel::setViewMode
+                                                onChangeViewMode = scannerViewModel::setViewMode,
+                                                isCompareMode = uiState.isCompareMode,
+                                                selectedCompareCount = uiState.compareProductIds.size,
+                                                onToggleCompareMode = scannerViewModel::toggleCompareMode
                                             )
                                         }
 
@@ -754,24 +900,30 @@ private fun RakLensMainShell(
                                                 key = { _, item -> item.product.id }
                                             ) { _, item ->
                                                 val isFav = item.product.name.trim().lowercase() in favoriteNames
+                                                val trendNote = remember(item.product.id, item.product.priceIdr, priceHistory) {
+                                                    PriceHistoryAnalyzer.computeTrendNote(item.product, priceHistory)
+                                                }
                                                 RankedProductCard(
                                                     item = item,
                                                     analysis = analysis,
                                                     isSelected = item.product.id == uiState.selectedProductId,
-                                                    onClick = { scannerViewModel.selectProduct(item.product.id) },
+                                                    onClick = {
+                                                        if (uiState.isCompareMode) {
+                                                            scannerViewModel.toggleCompareProduct(item.product.id)
+                                                        } else {
+                                                            scannerViewModel.selectProduct(item.product.id)
+                                                        }
+                                                    },
                                                     onEditClick = scannerViewModel::openEditor,
                                                     onDetailClick = { product ->
                                                         scannerViewModel.openProductDetail(product.id)
                                                     },
                                                     avoidedAllergens = dietPreferences.avoidedAllergens,
                                                     isFavorite = isFav,
-                                                    onToggleFavorite = { ranked ->
-                                                        if (user != null) {
-                                                            cloudViewModel.toggleFavoriteProduct(ranked)
-                                                        } else {
-                                                            promptSignInForCloud("menyimpan favorit")
-                                                        }
-                                                    }
+                                                    onToggleFavorite = cloudViewModel::toggleFavoriteProduct,
+                                                    isCompareMode = uiState.isCompareMode,
+                                                    isSelectedForCompare = item.product.id in uiState.compareProductIds,
+                                                    priceTrendNote = trendNote
                                                 )
                                             }
                                         } else {
@@ -812,6 +964,14 @@ private fun RakLensMainShell(
                                             duplicateMergedCount = analysis.duplicateMergedCount,
                                             skippedObscuredCount = analysis.skippedObscuredCount,
                                             isAllNonFood = analysis.isAllNonFood,
+                                            photoQualityAdvice = uiState.photoQualityAdvice,
+                                            isRescanningRegion = uiState.isRescanningRegion,
+                                            onRescanRegion = { region ->
+                                                scannerViewModel.rescanMissedRegion(region) { msg ->
+                                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                                }
+                                            },
+                                            onAddManualClick = scannerViewModel::openManualAddSheet,
                                             onSelectProduct = { id ->
                                                 scannerViewModel.selectProduct(id)
                                                 if (uiState.activeFilter != ProductFilter.SEMUA) {
@@ -838,13 +998,9 @@ private fun RakLensMainShell(
                                             isSavingHistory = isSavingScan,
                                             isSavedHistory = isSavedHistory,
                                             onSaveHistoryClick = {
-                                                if (user != null) {
-                                                    cloudViewModel.saveCurrentScan(analysis)
-                                                } else {
-                                                    promptSignInForCloud("menyimpan riwayat")
-                                                }
+                                                pendingSaveAnalysis = analysis
                                             },
-                                            onShareClick = { shareAnalysisVerdict(analysis) }
+                                            onShareClick = { shareAnalysisVerdict(screen.bitmap, analysis) }
                                         )
                                     }
 
@@ -852,7 +1008,10 @@ private fun RakLensMainShell(
                                         ComparisonSectionHeader(
                                             productCount = filteredProducts.size,
                                             viewMode = uiState.viewMode,
-                                            onChangeViewMode = scannerViewModel::setViewMode
+                                            onChangeViewMode = scannerViewModel::setViewMode,
+                                            isCompareMode = uiState.isCompareMode,
+                                            selectedCompareCount = uiState.compareProductIds.size,
+                                            onToggleCompareMode = scannerViewModel::toggleCompareMode
                                         )
                                     }
 
@@ -870,14 +1029,21 @@ private fun RakLensMainShell(
                                             key = { _, item -> item.product.id }
                                         ) { _, item ->
                                             val isFav = item.product.name.trim().lowercase() in favoriteNames
+                                            val trendNote = remember(item.product.id, item.product.priceIdr, priceHistory) {
+                                                PriceHistoryAnalyzer.computeTrendNote(item.product, priceHistory)
+                                            }
                                             RankedProductCard(
                                                 item = item,
                                                 analysis = analysis,
                                                 isSelected = item.product.id == uiState.selectedProductId,
                                                 onClick = {
-                                                    scannerViewModel.selectProduct(item.product.id)
-                                                    scope.launch {
-                                                        listState.animateScrollToItem(0)
+                                                    if (uiState.isCompareMode) {
+                                                        scannerViewModel.toggleCompareProduct(item.product.id)
+                                                    } else {
+                                                        scannerViewModel.selectProduct(item.product.id)
+                                                        scope.launch {
+                                                            listState.animateScrollToItem(0)
+                                                        }
                                                     }
                                                 },
                                                 onEditClick = scannerViewModel::openEditor,
@@ -886,13 +1052,10 @@ private fun RakLensMainShell(
                                                 },
                                                 avoidedAllergens = dietPreferences.avoidedAllergens,
                                                 isFavorite = isFav,
-                                                onToggleFavorite = { ranked ->
-                                                    if (user != null) {
-                                                        cloudViewModel.toggleFavoriteProduct(ranked)
-                                                    } else {
-                                                        promptSignInForCloud("menyimpan favorit")
-                                                    }
-                                                }
+                                                onToggleFavorite = cloudViewModel::toggleFavoriteProduct,
+                                                isCompareMode = uiState.isCompareMode,
+                                                isSelectedForCompare = item.product.id in uiState.compareProductIds,
+                                                priceTrendNote = trendNote
                                             )
                                         }
                                     } else {
@@ -962,16 +1125,31 @@ private fun RakLensMainShell(
             dietPreferences = dietPreferences,
             onDismiss = scannerViewModel::dismissProductDetail,
             onEditClick = scannerViewModel::openEditor,
-            onToggleFavorite = { ranked ->
-                if (user != null) {
-                    cloudViewModel.toggleFavoriteProduct(ranked)
-                } else {
-                    promptSignInForCloud("menyimpan favorit")
-                }
-            },
+            onToggleFavorite = cloudViewModel::toggleFavoriteProduct,
             onScanNutritionCamera = ::handleScanNutritionCamera,
-            onScanNutritionGallery = ::handleScanNutritionGallery
+            onScanNutritionGallery = ::handleScanNutritionGallery,
+            onLogConsumed = { p ->
+                cloudViewModel.logConsumedItem(
+                    productName = p.name,
+                    sugarG = p.sugarGPerPack,
+                    proteinG = p.proteinGPerPack,
+                    caloriesKcal = p.caloriesKcalPerPack
+                )
+            }
         )
+    }
+
+    if (uiState.compareProductIds.size == 2 && successScreen != null) {
+        val leftItem = successScreen.analysis.rankedProducts.firstOrNull { it.product.id == uiState.compareProductIds[0] }
+        val rightItem = successScreen.analysis.rankedProducts.firstOrNull { it.product.id == uiState.compareProductIds[1] }
+        if (leftItem != null && rightItem != null) {
+            CompareProductsSheet(
+                left = leftItem,
+                right = rightItem,
+                dietPreferences = dietPreferences,
+                onDismiss = scannerViewModel::clearCompareSelection
+            )
+        }
     }
 
     if (showDietPrefsSheet) {
@@ -985,6 +1163,160 @@ private fun RakLensMainShell(
                     snackbarHostState.showSnackbar("Preferensi gizi & alergen tersimpan.")
                 }
             }
+        )
+    }
+
+    if (showSugarDiarySheet) {
+        SugarDiarySheet(
+            logs = todaySugarLogs,
+            dailyLimitG = dietPreferences.dailySugarLimitG,
+            onDeleteLog = cloudViewModel::deleteSugarLog,
+            onDismiss = { showSugarDiarySheet = false }
+        )
+    }
+
+    if (showPriceHistorySheet) {
+        PriceHistorySheet(
+            rows = priceHistory,
+            onDeleteRow = cloudViewModel::deletePriceHistory,
+            onDismiss = { showPriceHistorySheet = false }
+        )
+    }
+
+    if (showPrivacyPolicyDialog) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyPolicyDialog = false })
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountOrDataDialog(
+            isSignedIn = user != null,
+            isDeleting = isDeletingAccount,
+            onDismiss = { showDeleteAccountDialog = false },
+            onConfirm = {
+                scope.launch {
+                    isDeletingAccount = true
+                    try {
+                        cloudViewModel.clearAllLocalData()
+                        onUpdateDietPreferences(DietPreferences())
+                        onUpdateShoppingBudget(0.0)
+                        if (user != null) {
+                            cloudRepository.deleteAllUserCloudData()
+                            val deleteAuthResult = runCatching { user.delete().await() }
+                            signOut(credentialManager = credentialManager, scope = scope)
+                            showDeleteAccountDialog = false
+                            if (deleteAuthResult.isFailure) {
+                                snackbarHostState.showSnackbar(
+                                    "Data cloud & lokal dihapus. Untuk hapus akun Google Auth, masuk ulang lalu ulangi."
+                                )
+                            } else {
+                                snackbarHostState.showSnackbar("Akun dan seluruh data berhasil dihapus.")
+                            }
+                        } else {
+                            showDeleteAccountDialog = false
+                        }
+                    } finally {
+                        isDeletingAccount = false
+                    }
+                }
+            }
+        )
+    }
+
+    val saveTarget = pendingSaveAnalysis
+    if (saveTarget != null) {
+        SaveWithStoreDialog(
+            onDismiss = { pendingSaveAnalysis = null },
+            onConfirm = { storeName ->
+                pendingSaveAnalysis = null
+                cloudViewModel.saveCurrentScan(saveTarget, storeName)
+            }
+        )
+    }
+
+    if (showInAppCamera) {
+        InAppShelfCameraDialog(
+            onImageCaptured = { uri ->
+                showInAppCamera = false
+                dispatchCapturedImage(uri)
+            },
+            onFallbackSystemCamera = {
+                showInAppCamera = false
+                launchCameraCapture()
+            },
+            onDismiss = { showInAppCamera = false }
+        )
+    }
+
+    if (showOnboarding) {
+        OnboardingDialog(onFinish = onDismissOnboarding)
+    }
+
+    if (uiState.showManualAddSheet) {
+        ManualAddProductSheet(
+            onDismiss = scannerViewModel::dismissManualAddSheet,
+            onAdd = { name, price, net, unit, category ->
+                scannerViewModel.addManualProduct(
+                    name = name,
+                    priceIdr = price,
+                    netValue = net,
+                    unit = unit,
+                    category = category
+                ) { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+            }
+        )
+    }
+
+    when (val barcodeState = uiState.barcode) {
+        BarcodeUiState.Idle -> Unit
+        is BarcodeUiState.Looking -> BarcodeLookingDialog(
+            code = barcodeState.code,
+            onDismiss = scannerViewModel::dismissBarcodeFlow
+        )
+        is BarcodeUiState.NeedsInput -> BarcodeInputDialog(
+            draft = barcodeState.draft,
+            onConfirm = scannerViewModel::confirmBarcodeProduct,
+            onDismiss = scannerViewModel::dismissBarcodeFlow
+        )
+        is BarcodeUiState.Message -> BarcodeMessageDialog(
+            title = barcodeState.title,
+            body = barcodeState.body,
+            onDismiss = scannerViewModel::dismissBarcodeFlow
+        )
+    }
+
+    val standaloneBarcode = uiState.barcodeResult
+    if (standaloneBarcode != null) {
+        val isFav = standaloneBarcode.item.product.name.trim().lowercase() in favoriteNames
+        ProductDetailSheet(
+            item = standaloneBarcode.item,
+            analysis = standaloneBarcode.analysis,
+            isFavorite = isFav,
+            isScanningNutritionLabel = false,
+            nutritionScanError = null,
+            dietPreferences = dietPreferences,
+            onDismiss = scannerViewModel::dismissBarcodeResult,
+            onEditClick = {},
+            onToggleFavorite = cloudViewModel::toggleFavoriteProduct,
+            onScanNutritionCamera = {},
+            onScanNutritionGallery = {},
+            isStandalone = true,
+            onLogConsumed = { p ->
+                cloudViewModel.logConsumedItem(
+                    productName = p.name,
+                    sugarG = p.sugarGPerPack,
+                    proteinG = p.proteinGPerPack,
+                    caloriesKcal = p.caloriesKcalPerPack
+                )
+            },
+            onAddToShelf = if (successScreen != null) {
+                {
+                    scannerViewModel.addBarcodeResultToActiveShelf { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                }
+            } else null
         )
     }
 }

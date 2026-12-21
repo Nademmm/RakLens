@@ -3,6 +3,10 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ShelfCloudRepository
+import com.example.data.local.DailySugarLogRow
+import com.example.data.local.LocalRakLensRepository
+import com.example.data.local.OfflineScanQueueRow
+import com.example.data.local.PriceHistoryRow
 import com.example.data.mapFriendlyFirestoreMessage
 import com.example.model.FavoriteProductEntity
 import com.example.model.RankedProduct
@@ -16,7 +20,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -32,69 +38,123 @@ sealed interface CloudUiState<out T> {
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudHistoryViewModel(
     private val repository: ShelfCloudRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val localRepository: LocalRakLensRepository? = null
 ) : ViewModel() {
 
+    private val isSignedIn: Boolean = currentUserId.isNotBlank()
     private val historyRetryTrigger = MutableStateFlow(0)
     private val favoritesRetryTrigger = MutableStateFlow(0)
     private val pendingFavoriteKeys = mutableSetOf<String>()
+    private val localQuantityOverrides = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     val historyState: StateFlow<CloudUiState<List<ScanHistoryEntity>>> =
         historyRetryTrigger
             .flatMapLatest {
-                repository.observeScanHistory(currentUserId)
-                    .map<List<ScanHistoryEntity>, CloudUiState<List<ScanHistoryEntity>>> {
-                        CloudUiState.Success(it)
-                    }
-                    .onStart { emit(CloudUiState.Loading) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        emit(
-                            CloudUiState.Error(
-                                mapFriendlyFirestoreMessage(
-                                    error = firestoreError ?: error,
-                                    fallback = "Gagal memuat riwayat scan dari cloud."
+                if (isSignedIn) {
+                    repository.observeScanHistory(currentUserId)
+                        .map<List<ScanHistoryEntity>, CloudUiState<List<ScanHistoryEntity>>> {
+                            CloudUiState.Success(it)
+                        }
+                        .onStart { emit(CloudUiState.Loading) }
+                        .catch { error ->
+                            val firestoreError = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (firestoreError == null && error is CancellationException) throw error
+                            emit(
+                                CloudUiState.Error(
+                                    mapFriendlyFirestoreMessage(
+                                        error = firestoreError ?: error,
+                                        fallback = "Gagal memuat riwayat scan dari cloud."
+                                    )
                                 )
                             )
-                        )
-                    }
+                        }
+                } else if (localRepository != null) {
+                    localRepository.observeScanHistory()
+                        .map<List<ScanHistoryEntity>, CloudUiState<List<ScanHistoryEntity>>> {
+                            CloudUiState.Success(it)
+                        }
+                        .catch { emit(CloudUiState.Success(emptyList())) }
+                } else {
+                    flowOf(CloudUiState.Success(emptyList()))
+                }
             }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = CloudUiState.Loading
+                initialValue = if (isSignedIn) CloudUiState.Loading else CloudUiState.Success(emptyList())
             )
 
     val favoritesState: StateFlow<CloudUiState<List<FavoriteProductEntity>>> =
         favoritesRetryTrigger
             .flatMapLatest {
-                repository.observeFavorites(currentUserId)
-                    .map<List<FavoriteProductEntity>, CloudUiState<List<FavoriteProductEntity>>> {
-                        CloudUiState.Success(it)
+                if (isSignedIn) {
+                    combine(
+                        repository.observeFavorites(currentUserId),
+                        localQuantityOverrides
+                    ) { list, qtyMap ->
+                        CloudUiState.Success(
+                            list.map { fav ->
+                                val overrideQty = qtyMap[fav.id]
+                                if (overrideQty != null) fav.copy(quantity = overrideQty) else fav
+                            }
+                        ) as CloudUiState<List<FavoriteProductEntity>>
                     }
-                    .onStart { emit(CloudUiState.Loading) }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        emit(
-                            CloudUiState.Error(
-                                mapFriendlyFirestoreMessage(
-                                    error = firestoreError ?: error,
-                                    fallback = "Gagal memuat daftar favorit dari cloud."
+                        .onStart { emit(CloudUiState.Loading) }
+                        .catch { error ->
+                            val firestoreError = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (firestoreError == null && error is CancellationException) throw error
+                            emit(
+                                CloudUiState.Error(
+                                    mapFriendlyFirestoreMessage(
+                                        error = firestoreError ?: error,
+                                        fallback = "Gagal memuat daftar favorit dari cloud."
+                                    )
                                 )
                             )
-                        )
-                    }
+                        }
+                } else if (localRepository != null) {
+                    localRepository.observeFavorites()
+                        .map<List<FavoriteProductEntity>, CloudUiState<List<FavoriteProductEntity>>> {
+                            CloudUiState.Success(it)
+                        }
+                        .catch { emit(CloudUiState.Success(emptyList())) }
+                } else {
+                    flowOf(CloudUiState.Success(emptyList()))
+                }
             }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = CloudUiState.Loading
+                initialValue = if (isSignedIn) CloudUiState.Loading else CloudUiState.Success(emptyList())
+            )
+
+    val offlineQueue: StateFlow<List<OfflineScanQueueRow>> =
+        (localRepository?.observeOfflineQueue() ?: flowOf(emptyList()))
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val todaySugarLogs: StateFlow<List<DailySugarLogRow>> =
+        (localRepository?.observeTodaySugar() ?: flowOf(emptyList()))
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
+            )
+
+    val priceHistory: StateFlow<List<PriceHistoryRow>> =
+        (localRepository?.observeAllPriceHistory() ?: flowOf(emptyList()))
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList()
             )
 
     val favoriteNames: StateFlow<Set<String>> = favoritesState
@@ -135,26 +195,55 @@ class CloudHistoryViewModel(
         return "${analysis.goal.name}|$ids"
     }
 
-    fun saveCurrentScan(analysis: ShelfAnalysisResult) {
+    fun saveCurrentScan(analysis: ShelfAnalysisResult, storeName: String = "") {
         val signature = buildScanSignature(analysis)
         if (_isSavingScan.value || signature in _savedSignatures.value) return
 
         viewModelScope.launch {
             _isSavingScan.value = true
-            val result = repository.saveScanHistory(analysis)
-            _isSavingScan.value = false
-            result.fold(
-                onSuccess = {
-                    _savedSignatures.value = _savedSignatures.value + signature
-                    _actionMessage.value = "Hasil scan berhasil disimpan ke Riwayat Cloud."
-                },
-                onFailure = { error ->
-                    _actionMessage.value = mapFriendlyFirestoreMessage(
-                        error = error,
-                        fallback = "Gagal menyimpan riwayat scan. Periksa koneksi internet."
-                    )
-                }
-            )
+            // Always record verified prices into local Price History tracker
+            localRepository?.recordVerifiedPrices(analysis.rankedProducts, storeName)
+
+            if (isSignedIn) {
+                val result = repository.saveScanHistory(analysis)
+                _isSavingScan.value = false
+                result.fold(
+                    onSuccess = {
+                        _savedSignatures.value = _savedSignatures.value + signature
+                        _actionMessage.value = "Hasil scan berhasil disimpan ke Riwayat Cloud."
+                    },
+                    onFailure = { error ->
+                        _actionMessage.value = mapFriendlyFirestoreMessage(
+                            error = error,
+                            fallback = "Gagal menyimpan riwayat scan. Periksa koneksi internet."
+                        )
+                    }
+                )
+            } else if (localRepository != null) {
+                runCatching { localRepository.saveScanHistory(analysis, storeName) }
+                    .onSuccess {
+                        _savedSignatures.value = _savedSignatures.value + signature
+                        _actionMessage.value = "Hasil scan tersimpan lokal di HP (Mode Tamu)."
+                    }
+                    .onFailure {
+                        _actionMessage.value = "Gagal menyimpan riwayat lokal."
+                    }
+                _isSavingScan.value = false
+            } else {
+                _isSavingScan.value = false
+            }
+        }
+    }
+
+    fun recordVerifiedPricesOnly(analysis: ShelfAnalysisResult, storeName: String) {
+        val local = localRepository ?: return
+        viewModelScope.launch {
+            val count = local.recordVerifiedPrices(analysis.rankedProducts, storeName)
+            if (count > 0) {
+                _actionMessage.value = "$count harga terverifikasi dicatat untuk \"${storeName.ifBlank { "Toko" }}\"."
+            } else {
+                _actionMessage.value = "Belum ada harga tag rak terverifikasi pada scan ini (edit harga dulu agar tercatat)."
+            }
         }
     }
 
@@ -169,35 +258,45 @@ class CloudHistoryViewModel(
 
         viewModelScope.launch {
             try {
-                if (existing != null) {
-                    val result = repository.deleteFavorite(existing.id)
-                    result.fold(
-                        onSuccess = {
-                            _actionMessage.value = "${item.product.name} dihapus dari Favorit."
-                        },
-                        onFailure = { error ->
-                            _actionMessage.value = mapFriendlyFirestoreMessage(
-                                error = error,
-                                fallback = "Gagal menghapus produk dari Favorit."
-                            )
-                        }
-                    )
-                } else {
-                    val result = repository.addFavorite(
-                        item = item,
-                        note = item.product.shortInsight
-                    )
-                    result.fold(
-                        onSuccess = {
-                            _actionMessage.value = "${item.product.name} ditambahkan ke Favorit."
-                        },
-                        onFailure = { error ->
-                            _actionMessage.value = mapFriendlyFirestoreMessage(
-                                error = error,
-                                fallback = "Gagal menambahkan produk ke Favorit."
-                            )
-                        }
-                    )
+                if (isSignedIn) {
+                    if (existing != null) {
+                        val result = repository.deleteFavorite(existing.id)
+                        result.fold(
+                            onSuccess = {
+                                _actionMessage.value = "${item.product.name} dihapus dari Favorit."
+                            },
+                            onFailure = { error ->
+                                _actionMessage.value = mapFriendlyFirestoreMessage(
+                                    error = error,
+                                    fallback = "Gagal menghapus produk dari Favorit."
+                                )
+                            }
+                        )
+                    } else {
+                        val result = repository.addFavorite(
+                            item = item,
+                            note = item.product.shortInsight
+                        )
+                        result.fold(
+                            onSuccess = {
+                                _actionMessage.value = "${item.product.name} ditambahkan ke Favorit."
+                            },
+                            onFailure = { error ->
+                                _actionMessage.value = mapFriendlyFirestoreMessage(
+                                    error = error,
+                                    fallback = "Gagal menambahkan produk ke Favorit."
+                                )
+                            }
+                        )
+                    }
+                } else if (localRepository != null) {
+                    if (existing != null) {
+                        localRepository.deleteFavorite(existing.id)
+                        _actionMessage.value = "${item.product.name} dihapus dari daftar belanja lokal."
+                    } else {
+                        localRepository.addFavorite(item = item, note = item.product.shortInsight)
+                        _actionMessage.value = "${item.product.name} disimpan ke daftar belanja lokal."
+                    }
                 }
             } finally {
                 pendingFavoriteKeys.remove(normalized)
@@ -207,12 +306,27 @@ class CloudHistoryViewModel(
 
     fun toggleFavoritePurchased(favoriteId: String, purchased: Boolean) {
         viewModelScope.launch {
-            val result = repository.toggleFavoritePurchased(favoriteId, purchased)
-            result.onFailure { error ->
-                _actionMessage.value = mapFriendlyFirestoreMessage(
-                    error = error,
-                    fallback = "Gagal memperbarui status belanja."
-                )
+            if (isSignedIn) {
+                val result = repository.toggleFavoritePurchased(favoriteId, purchased)
+                result.onFailure { error ->
+                    _actionMessage.value = mapFriendlyFirestoreMessage(
+                        error = error,
+                        fallback = "Gagal memperbarui status belanja."
+                    )
+                }
+            } else {
+                localRepository?.toggleFavoritePurchased(favoriteId, purchased)
+            }
+        }
+    }
+
+    fun updateFavoriteQuantity(favoriteId: String, newQuantity: Int) {
+        val safeQty = newQuantity.coerceIn(1, 99)
+        viewModelScope.launch {
+            if (isSignedIn) {
+                localQuantityOverrides.update { it + (favoriteId to safeQty) }
+            } else {
+                localRepository?.updateFavoriteQuantity(favoriteId, safeQty)
             }
         }
     }
@@ -226,52 +340,117 @@ class CloudHistoryViewModel(
         if (purchasedIds.isEmpty()) return
 
         viewModelScope.launch {
-            val result = repository.deleteFavorites(purchasedIds)
-            result.fold(
-                onSuccess = {
-                    _actionMessage.value = "${purchasedIds.size} item yang sudah dibeli dihapus."
-                },
-                onFailure = { error ->
-                    _actionMessage.value = mapFriendlyFirestoreMessage(
-                        error = error,
-                        fallback = "Gagal membersihkan item yang sudah dibeli."
-                    )
-                }
-            )
+            if (isSignedIn) {
+                val result = repository.deleteFavorites(purchasedIds)
+                result.fold(
+                    onSuccess = {
+                        _actionMessage.value = "${purchasedIds.size} item yang sudah dibeli dihapus."
+                    },
+                    onFailure = { error ->
+                        _actionMessage.value = mapFriendlyFirestoreMessage(
+                            error = error,
+                            fallback = "Gagal membersihkan item yang sudah dibeli."
+                        )
+                    }
+                )
+            } else {
+                localRepository?.clearPurchasedFavorites()
+                _actionMessage.value = "${purchasedIds.size} item yang sudah dibeli dihapus."
+            }
         }
     }
 
     fun deleteHistory(scanId: String) {
         viewModelScope.launch {
-            val result = repository.deleteScanHistory(scanId)
-            result.fold(
-                onSuccess = {
-                    _actionMessage.value = "Riwayat scan dihapus."
-                },
-                onFailure = { error ->
-                    _actionMessage.value = mapFriendlyFirestoreMessage(
-                        error = error,
-                        fallback = "Gagal menghapus riwayat scan."
-                    )
-                }
-            )
+            if (isSignedIn) {
+                val result = repository.deleteScanHistory(scanId)
+                result.fold(
+                    onSuccess = {
+                        _actionMessage.value = "Riwayat scan dihapus."
+                    },
+                    onFailure = { error ->
+                        _actionMessage.value = mapFriendlyFirestoreMessage(
+                            error = error,
+                            fallback = "Gagal menghapus riwayat scan."
+                        )
+                    }
+                )
+            } else {
+                localRepository?.deleteScanHistory(scanId)
+                _actionMessage.value = "Riwayat scan lokal dihapus."
+            }
         }
     }
 
     fun deleteFavorite(favoriteId: String) {
         viewModelScope.launch {
-            val result = repository.deleteFavorite(favoriteId)
-            result.fold(
-                onSuccess = {
-                    _actionMessage.value = "Produk dihapus dari daftar Favorit."
-                },
-                onFailure = { error ->
-                    _actionMessage.value = mapFriendlyFirestoreMessage(
-                        error = error,
-                        fallback = "Gagal menghapus item Favorit."
-                    )
-                }
-            )
+            if (isSignedIn) {
+                val result = repository.deleteFavorite(favoriteId)
+                result.fold(
+                    onSuccess = {
+                        _actionMessage.value = "Produk dihapus dari daftar Favorit."
+                    },
+                    onFailure = { error ->
+                        _actionMessage.value = mapFriendlyFirestoreMessage(
+                            error = error,
+                            fallback = "Gagal menghapus item Favorit."
+                        )
+                    }
+                )
+            } else {
+                localRepository?.deleteFavorite(favoriteId)
+                _actionMessage.value = "Produk dihapus dari daftar belanja lokal."
+            }
+        }
+    }
+
+    // === Offline Queue Actions ===
+    fun enqueueOfflinePhoto(imageFilePath: String, storeName: String = "") {
+        val local = localRepository ?: return
+        viewModelScope.launch {
+            local.enqueueOfflinePhoto(imageFilePath, storeName)
+            _actionMessage.value = "Foto disimpan ke Antrean Offline. Kamu bisa proses ulang saat sinyal stabil."
+        }
+    }
+
+    fun removeOfflineQueueItem(item: OfflineScanQueueRow) {
+        val local = localRepository ?: return
+        viewModelScope.launch {
+            local.removeOfflineQueueItem(item)
+        }
+    }
+
+    // === Daily Sugar Diary Actions ===
+    fun logConsumedItem(productName: String, sugarG: Double, proteinG: Double, caloriesKcal: Double) {
+        val local = localRepository ?: return
+        viewModelScope.launch {
+            local.logConsumedProduct(productName, sugarG, proteinG, caloriesKcal)
+            _actionMessage.value = "Dicatat ke Diary Gula Hari Ini (+${sugarG.toInt()}g gula)."
+        }
+    }
+
+    fun deleteSugarLog(id: String) {
+        val local = localRepository ?: return
+        viewModelScope.launch {
+            local.deleteSugarLog(id)
+        }
+    }
+
+    fun deletePriceHistory(id: String) {
+        val local = localRepository ?: return
+        viewModelScope.launch {
+            local.deletePriceHistory(id)
+            _actionMessage.value = "Catatan harga dihapus."
+        }
+    }
+
+    fun clearAllLocalData() {
+        val local = localRepository ?: return
+        viewModelScope.launch {
+            local.clearAllScanHistory()
+            local.clearAllFavorites()
+            local.clearDailySugar()
+            _actionMessage.value = "Seluruh data lokal di perangkat telah dibersihkan."
         }
     }
 

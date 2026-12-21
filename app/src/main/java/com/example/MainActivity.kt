@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,6 +20,11 @@ private const val THEME_PREFS = "raklens_prefs"
 private const val KEY_DARK_MODE = "dark_mode_enabled"
 private const val KEY_DAILY_SUGAR_LIMIT = "daily_sugar_limit_g"
 private const val KEY_AVOIDED_ALLERGENS = "avoided_allergens"
+private const val KEY_SHOPPING_BUDGET = "shopping_budget_idr"
+private const val KEY_ONBOARDING_SEEN = "onboarding_seen_v1"
+
+const val ACTION_SHORTCUT_SCAN_SHELF = "com.aistudio.raklens.ACTION_SCAN_SHELF"
+const val ACTION_SHORTCUT_SCAN_BARCODE = "com.aistudio.raklens.ACTION_SCAN_BARCODE"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,10 +42,18 @@ class MainActivity : ComponentActivity() {
             dailySugarLimitG = initialSugarLimit,
             avoidedAllergens = AllergenOption.entries.filter { it.id in initialAllergenIds }.toSet()
         )
+        val initialBudget = prefs.getFloat(KEY_SHOPPING_BUDGET, 0f).toDouble()
+        val initialShowOnboarding = !prefs.getBoolean(KEY_ONBOARDING_SEEN, false)
+        val launchShortcutAction = intent?.action?.takeIf {
+            it == ACTION_SHORTCUT_SCAN_SHELF || it == ACTION_SHORTCUT_SCAN_BARCODE
+        }
 
         setContent {
             var darkTheme by remember { mutableStateOf(initialDark) }
             var dietPreferences by remember { mutableStateOf(initialDietPrefs) }
+            var shoppingBudgetIdr by remember { mutableDoubleStateOf(initialBudget) }
+            var showOnboarding by remember { mutableStateOf(initialShowOnboarding) }
+
             RakLensTheme(darkTheme = darkTheme) {
                 RakLensApp(
                     darkTheme = darkTheme,
@@ -57,7 +71,19 @@ class MainActivity : ComponentActivity() {
                                 updated.avoidedAllergens.map { it.id }.toSet()
                             )
                             .apply()
-                    }
+                    },
+                    shoppingBudgetIdr = shoppingBudgetIdr,
+                    onUpdateShoppingBudget = { budget ->
+                        val safe = budget.coerceAtLeast(0.0)
+                        shoppingBudgetIdr = safe
+                        prefs.edit().putFloat(KEY_SHOPPING_BUDGET, safe.toFloat()).apply()
+                    },
+                    showOnboarding = showOnboarding,
+                    onDismissOnboarding = {
+                        showOnboarding = false
+                        prefs.edit().putBoolean(KEY_ONBOARDING_SEEN, true).apply()
+                    },
+                    initialShortcutAction = launchShortcutAction
                 )
             }
         }

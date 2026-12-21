@@ -28,16 +28,19 @@ RakLens mengakses Gemini melalui **Firebase AI Logic SDK** (`Firebase.ai.generat
 
 | Tugas | Tier | Model | `ThinkingLevel` | `maxOutputTokens` | Timeout |
 |---|---|---|---|---|---|
-| Scan Rak (`analyzeShelfImage`) | Primary | `gemini-4-hydrogen` | `LOW` | `8192` | `30.000 ms` (`RequestOptions 38s`) |
-| Scan Rak (`analyzeShelfImage`) | Fallback | `gemini-3.5-flash-lite` | `MEDIUM` | `8192` | `22.000 ms` (`RequestOptions 28s`) |
-| OCR Label Gizi (`analyzeNutritionLabelImage`) | Primary | `gemini-4-hydrogen` | `LOW` (`temp 0.0f`) | `2048` | `30.000 ms` |
-| OCR Label Gizi (`analyzeNutritionLabelImage`) | Fallback | `gemini-3.5-flash-lite` | `LOW` (`temp 0.0f`) | `2048` | `22.000 ms` |
+| Scan Rak (`analyzeShelfImage`) | Primary (#0) | `gemini-helium` | `LOW` | `8192` | `30.000 ms` (`RequestOptions 36s`) |
+| Scan Rak (`analyzeShelfImage`) | Fallback #1 | `gemini-4-hydrogen` | `LOW` | `8192` | `30.000 ms` (`RequestOptions 36s`) |
+| Scan Rak (`analyzeShelfImage`) | Fallback #2 | `gemini-3.5-flash-lite` | `MEDIUM` | `8192` | `22.000 ms` (`RequestOptions 28s`) |
+| OCR Label Gizi (`analyzeNutritionLabelImage`) | Primary (#0) | `gemini-helium` | `LOW` (`temp 0.0f`) | `2048` | `30.000 ms` |
+| OCR Label Gizi (`analyzeNutritionLabelImage`) | Fallback #1 | `gemini-4-hydrogen` | `LOW` (`temp 0.0f`) | `2048` | `30.000 ms` |
+| OCR Label Gizi (`analyzeNutritionLabelImage`) | Fallback #2 | `gemini-3.5-flash-lite` | `LOW` (`temp 0.0f`) | `2048` | `22.000 ms` |
 
 - Pemindaian rak memakai `model.generateContent(inputContent)` (single-shot JSON) disertai *coroutine stage ticker* agar tidak macet oleh buffering socket SSE.
 - **Cache Fingerprint Foto (LRU `12` entri)**: `computeBitmapFingerprint(bitmap)` menghitung digest SHA-256 dari dimensi + sampling piksel 24x24. Foto yang sama dalam sesi berjalan langsung dikembalikan dari memori tanpa memotong kuota harian API.
-- **Retry Overload + Failover Cerdas (`executeShelfScanWithFallback`)**:
-  - Timeout (`TimeoutCancellationException` setelah 30s) atau `429` (`isQuotaLimitFailure`) pada Primary langsung beralih ke Fallback (`gemini-3.5-flash-lite` `ThinkingLevel.MEDIUM`) tanpa memboroskan kuota.
-  - Error server/jaringan non-quota (`ServerException: overloaded`, `500`/`502`/`503`/`504`, `IOException`, `JSONException`) pada Primary mendapat **1x retry Primary** setelah `900ms` sebelum jatuh ke Fallback.
+- **Retry Overload + Failover 3 Lapis (`executeShelfScanWithFallback`)**:
+  - Urutan model: **`gemini-helium`** -> **`gemini-4-hydrogen`** -> **`gemini-3.5-flash-lite`** (`ThinkingLevel.MEDIUM`).
+  - Timeout (`TimeoutCancellationException`), kuota `429` (`isQuotaLimitFailure`), atau model `404` (`isModelUnavailableFailure`) langsung berpindah ke tier berikutnya tanpa membuang kuota.
+  - Error server/jaringan non-quota (`ServerException: overloaded`, `500`/`502`/`503`/`504`, `IOException`, `JSONException`) pada Helium/Hydrogen mendapat **1x retry** (`1,6 detik`), dan pada Flash Lite mendapat **2x retry** (`2,5 detik`, `3,5 detik`).
   - Error otentikasi/App Check (`400`, `401`, `403`, `"app check"`) **tidak di-retry** dan langsung dilaporkan.
 - **Low-Recall Rescue Sweep (`shouldTriggerLowRecallRescue` & `mergeRescueProducts`)**: Jika model fallback hanya mendeteksi `<= 4` produk, atau Primary mendeteksi `<= 3` produk disertai `skipped_obscured_count >= 2`, sistem menjalankan 1x sapuan ulang (`RESCUE_TIMEOUT_MS = 18.000 ms`) yang menargetkan area/merek di luar kotak yang sudah ditemukan lalu menggabungkannya melalui `ShelfProductPostProcessor`.
 - **Recovery JSON Terpotong (`repairTruncatedShelfJson`)**: Jika respons JSON rak padat terpotong di tengah objek terakhir, parser memotong ke objek produk lengkap terakhir dan menutup array `"products"` secara valid.

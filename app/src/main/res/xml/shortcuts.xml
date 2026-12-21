@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan_shelf"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_scan_shelf"
+        android:shortcutLongLabel="@string/shortcut_scan_shelf_long">
+        <intent
+            android:action="com.aistudio.raklens.ACTION_SCAN_SHELF"
+            android:targetPackage="com.aistudio.raklens.xqvmkp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan_barcode"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_scan_barcode"
+        android:shortcutLongLabel="@string/shortcut_scan_barcode_long">
+        <intent
+            android:action="com.aistudio.raklens.ACTION_SCAN_BARCODE"
+            android:targetPackage="com.aistudio.raklens.xqvmkp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

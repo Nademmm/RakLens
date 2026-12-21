@@ -11,4 +11,8 @@
     <string name="view_cards">Kartu</string>
     <string name="view_table">Tabel</string>
     <string name="camera_permission_rationale">Izin kamera dibutuhkan untuk memotret rak produk secara langsung. Kamu juga tetap bisa memilih foto lewat tombol Upload Foto.</string>
+    <string name="shortcut_scan_shelf">Scan Rak</string>
+    <string name="shortcut_scan_shelf_long">Buka Kamera Scan Rak</string>
+    <string name="shortcut_scan_barcode">Scan Barcode</string>
+    <string name="shortcut_scan_barcode_long">Scan Barcode Kemasan Instan</string>
 </resources>

@@ -295,5 +295,7 @@ class ShelfScannerRepositoryParseTest {
         assertTrue(repository.isQuotaLimitFailure(RuntimeException("HTTP 429 RESOURCE_EXHAUSTED quota")))
         assertFalse(repository.isQuotaLimitFailure(RuntimeException("Gemini Developer API is overloaded. Please try again later.")))
         assertTrue(repository.isTransientAiFailure(RuntimeException("Gemini Developer API is overloaded. Please try again later.")))
+        assertTrue(repository.isModelUnavailableFailure(RuntimeException("HTTP 404 Model gemini-helium not found")))
+        assertFalse(repository.isModelUnavailableFailure(RuntimeException("Gemini Developer API is overloaded.")))
     }
 }

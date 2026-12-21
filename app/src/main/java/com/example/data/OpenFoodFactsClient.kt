@@ -97,6 +97,133 @@ class OpenFoodFactsClient(
         }
     }
 
+    data class BarcodeProductInfo(
+        val barcode: String,
+        val brand: String,
+        val name: String,
+        val netValue: Double?,
+        val netUnit: NetUnit?,
+        val nutrition: OffLookupResult?
+    )
+
+    sealed interface BarcodeOutcome {
+        data class Found(val info: BarcodeProductInfo) : BarcodeOutcome
+        data object NotFound : BarcodeOutcome
+        data object Failed : BarcodeOutcome
+    }
+
+    /** Exact lookup by EAN/UPC barcode. No AI involved, so it never consumes Gemini quota. */
+    suspend fun lookupByBarcode(code: String): BarcodeOutcome = withContext(Dispatchers.IO) {
+        val clean = code.trim()
+        if (!clean.matches(Regex("""\d{8,14}"""))) return@withContext BarcodeOutcome.NotFound
+        try {
+            val url = "https://world.openfoodfacts.org/api/v2/product/$clean.json".toHttpUrl().newBuilder()
+                .addQueryParameter(
+                    "fields",
+                    "code,product_name,product_name_id,brands,quantity,nutriments,ingredients_text_id,ingredients_text,serving_size"
+                )
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "RakLensAndroid/1.0 (https://github.com/Nademmm/RakLens)")
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (response.code == 404) return@withContext BarcodeOutcome.NotFound
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "Open Food Facts barcode HTTP ${response.code} for $clean")
+                    return@withContext BarcodeOutcome.Failed
+                }
+                val body = response.body?.string().orEmpty()
+                val info = parseBarcodeProduct(body, clean)
+                if (info != null) BarcodeOutcome.Found(info) else BarcodeOutcome.NotFound
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Open Food Facts barcode lookup failed for $clean: ${e.message}")
+            BarcodeOutcome.Failed
+        }
+    }
+
+    internal fun parseBarcodeProduct(jsonBody: String, code: String): BarcodeProductInfo? {
+        val root = try {
+            JSONObject(jsonBody)
+        } catch (_: Exception) {
+            return null
+        }
+        if (root.optInt("status", 0) != 1) return null
+        val obj = root.optJSONObject("product") ?: return null
+
+        val name = obj.optString("product_name_id").trim()
+            .ifBlank { obj.optString("product_name").trim() }
+        if (name.isBlank()) return null
+        val brand = obj.optString("brands").split(',').firstOrNull()?.trim().orEmpty()
+        val quantity = parseQuantity(obj.optString("quantity"))
+        val nutrition = obj.optJSONObject("nutriments")?.let { parseNutritionBlock(obj, it, name, code) }
+
+        return BarcodeProductInfo(
+            barcode = code,
+            brand = brand,
+            name = name,
+            netValue = quantity?.first,
+            netUnit = quantity?.second,
+            nutrition = nutrition
+        )
+    }
+
+    private fun parseNutritionBlock(
+        obj: JSONObject,
+        nutriments: JSONObject,
+        name: String,
+        code: String
+    ): OffLookupResult? {
+        val kcal = optPositiveOrZero(nutriments, "energy-kcal_100g")
+            ?: optPositiveOrZero(nutriments, "energy-kcal_value")
+            ?: return null
+        val sugar = optPositiveOrZero(nutriments, "sugars_100g") ?: return null
+        val protein = optPositiveOrZero(nutriments, "proteins_100g") ?: 0.0
+        if (kcal > 950.0 || sugar > 100.0 || protein > 100.0) return null
+
+        val ingredients = obj.optString("ingredients_text_id").trim()
+            .ifBlank { obj.optString("ingredients_text").trim() }
+            .takeIf { it.isNotBlank() }
+            ?.take(1000)
+        val sodiumG = optPositiveOrZero(nutriments, "sodium_100g")
+            ?: optPositiveOrZero(nutriments, "salt_100g")?.div(2.5)
+        return OffLookupResult(
+            sugarPer100 = sugar,
+            proteinPer100 = protein,
+            caloriesPer100 = kcal,
+            fatPer100 = optPositiveOrZero(nutriments, "fat_100g"),
+            saturatedFatPer100 = optPositiveOrZero(nutriments, "saturated-fat_100g"),
+            carbsPer100 = optPositiveOrZero(nutriments, "carbohydrates_100g"),
+            sodiumMgPer100 = sodiumG?.times(1000.0),
+            fiberPer100 = optPositiveOrZero(nutriments, "fiber_100g"),
+            servingSizeText = obj.optString("serving_size").trim().takeIf { it.isNotBlank() },
+            ingredientsText = ingredients,
+            barcode = code,
+            matchedProductName = name
+        )
+    }
+
+    /** Parses OFF `quantity` text such as "250 ml" or "1,5 L". Multipacks ("6 x 250 ml") are ambiguous, so null. */
+    internal fun parseQuantity(raw: String?): Pair<Double, NetUnit>? {
+        val text = raw?.lowercase()?.trim().orEmpty()
+        if (text.isBlank() || Regex("""\d\s*[x\u00d7]\s*\d""").containsMatchIn(text)) return null
+        val match = Regex("""(\d+(?:[.,]\d+)?)\s*(kg|gram|gr|g|liter|litre|l|ml|cl|pcs)\b""").find(text) ?: return null
+        val value = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+        if (value <= 0.0) return null
+        return when (match.groupValues[2]) {
+            "kg" -> value * 1000.0 to NetUnit.G
+            "gram", "gr", "g" -> value to NetUnit.G
+            "liter", "litre", "l" -> value * 1000.0 to NetUnit.ML
+            "cl" -> value * 10.0 to NetUnit.ML
+            "ml" -> value to NetUnit.ML
+            else -> value to NetUnit.PCS
+        }
+    }
+
     private suspend fun fetchFromApi(
         query: String,
         brand: String,

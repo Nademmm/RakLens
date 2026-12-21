@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,8 +22,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckBox
@@ -33,16 +38,19 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,16 +105,18 @@ fun HistoryTabScreen(
     onGoToScan: () -> Unit,
     isSignedIn: Boolean = true,
     onSignInClick: () -> Unit = {},
+    onOpenPriceHistory: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
     var pendingDeleteEntry by remember { mutableStateOf<ScanHistoryEntity?>(null) }
 
-    if (!isSignedIn) {
+    val loadedItems = (state as? CloudUiState.Success)?.data
+    if (!isSignedIn && loadedItems.isNullOrEmpty()) {
         CloudGuestBox(
             icon = Icons.Filled.History,
-            title = "Riwayat Cloud (Opsional)",
-            description = "Kamu sedang di Mode Tamu. Fitur scan rak tetap bisa dipakai penuh tanpa login. Masuk Google kapan saja kalau mau menyimpan riwayat lintas perangkat.",
+            title = "Riwayat Lokal & Cloud",
+            description = "Kamu sedang di Mode Tamu. Simpan hasil scan secara lokal di perangkat ini tanpa login, atau masuk Google untuk sinkronisasi lintas perangkat.",
             onSignInClick = onSignInClick,
             onGoToScan = onGoToScan,
             testTag = "history_guest_state",
@@ -146,22 +157,42 @@ fun HistoryTabScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item(key = "history_header") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "Riwayat Scan Rak (${items.size})",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colors.inkPrimary
-                                    )
-                                    Text(
-                                        text = "Tersinkronisasi otomatis ke akun Google kamu",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary
-                                    )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Riwayat Scan Rak (${items.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = colors.inkPrimary
+                                        )
+                                        Text(
+                                            text = if (isSignedIn) "Tersinkronisasi ke Cloud Firestore" else "Tersimpan lokal di perangkat (Mode Tamu)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.inkSecondary
+                                        )
+                                    }
+                                    if (onOpenPriceHistory != null) {
+                                        OutlinedButton(
+                                            onClick = onOpenPriceHistory,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .height(44.dp)
+                                                .testTag("open_price_history_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.TrendingDown,
+                                                contentDescription = null,
+                                                tint = colors.cobaltText,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.size(4.dp))
+                                            Text("Harga Toko", style = MaterialTheme.typography.labelMedium, color = colors.cobaltText)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -187,9 +218,10 @@ fun HistoryTabScreen(
 
     val entryToDelete = pendingDeleteEntry
     if (entryToDelete != null) {
+        val targetStorage = if (isSignedIn) "dari cloud" else "dari perangkat ini"
         ConfirmDeleteDialog(
             title = "Hapus Riwayat Scan?",
-            message = "Riwayat \"${entryToDelete.winnerName}\" (${entryToDelete.itemCount} produk) akan dihapus permanen dari cloud.",
+            message = "Riwayat \"${entryToDelete.winnerName}\" (${entryToDelete.itemCount} produk) akan dihapus permanen $targetStorage.",
             confirmLabel = "Hapus",
             onDismiss = { pendingDeleteEntry = null },
             onConfirm = {
@@ -260,7 +292,8 @@ private fun ScanHistoryCard(
                     )
 
                     Text(
-                        text = "Pemenang: ${ShelfMathEngine.formatIdr(entry.winnerPricePer100)}${ShelfMathEngine.unitPriceShortSuffix(entry.winnerUnit)} • ${entry.itemCount} produk",
+                        text = "Pemenang: ${ShelfMathEngine.formatIdr(entry.winnerPricePer100)}${ShelfMathEngine.unitPriceShortSuffix(entry.winnerUnit)} • ${entry.itemCount} produk" +
+                            if (entry.storeName.isNotBlank()) " • ${entry.storeName}" else "",
                         style = TabularSmallStyle,
                         color = colors.emeraldText
                     )
@@ -424,6 +457,7 @@ private fun ScanHistoryCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FavoritesTabScreen(
     state: CloudUiState<List<FavoriteProductEntity>>,
@@ -434,17 +468,23 @@ fun FavoritesTabScreen(
     onGoToScan: () -> Unit,
     isSignedIn: Boolean = true,
     onSignInClick: () -> Unit = {},
+    budgetIdr: Double = 0.0,
+    onUpdateBudget: ((Double) -> Unit)? = null,
+    onUpdateQuantity: ((String, Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
     var pendingDeleteFav by remember { mutableStateOf<FavoriteProductEntity?>(null) }
     var showClearPurchasedDialog by remember { mutableStateOf(false) }
+    var showBudgetDialog by remember { mutableStateOf(false) }
+    var categoryFilter by remember { mutableStateOf("ALL") }
 
-    if (!isSignedIn) {
+    val loadedFavs = (state as? CloudUiState.Success)?.data
+    if (!isSignedIn && loadedFavs.isNullOrEmpty()) {
         CloudGuestBox(
             icon = Icons.Filled.BookmarkBorder,
-            title = "Daftar Favorit Cloud (Opsional)",
-            description = "Kamu sedang di Mode Tamu. Masuk dengan Google kalau mau menyimpan produk andalan dan checklist belanja ke cloud.",
+            title = "Daftar Belanja Lokal & Cloud",
+            description = "Kamu sedang di Mode Tamu. Simpan produk favorit langsung ke daftar belanja lokal di HP ini, atau masuk Google untuk sinkronisasi cloud.",
             onSignInClick = onSignInClick,
             onGoToScan = onGoToScan,
             testTag = "favorites_guest_state",
@@ -477,8 +517,14 @@ fun FavoritesTabScreen(
                     )
                 } else {
                     val remainingItems = items.filter { !it.purchased }
-                    val remainingTotal = remainingItems.sumOf { it.priceIdr }
+                    val remainingTotal = remainingItems.sumOf { it.priceIdr * it.quantity.coerceAtLeast(1) }
+                    val grandTotal = items.sumOf { it.priceIdr * it.quantity.coerceAtLeast(1) }
                     val purchasedCount = items.count { it.purchased }
+                    val visibleItems = when (categoryFilter) {
+                        "FOOD" -> items.filter { !it.isNonFood() }
+                        "NON_FOOD" -> items.filter { it.isNonFood() }
+                        else -> items
+                    }
 
                     LazyColumn(
                         modifier = Modifier
@@ -524,7 +570,8 @@ fun FavoritesTabScreen(
                                                 )
                                             }
                                             Text(
-                                                text = "$purchasedCount sudah dibeli • ${remainingItems.size} belum dibeli",
+                                                text = "$purchasedCount sudah dibeli • ${remainingItems.size} belum dibeli" +
+                                                    if (!isSignedIn) " • Lokal" else "",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.inkSecondary
                                             )
@@ -541,6 +588,68 @@ fun FavoritesTabScreen(
                                                 style = TabularDisplayStyle,
                                                 color = colors.cobaltText
                                             )
+                                        }
+                                    }
+
+                                    // Target Budget Bar
+                                    if (onUpdateBudget != null) {
+                                        HorizontalDivider(color = colors.borderHairline)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (budgetIdr > 0.0) {
+                                                        "Target Budget: ${ShelfMathEngine.formatIdr(budgetIdr)}"
+                                                    } else {
+                                                        "Target Budget belum diatur"
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colors.inkPrimary
+                                                )
+                                                TextButton(
+                                                    onClick = { showBudgetDialog = true },
+                                                    modifier = Modifier.testTag("set_budget_button")
+                                                ) {
+                                                    Text(if (budgetIdr > 0.0) "Ubah" else "Atur Budget", color = colors.cobaltText)
+                                                }
+                                            }
+                                            if (budgetIdr > 0.0) {
+                                                val isOverBudget = grandTotal > budgetIdr
+                                                val diff = kotlin.math.abs(budgetIdr - grandTotal)
+                                                val progress = (grandTotal / budgetIdr).toFloat().coerceIn(0f, 1f)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(8.dp)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(colors.surfaceMuted)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(progress)
+                                                            .fillMaxHeight()
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .background(if (isOverBudget) colors.redAccent else colors.emeraldAccent)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (isOverBudget) {
+                                                        "Melebihi budget sebesar ${ShelfMathEngine.formatIdr(diff)} (Total daftar: ${ShelfMathEngine.formatIdr(grandTotal)})"
+                                                    } else {
+                                                        "Sisa budget: ${ShelfMathEngine.formatIdr(diff)}"
+                                                    },
+                                                    style = TabularSmallStyle,
+                                                    color = if (isOverBudget) colors.redText else colors.emeraldText
+                                                )
+                                            }
                                         }
                                     }
 
@@ -575,17 +684,68 @@ fun FavoritesTabScreen(
                             }
                         }
 
-                        items(
-                            items = items,
-                            key = { it.id }
-                        ) { fav ->
-                            FavoriteChecklistCard(
-                                item = fav,
-                                onTogglePurchased = {
-                                    onTogglePurchased(fav.id, !fav.purchased)
-                                },
-                                onDelete = { pendingDeleteFav = fav }
-                            )
+                        item(key = "favorites_category_filter") {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilterChip(
+                                    selected = categoryFilter == "ALL",
+                                    onClick = { categoryFilter = "ALL" },
+                                    label = { Text("Semua (${items.size})") }
+                                )
+                                FilterChip(
+                                    selected = categoryFilter == "FOOD",
+                                    onClick = { categoryFilter = "FOOD" },
+                                    label = { Text("Makanan & Minuman (${items.count { !it.isNonFood() }})") }
+                                )
+                                FilterChip(
+                                    selected = categoryFilter == "NON_FOOD",
+                                    onClick = { categoryFilter = "NON_FOOD" },
+                                    label = { Text("Non-Makanan (${items.count { it.isNonFood() }})") }
+                                )
+                            }
+                        }
+
+                        if (visibleItems.isEmpty()) {
+                            item(key = "favorites_filter_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.surfaceMuted,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Belum ada produk pada kategori ini.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.inkSecondary
+                                        )
+                                        TextButton(onClick = { categoryFilter = "ALL" }) {
+                                            Text("Tampilkan Semua", color = colors.cobaltText)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            items(
+                                items = visibleItems,
+                                key = { it.id }
+                            ) { fav ->
+                                FavoriteChecklistCard(
+                                    item = fav,
+                                    onTogglePurchased = {
+                                        onTogglePurchased(fav.id, !fav.purchased)
+                                    },
+                                    onUpdateQuantity = onUpdateQuantity?.let { cb -> { qty -> cb(fav.id, qty) } },
+                                    onDelete = { pendingDeleteFav = fav }
+                                )
+                            }
                         }
 
                         item(key = "favorites_spacer") {
@@ -615,12 +775,42 @@ fun FavoritesTabScreen(
         val count = (state as? CloudUiState.Success)?.data?.count { it.purchased } ?: 0
         ConfirmDeleteDialog(
             title = "Bersihkan Item Sudah Dibeli?",
-            message = "$count produk yang sudah dicentang akan dihapus dari daftar belanja cloud kamu.",
+            message = "$count produk yang sudah dicentang akan dihapus dari daftar belanja kamu.",
             confirmLabel = "Bersihkan",
             onDismiss = { showClearPurchasedDialog = false },
             onConfirm = {
                 onClearPurchased()
                 showClearPurchasedDialog = false
+            }
+        )
+    }
+
+    if (showBudgetDialog && onUpdateBudget != null) {
+        var budgetInput by remember { mutableStateOf(if (budgetIdr > 0.0) budgetIdr.toInt().toString() else "") }
+        AlertDialog(
+            onDismissRequest = { showBudgetDialog = false },
+            title = { Text("Atur Target Budget Belanja") },
+            text = {
+                OutlinedTextField(
+                    value = budgetInput,
+                    onValueChange = { budgetInput = it.filter(Char::isDigit).take(9) },
+                    label = { Text("Budget maksimal (Rp), 0 untuk hapus") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().testTag("budget_amount_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateBudget(budgetInput.toDoubleOrNull() ?: 0.0)
+                        showBudgetDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_budget_button")
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBudgetDialog = false }) { Text("Batal") }
             }
         )
     }
@@ -630,6 +820,7 @@ fun FavoritesTabScreen(
 private fun FavoriteChecklistCard(
     item: FavoriteProductEntity,
     onTogglePurchased: () -> Unit,
+    onUpdateQuantity: ((Int) -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
@@ -682,8 +873,13 @@ private fun FavoriteChecklistCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val qty = item.quantity.coerceAtLeast(1)
                     Text(
-                        text = ShelfMathEngine.formatIdr(item.priceIdr),
+                        text = if (qty > 1) {
+                            "${ShelfMathEngine.formatIdr(item.priceIdr * qty)} (${qty}x)"
+                        } else {
+                            ShelfMathEngine.formatIdr(item.priceIdr)
+                        },
                         style = TabularMetricStyle,
                         color = colors.inkPrimary
                     )
@@ -694,6 +890,41 @@ private fun FavoriteChecklistCard(
                         style = TabularSmallStyle,
                         color = colors.emeraldText
                     )
+                }
+
+                if (onUpdateQuantity != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val qty = item.quantity.coerceAtLeast(1)
+                        Surface(
+                            onClick = { if (qty > 1) onUpdateQuantity(qty - 1) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = colors.surfaceMuted,
+                            modifier = Modifier.size(32.dp).testTag("qty_dec_${item.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Remove, contentDescription = "Kurangi jumlah", tint = colors.inkPrimary, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                        Text(
+                            text = "${qty}x",
+                            style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
+                            color = colors.inkPrimary,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        )
+                        Surface(
+                            onClick = { onUpdateQuantity((qty + 1).coerceAtMost(99)) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = colors.surfaceMuted,
+                            modifier = Modifier.size(32.dp).testTag("qty_inc_${item.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Add, contentDescription = "Tambah jumlah", tint = colors.inkPrimary, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
                 }
 
                 Text(

@@ -31,18 +31,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.TipsAndUpdates
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -58,6 +63,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.OfflineScanQueueRow
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.RakLensThemeTokens
 
@@ -68,6 +74,10 @@ fun CaptureHomeView(
     onUploadPhoto: () -> Unit,
     onSelectSample: (Int) -> Unit,
     permissionWarning: String?,
+    onScanBarcode: (() -> Unit)? = null,
+    offlineQueue: List<OfflineScanQueueRow> = emptyList(),
+    onProcessOfflineItem: ((OfflineScanQueueRow) -> Unit)? = null,
+    onRemoveOfflineItem: ((OfflineScanQueueRow) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -174,6 +184,35 @@ fun CaptureHomeView(
                         )
                     }
 
+                    if (onScanBarcode != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onScanBarcode,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = colors.emeraldBg,
+                                contentColor = colors.emeraldText
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("barcode_scan_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = null,
+                                tint = colors.emeraldText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Scan Barcode Kemasan (Instan, Tanpa Kuota AI)",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
                     if (!permissionWarning.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Surface(
@@ -188,6 +227,82 @@ fun CaptureHomeView(
                                 color = colors.redText,
                                 modifier = Modifier.padding(10.dp)
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (offlineQueue.isNotEmpty() && onProcessOfflineItem != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.amberBg,
+                border = BorderStroke(1.dp, colors.amberAccent.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_queue_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudQueue,
+                            contentDescription = null,
+                            tint = colors.amberText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Antrean Foto Offline (${offlineQueue.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.amberText
+                        )
+                    }
+                    Text(
+                        text = "Foto rak ini disimpan saat sinyal lemah. Ketuk Analisis Sekarang ketika koneksi internet kembali stabil.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.amberText
+                    )
+                    offlineQueue.take(3).forEachIndexed { idx, item ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.surfaceCard,
+                            border = BorderStroke(1.dp, colors.borderHairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Foto Antrean #${idx + 1}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.inkPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { onProcessOfflineItem(item) },
+                                    modifier = Modifier.testTag("process_offline_${item.id}")
+                                ) {
+                                    Text("Analisis", color = colors.cobaltText)
+                                }
+                                if (onRemoveOfflineItem != null) {
+                                    IconButton(onClick = { onRemoveOfflineItem(item) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Hapus dari antrean",
+                                            tint = colors.inkMuted
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -484,6 +599,7 @@ fun ScanErrorView(
     isEmptyDetection: Boolean,
     onRetry: () -> Unit,
     onChooseAnotherPhoto: () -> Unit,
+    onSaveToOfflineQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -571,6 +687,32 @@ fun ScanErrorView(
                         .testTag("retry_button")
                 ) {
                     Text("Coba Lagi")
+                }
+            }
+
+            if (!isEmptyDetection && previewBitmap != null && onSaveToOfflineQueue != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onSaveToOfflineQueue,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, colors.amberAccent.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("save_offline_queue_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudQueue,
+                        contentDescription = null,
+                        tint = colors.amberText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Simpan ke Antrean Offline (Proses Nanti)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.amberText
+                    )
                 }
             }
         }

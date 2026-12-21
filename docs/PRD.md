@@ -55,7 +55,7 @@ Pembeli di minimarket Indonesia (seperti Indomaret, Alfamart, dan ritel modern s
 | **FR-09** | **Bagikan Hasil Scan** | Tombol **Bagikan** pada Hero Verdict mengirim ringkasan rekomendasi #1, harga satuan, keunggulan hemat, dan peringatan rak via Android Sharesheet. | **Selesai** |
 | **FR-10** | **Preferensi Gizi, Alergen Personal & Tema** | Pengaturan batas gula harian pribadi (`50g`, `35g`, `25g`) dan daftar alergen dihindari (7 kategori) dengan penanda otomatis di kartu + modal Detail Gizi. Dukungan penuh Mode Terang & Gelap (WCAG AA) tersimpan di `SharedPreferences`. | **Selesai** |
 | **FR-11** | **Sinkronisasi Cloud (Riwayat, Favorit & Kontribusi Label)** | Jika login Google: simpan hingga 20 produk ke `scan_history` (dengan deduplikasi), kelola `favorites` sebagai checklist belanja dengan sisa estimasi biaya, dan simpan hasil foto label gizi terverifikasi ke `nutrition_submissions`. | **Selesai** |
-| **FR-12** | **Mode Offline Lokal untuk Mode Tamu & Kamera In-App** | Simpan Riwayat & Favorit secara lokal (Room/DataStore) saat Mode Tamu, kamera in-app CameraX dengan *live frame* + scan barcode EAN, serta fitur *Hapus Akun* + *Kebijakan Privasi* untuk Google Play Store. | **Roadmap (Paket 3)** |
+| **FR-12** | **Mode Offline Lokal (Room DB), ML Kit Barcode/OCR, CameraX, GGL, Diary & Privasi** | Riwayat, Favorit (Budget & Kuantitas), Antrean Offline, Diary Gula Harian, dan Pelacak Harga per Toko tersimpan lokal (Room DB) saat Mode Tamu; kamera in-app CameraX dengan garis panduan rak & cek cahaya; ML Kit Barcode Scanner (0 kuota) + ML Kit OCR; Skor GGL A-D; Bandingkan 2 Produk; Kartu Bagikan Gambar; Onboarding + App Shortcut; serta Kebijakan Privasi & Hapus Akun/Data. | **Selesai** |
 
 ---
 
@@ -81,6 +81,5 @@ Pembeli di minimarket Indonesia (seperti Indomaret, Alfamart, dan ritel modern s
 Sebelum rilis produksi di Google Play Store, beberapa item infrastruktur (Paket 3) yang perlu diselesaikan:
 - [ ] Deploy [firestore.rules](file:///d:/myproject/RakLens/firestore.rules) ke project Firebase dan jalankan [scripts/seed-catalog.js](file:///d:/myproject/RakLens/scripts/seed-catalog.js) untuk mengisi `/product_catalog` di cloud.
 - [ ] Aktifkan **Play Integrity API** pada Firebase App Check untuk varian `release` di [AppCheckHelper.kt](file:///d:/myproject/RakLens/app/src/main/java/com/example/appcheck/AppCheckHelper.kt).
-- [ ] Aktifkan `isMinifyEnabled = true` (R8 obfuscation & shrinking) di [app/build.gradle.kts](file:///d:/myproject/RakLens/app/build.gradle.kts) serta pasang Firebase Crashlytics.
-- [ ] Aktifkan Billing Cloud + Budget Alert pada project Google Cloud agar kuota `gemini-4-hydrogen` tidak mentok batas Free Tier 20 request/hari.
-- [ ] Sediakan layar/tautan **Kebijakan Privasi** dan tombol **Hapus Akun & Data Cloud** sesuai persyaratan Google Play Data Safety.
+- [x] Aktifkan `isMinifyEnabled = true` dan `isShrinkResources = true` (R8 obfuscation & shrinking) di [app/build.gradle.kts](file:///d:/myproject/RakLens/app/build.gradle.kts) beserta aturan [proguard-rules.pro](file:///d:/myproject/RakLens/app/proguard-rules.pro).
+- [x] Sediakan layar **Kebijakan Privasi** dan tombol **Hapus Akun & Data** sesuai persyaratan Google Play Data Safety.

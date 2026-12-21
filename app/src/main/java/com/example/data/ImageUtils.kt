@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.DrawableRes
 import com.example.R
+import com.example.model.BoundingBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -31,6 +32,16 @@ object ImageUtils {
         val dir = File(context.cacheDir, "camera").apply { mkdirs() }
         pruneOldCameraFiles(dir)
         return File(dir, "shelf_scan_${System.currentTimeMillis()}.jpg")
+    }
+
+    /** Saves a shelf photo inside internal app files for the Offline Scan Queue so OS cache eviction keeps it safe. */
+    suspend fun saveBitmapToOfflineQueueFile(context: Context, bitmap: Bitmap): File = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "offline_queue").apply { mkdirs() }
+        val file = File(dir, "queued_shelf_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        file
     }
 
     private fun pruneOldCameraFiles(dir: File) {
@@ -151,6 +162,47 @@ object ImageUtils {
 
     fun compressForTransport(bitmap: Bitmap): Bitmap {
         return downscaleIfNeeded(bitmap, MAX_TRANSPORT_DIMENSION_PX)
+    }
+
+    /**
+     * Crops a normalized 0..1000 bounding box from the full-resolution shelf bitmap with optional
+     * edge padding so small missed products become high-resolution crops for targeted rescanning.
+     * Returns both the cropped bitmap and the exact clamped crop box used for coordinate remapping.
+     */
+    fun cropNormalizedRegion(
+        bitmap: Bitmap,
+        region: BoundingBox,
+        paddingFraction: Float = 0.04f
+    ): Pair<Bitmap, BoundingBox> {
+        val pad = (paddingFraction * 1000f).toInt().coerceIn(0, 120)
+        val clamped = BoundingBox(
+            ymin = (region.safeYmin - pad).coerceIn(0, 960),
+            xmin = (region.safeXmin - pad).coerceIn(0, 960),
+            ymax = (region.safeYmax + pad).coerceIn(40, 1000),
+            xmax = (region.safeXmax + pad).coerceIn(40, 1000)
+        )
+        val w = bitmap.width.coerceAtLeast(1)
+        val h = bitmap.height.coerceAtLeast(1)
+        val left = ((clamped.safeXmin / 1000f) * w).toInt().coerceIn(0, w - 1)
+        val top = ((clamped.safeYmin / 1000f) * h).toInt().coerceIn(0, h - 1)
+        val right = ((clamped.safeXmax / 1000f) * w).toInt().coerceIn(left + 1, w)
+        val bottom = ((clamped.safeYmax / 1000f) * h).toInt().coerceIn(top + 1, h)
+        val cropW = (right - left).coerceAtLeast(1)
+        val cropH = (bottom - top).coerceAtLeast(1)
+        val cropped = Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+        return cropped to clamped
+    }
+
+    /** Maps a bounding box from crop-local 0..1000 coordinates back to full-image 0..1000 coordinates. */
+    fun remapBoxToFullImage(localBox: BoundingBox, cropRegion: BoundingBox): BoundingBox {
+        val regionW = (cropRegion.safeXmax - cropRegion.safeXmin).coerceAtLeast(1)
+        val regionH = (cropRegion.safeYmax - cropRegion.safeYmin).coerceAtLeast(1)
+        return BoundingBox(
+            ymin = (cropRegion.safeYmin + (localBox.safeYmin * regionH) / 1000).coerceIn(0, 1000),
+            xmin = (cropRegion.safeXmin + (localBox.safeXmin * regionW) / 1000).coerceIn(0, 1000),
+            ymax = (cropRegion.safeYmin + (localBox.safeYmax * regionH) / 1000).coerceIn(0, 1000),
+            xmax = (cropRegion.safeXmin + (localBox.safeXmax * regionW) / 1000).coerceIn(0, 1000)
+        )
     }
 
     private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {

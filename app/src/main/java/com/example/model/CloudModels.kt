@@ -38,6 +38,7 @@ data class ScanHistoryEntity(
     val fakePromoCount: Int = 0,
     val highSugarCount: Int = 0,
     val summaryItems: List<ScanHistoryItem> = emptyList(),
+    val storeName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -62,6 +63,7 @@ data class FavoriteProductEntity(
     val purchased: Boolean = false,
     val note: String = "",
     val category: String = ProductCategory.FOOD_BEVERAGE.name,
+    val quantity: Int = 1,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

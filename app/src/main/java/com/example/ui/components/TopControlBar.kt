@@ -18,14 +18,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocalDrink
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.DropdownMenu
@@ -71,6 +75,10 @@ fun TopControlBar(
     isSignedIn: Boolean = true,
     onSignInClick: () -> Unit = {},
     onOpenDietPreferences: (() -> Unit)? = null,
+    onOpenSugarDiary: (() -> Unit)? = null,
+    onOpenPriceHistory: (() -> Unit)? = null,
+    onOpenPrivacyPolicy: (() -> Unit)? = null,
+    onOpenDeleteAccountOrData: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -250,6 +258,102 @@ fun TopControlBar(
                                         onOpenDietPreferences()
                                     },
                                     modifier = Modifier.testTag("diet_preferences_menu_item")
+                                )
+                            }
+                            if (onOpenSugarDiary != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Diary Gula Hari Ini",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocalDrink,
+                                            contentDescription = null,
+                                            tint = colors.cobaltText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenSugarDiary()
+                                    },
+                                    modifier = Modifier.testTag("sugar_diary_menu_item")
+                                )
+                            }
+                            if (onOpenPriceHistory != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Riwayat Harga Toko",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.TrendingDown,
+                                            contentDescription = null,
+                                            tint = colors.emeraldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenPriceHistory()
+                                    },
+                                    modifier = Modifier.testTag("price_history_menu_item")
+                                )
+                            }
+                            if (onOpenPrivacyPolicy != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Kebijakan Privasi",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.PrivacyTip,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenPrivacyPolicy()
+                                    },
+                                    modifier = Modifier.testTag("privacy_policy_menu_item")
+                                )
+                            }
+                            if (onOpenDeleteAccountOrData != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isSignedIn) "Hapus Akun & Data" else "Hapus Data Lokal",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.redText
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteForever,
+                                            contentDescription = null,
+                                            tint = colors.redText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenDeleteAccountOrData()
+                                    },
+                                    modifier = Modifier.testTag("delete_account_menu_item")
                                 )
                             }
                             if (isSignedIn) {

@@ -8,10 +8,14 @@ import androidx.annotation.DrawableRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ImageUtils
+import com.example.data.OnDeviceShelfMlAnalyzer
+import com.example.data.OpenFoodFactsClient
 import com.example.data.ProductCatalogRepository
 import com.example.data.ShelfScannerRepository
 import com.example.domain.IndonesianProductCatalog
 import com.example.domain.ShelfMathEngine
+import com.example.domain.ShelfProductPostProcessor
+import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
 import com.example.model.NetUnit
 import com.example.model.NutritionDetails
@@ -65,7 +69,14 @@ data class RakLensUiState(
     val editingProduct: RawShelfProduct? = null,
     val detailProductId: String? = null,
     val isScanningNutritionLabel: Boolean = false,
-    val nutritionScanError: String? = null
+    val nutritionScanError: String? = null,
+    val barcode: BarcodeUiState = BarcodeUiState.Idle,
+    val barcodeResult: BarcodeResult? = null,
+    val photoQualityAdvice: String? = null,
+    val isRescanningRegion: Boolean = false,
+    val showManualAddSheet: Boolean = false,
+    val isCompareMode: Boolean = false,
+    val compareProductIds: List<String> = emptyList()
 )
 
 class RakLensViewModel(
@@ -85,6 +96,7 @@ class RakLensViewModel(
     private var activeAnalysisJob: Job? = null
     private var labelScanJob: Job? = null
     private var offEnrichmentJob: Job? = null
+    private var regionRescanJob: Job? = null
 
     init {
         if (catalogRepository != null) {
@@ -97,7 +109,11 @@ class RakLensViewModel(
         }
     }
 
-    fun analyzeImageUri(context: Context, uri: Uri) {
+    fun analyzeImageUri(
+        context: Context,
+        uri: Uri,
+        onAnalysisSucceeded: () -> Unit = {}
+    ) {
         activeAnalysisJob?.cancel()
         activeAnalysisJob = viewModelScope.launch {
             _uiState.update {
@@ -125,7 +141,7 @@ class RakLensViewModel(
                     }
                     return@launch
                 }
-                analyzeBitmapInternal(bitmap)
+                analyzeBitmapInternal(bitmap, onAnalysisSucceeded)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -140,6 +156,158 @@ class RakLensViewModel(
                 }
             }
         }
+    }
+
+    fun onBarcodeDetected(code: String) {
+        val clean = code.trim()
+        if (clean.isBlank()) return
+        _uiState.update { it.copy(barcode = BarcodeUiState.Looking(clean)) }
+        viewModelScope.launch {
+            val catalogMatch = IndonesianProductCatalog.findByBarcode(clean, cachedCloudProfiles)
+            if (catalogMatch != null) {
+                val draft = buildBarcodeDraftFromProfile(clean, catalogMatch)
+                _uiState.update { it.copy(barcode = BarcodeUiState.NeedsInput(draft)) }
+                return@launch
+            }
+            val next: BarcodeUiState = when (val outcome = repository.lookupBarcode(clean)) {
+                is OpenFoodFactsClient.BarcodeOutcome.Found -> {
+                    val info = outcome.info
+                    val draft = buildBarcodeDraftFromOff(info) ?: run {
+                        // Cross-match OFF product name/brand against verified Indonesian BPOM catalog
+                        val guessedUnit = info.netUnit?.takeIf { it != NetUnit.PCS } ?: NetUnit.ML
+                        val bpomFallback = IndonesianProductCatalog.findMatch(
+                            brand = info.brand,
+                            name = info.name,
+                            unit = guessedUnit,
+                            cloudEntries = cachedCloudProfiles
+                        ) ?: IndonesianProductCatalog.findMatch(
+                            brand = info.brand,
+                            name = info.name,
+                            unit = if (guessedUnit == NetUnit.ML) NetUnit.G else NetUnit.ML,
+                            cloudEntries = cachedCloudProfiles
+                        )
+                        bpomFallback?.let { profile ->
+                            buildBarcodeDraftFromProfile(clean, profile).copy(
+                                brand = info.brand,
+                                name = info.name.ifBlank { profile.canonicalName },
+                                netValue = info.netValue
+                            )
+                        }
+                    }
+                    if (draft != null) {
+                        BarcodeUiState.NeedsInput(draft)
+                    } else {
+                        BarcodeUiState.Message(
+                            title = "Data gizi belum tersedia",
+                            body = "Produk \"${info.name}\" dikenali, tetapi belum ada data gizi terverifikasi untuknya. Gunakan scan foto rak atau foto tabel gizi di kemasan."
+                        )
+                    }
+                }
+                OpenFoodFactsClient.BarcodeOutcome.NotFound -> BarcodeUiState.Message(
+                    title = "Barcode belum terdaftar",
+                    body = "Barcode $clean belum ada di katalog RakLens maupun Open Food Facts. Coba scan foto rak produk ini."
+                )
+                OpenFoodFactsClient.BarcodeOutcome.Failed -> BarcodeUiState.Message(
+                    title = "Gagal mencari barcode",
+                    body = "Koneksi ke database produk bermasalah. Periksa internet lalu scan barcode lagi."
+                )
+            }
+            _uiState.update { it.copy(barcode = next) }
+        }
+    }
+
+    fun confirmBarcodeProduct(priceIdr: Double, netValue: Double, unit: NetUnit) {
+        val draft = (_uiState.value.barcode as? BarcodeUiState.NeedsInput)?.draft ?: return
+        val product = buildBarcodeProduct(draft, priceIdr, netValue, unit, repository::applyOpenFoodFacts)
+        if (product == null) {
+            _uiState.update {
+                it.copy(
+                    barcode = BarcodeUiState.Message(
+                        title = "Data belum valid",
+                        body = "Harga dan isi bersih harus lebih dari 0 dan satuannya sesuai data gizi produk."
+                    )
+                )
+            }
+            return
+        }
+        val analysis = ShelfMathEngine.evaluate(
+            products = listOf(product),
+            goal = _uiState.value.selectedGoal,
+            aiShelfSummary = ""
+        )
+        val item = analysis.rankedProducts.firstOrNull() ?: return
+        _uiState.update {
+            it.copy(
+                barcode = BarcodeUiState.Idle,
+                barcodeResult = BarcodeResult(item = item, analysis = analysis)
+            )
+        }
+    }
+
+    fun dismissBarcodeFlow() {
+        _uiState.update { it.copy(barcode = BarcodeUiState.Idle) }
+    }
+
+    fun dismissBarcodeResult() {
+        _uiState.update { it.copy(barcodeResult = null) }
+    }
+
+    /** Adds the currently viewed barcode product directly into the active shelf comparison. */
+    fun addBarcodeResultToActiveShelf(onResult: (String) -> Unit = {}) {
+        val product = _uiState.value.barcodeResult?.item?.product ?: return
+        val currentScreen = _uiState.value.screenState as? ScanScreenState.Success ?: return
+        val alreadyExists = rawProducts.any { it.id == product.id }
+        if (alreadyExists) {
+            _uiState.update { it.copy(barcodeResult = null, selectedProductId = product.id) }
+            onResult("\"${product.name}\" sudah ada di daftar perbandingan rak.")
+            return
+        }
+        val uniqueProduct = product.copy(
+            box2d = BoundingBox(ymin = 420, xmin = 320, ymax = 580, xmax = 680)
+        )
+        rawProducts = rawProducts + uniqueProduct
+        _uiState.update { state ->
+            val updated = ShelfMathEngine.evaluate(
+                products = rawProducts,
+                goal = state.selectedGoal,
+                aiShelfSummary = aiSummary,
+                duplicateMergedCount = lastDuplicateMergedCount,
+                skippedObscuredCount = lastSkippedObscuredCount
+            )
+            state.copy(
+                screenState = currentScreen.copy(analysis = updated),
+                barcodeResult = null,
+                selectedProductId = uniqueProduct.id,
+                activeFilter = ProductFilter.SEMUA
+            )
+        }
+        onResult("\"${uniqueProduct.name}\" ditambahkan ke perbandingan rak.")
+    }
+
+    fun toggleCompareMode() {
+        _uiState.update { state ->
+            val next = !state.isCompareMode
+            state.copy(
+                isCompareMode = next,
+                compareProductIds = if (next) emptyList() else emptyList()
+            )
+        }
+    }
+
+    fun toggleCompareProduct(productId: String) {
+        _uiState.update { state ->
+            val current = state.compareProductIds
+            val updated = when {
+                productId in current -> current - productId
+                current.size >= 2 -> listOf(current.last(), productId)
+                else -> current + productId
+            }
+            state.copy(compareProductIds = updated)
+        }
+    }
+
+    fun clearCompareSelection() {
+        _uiState.update { it.copy(isCompareMode = false, compareProductIds = emptyList()) }
     }
 
     fun syncSampleGallery(context: Context) {
@@ -186,8 +354,12 @@ class RakLensViewModel(
         }
     }
 
-    private suspend fun analyzeBitmapInternal(bitmap: Bitmap) {
+    private suspend fun analyzeBitmapInternal(
+        bitmap: Bitmap,
+        onAnalysisSucceeded: () -> Unit = {}
+    ) {
         lastBitmap = bitmap
+        val qualityReport = OnDeviceShelfMlAnalyzer.assessPhotoQuality(bitmap)
         _uiState.update {
             it.copy(
                 screenState = ScanScreenState.Loading(
@@ -197,7 +369,10 @@ class RakLensViewModel(
                 ),
                 selectedProductId = null,
                 editingProduct = null,
-                activeFilter = ProductFilter.SEMUA
+                activeFilter = ProductFilter.SEMUA,
+                photoQualityAdvice = qualityReport.adviceText,
+                isRescanningRegion = false,
+                showManualAddSheet = false
             )
         }
 
@@ -270,6 +445,7 @@ class RakLensViewModel(
                     selectedProductId = evaluated.winner?.product?.id
                 )
             }
+            onAnalysisSucceeded()
 
             // Enrich remaining unverified edible SKUs quietly in the background without blocking scan UI
             offEnrichmentJob?.cancel()
@@ -626,6 +802,150 @@ class RakLensViewModel(
         )
     }
 
+    fun openManualAddSheet() {
+        _uiState.update { it.copy(showManualAddSheet = true) }
+    }
+
+    fun dismissManualAddSheet() {
+        _uiState.update { it.copy(showManualAddSheet = false) }
+    }
+
+    fun addManualProduct(
+        name: String,
+        priceIdr: Double,
+        netValue: Double,
+        unit: NetUnit,
+        category: ProductCategory,
+        onAdded: (String) -> Unit = {}
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.length < 2 || !priceIdr.isFinite() || priceIdr <= 0.0 || !netValue.isFinite() || netValue <= 0.0) {
+            return
+        }
+        val brandGuess = cleanName.split(Regex("\\s+")).firstOrNull().orEmpty()
+        val id = "manual_${System.currentTimeMillis()}"
+        val draft = RawShelfProduct(
+            id = id,
+            name = cleanName,
+            priceIdr = priceIdr,
+            isPriceEstimated = false,
+            netContentValue = netValue,
+            netContentUnit = unit,
+            promoLabelSeen = null,
+            sugarGPerPack = 0.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 0.0,
+            isNutritionEstimated = category.supportsNutrition,
+            box2d = BoundingBox(ymin = 420, xmin = 320, ymax = 580, xmax = 680),
+            shortInsight = "Ditambahkan manual oleh pengguna.",
+            isUserEdited = true,
+            brand = brandGuess,
+            category = category
+        )
+        val processedItem = ShelfProductPostProcessor.calibrateAndValidateNutrition(
+            ShelfProductPostProcessor.classifyCategory(draft),
+            cachedCloudProfiles
+        )
+
+        rawProducts = rawProducts + processedItem
+        _uiState.update { state ->
+            val currentScreen = state.screenState
+            if (currentScreen is ScanScreenState.Success) {
+                val updated = ShelfMathEngine.evaluate(
+                    products = rawProducts,
+                    goal = state.selectedGoal,
+                    aiShelfSummary = aiSummary,
+                    duplicateMergedCount = lastDuplicateMergedCount,
+                    skippedObscuredCount = lastSkippedObscuredCount
+                )
+                state.copy(
+                    screenState = currentScreen.copy(analysis = updated),
+                    showManualAddSheet = false,
+                    selectedProductId = processedItem.id,
+                    activeFilter = ProductFilter.SEMUA
+                )
+            } else {
+                state.copy(showManualAddSheet = false)
+            }
+        }
+        onAdded("Produk \"${processedItem.name}\" ditambahkan ke perbandingan.")
+
+        // Trigger background Open Food Facts lookup if edible & not yet in BPOM catalog
+        if (processedItem.category.supportsNutrition && !processedItem.isNutritionVerified) {
+            viewModelScope.launch {
+                val enriched = repository.enrichProductsWithOpenFoodFacts(listOf(processedItem), null) ?: return@launch
+                val updatedItem = enriched.firstOrNull() ?: return@launch
+                if (!updatedItem.isNutritionVerified) return@launch
+                rawProducts = rawProducts.map { if (it.id == processedItem.id) updatedItem else it }
+                _uiState.update { state ->
+                    val screen = state.screenState as? ScanScreenState.Success ?: return@update state
+                    val reEvaluated = ShelfMathEngine.evaluate(
+                        products = rawProducts,
+                        goal = state.selectedGoal,
+                        aiShelfSummary = aiSummary,
+                        duplicateMergedCount = lastDuplicateMergedCount,
+                        skippedObscuredCount = lastSkippedObscuredCount
+                    )
+                    state.copy(screenState = screen.copy(analysis = reEvaluated))
+                }
+            }
+        }
+    }
+
+    fun rescanMissedRegion(
+        region: BoundingBox,
+        onResult: (String) -> Unit
+    ) {
+        val currentScreen = _uiState.value.screenState as? ScanScreenState.Success ?: return
+        regionRescanJob?.cancel()
+        regionRescanJob = viewModelScope.launch {
+            _uiState.update { it.copy(isRescanningRegion = true) }
+            try {
+                val addedProducts = repository.rescanShelfRegion(
+                    fullBitmap = currentScreen.bitmap,
+                    selectedRegion = region,
+                    existingProducts = rawProducts,
+                    cloudProfiles = cachedCloudProfiles
+                )
+                if (addedProducts.isEmpty()) {
+                    _uiState.update { it.copy(isRescanningRegion = false) }
+                    onResult("Tidak ditemukan produk baru di area yang ditandai. Kamu bisa tambah manual.")
+                    return@launch
+                }
+
+                rawProducts = rawProducts + addedProducts
+                val newestId = addedProducts.first().id
+                _uiState.update { state ->
+                    val screen = state.screenState as? ScanScreenState.Success
+                    if (screen != null && screen.bitmap === currentScreen.bitmap) {
+                        val updated = ShelfMathEngine.evaluate(
+                            products = rawProducts,
+                            goal = state.selectedGoal,
+                            aiShelfSummary = aiSummary,
+                            duplicateMergedCount = lastDuplicateMergedCount,
+                            skippedObscuredCount = lastSkippedObscuredCount
+                        )
+                        state.copy(
+                            screenState = screen.copy(analysis = updated),
+                            isRescanningRegion = false,
+                            selectedProductId = newestId,
+                            activeFilter = ProductFilter.SEMUA
+                        )
+                    } else {
+                        state.copy(isRescanningRegion = false)
+                    }
+                }
+                onResult("Berhasil menambahkan ${addedProducts.size} produk baru dari area pilihan.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Region rescan failed", e)
+                _uiState.update { it.copy(isRescanningRegion = false) }
+                onResult(mapFriendlyError(e))
+            }
+        }
+    }
+
     fun resetToCapture() {
         activeAnalysisJob?.cancel()
         activeAnalysisJob = null
@@ -633,6 +953,8 @@ class RakLensViewModel(
         labelScanJob = null
         offEnrichmentJob?.cancel()
         offEnrichmentJob = null
+        regionRescanJob?.cancel()
+        regionRescanJob = null
         rawProducts = emptyList()
         aiSummary = ""
         lastDuplicateMergedCount = 0
@@ -646,7 +968,12 @@ class RakLensViewModel(
                 detailProductId = null,
                 activeFilter = ProductFilter.SEMUA,
                 isScanningNutritionLabel = false,
-                nutritionScanError = null
+                nutritionScanError = null,
+                photoQualityAdvice = null,
+                isRescanningRegion = false,
+                showManualAddSheet = false,
+                isCompareMode = false,
+                compareProductIds = emptyList()
             )
         }
     }

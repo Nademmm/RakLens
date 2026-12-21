@@ -62,6 +62,7 @@ private val QUOTA_ERROR_PHRASES = listOf(
 )
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val MODEL_UNAVAILABLE_REGEX = Regex("\\b404\\b")
+private val MODEL_UNAVAILABLE_PHRASES = listOf("not found", "not supported")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
@@ -181,15 +182,27 @@ class ShelfScannerRepository(
         }
     }
 
-    private val primaryModel: GenerativeModel by lazy {
+    // 3-tier model chain via Firebase AI Logic (zero raw API keys bundled in APK):
+    // Tier #0: gemini-helium (newest fast refresh of Hydrogen, ~40% fewer output tokens)
+    // Tier #1: gemini-4-hydrogen (high-intelligence backup with separate quota pool)
+    // Tier #2: gemini-3.5-flash-lite (final lightweight safety net with MEDIUM thinking)
+    private val heliumModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
+            modelName = "gemini-helium",
             generationConfig = buildConfig(ThinkingLevel.LOW),
-            requestOptions = RequestOptions(timeoutInMillis = 38_000L)
+            requestOptions = RequestOptions(timeoutInMillis = 36_000L)
         )
     }
 
-    private val fallbackModel: GenerativeModel by lazy {
+    private val hydrogenModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildConfig(ThinkingLevel.LOW),
+            requestOptions = RequestOptions(timeoutInMillis = 36_000L)
+        )
+    }
+
+    private val fallbackLiteModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildConfig(ThinkingLevel.MEDIUM),
@@ -226,14 +239,21 @@ class ShelfScannerRepository(
         thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
     }
 
-    private val labelPrimaryModel: GenerativeModel by lazy {
+    private val labelHeliumModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-helium",
+            generationConfig = buildLabelConfig()
+        )
+    }
+
+    private val labelHydrogenModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
             generationConfig = buildLabelConfig()
         )
     }
 
-    private val labelFallbackModel: GenerativeModel by lazy {
+    private val labelFallbackLiteModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildLabelConfig()
@@ -254,6 +274,12 @@ class ShelfScannerRepository(
             return cached
         }
 
+        onStageText("Membaca teks harga & kemasan lokal (ML Kit OCR)...")
+        val ocrHints = OnDeviceShelfMlAnalyzer.extractShelfOcrHints(bitmap)
+        val ocrHintSection = ocrHints.buildPromptHintBlock().let { block ->
+            if (block.isNotBlank()) "\n\n$block" else ""
+        }
+
         val promptText = """
             Auditor ritel & ahli gizi minimarket Indonesia. Lakukan SAPUAN SISTEMATIS seluruh rak:
             - Pindai baris per baris dari RAK PALING ATAS ke RAK PALING BAWAH, dan dari TEPI KIRI ke TEPI KANAN.
@@ -264,7 +290,7 @@ class ShelfScannerRepository(
             2. Anti-Duplikat Cerdas: Gabung jadi 1 entri + 'facing_count' HANYA jika merek, varian/rasa, DAN ukuran sama persis. Beda merek, beda rasa/varian, atau beda ukuran (mis. 250ml vs 1L) WAJIB entri terpisah.
             3. Harga & Netto: Salin angka tag rak persis ke 'price_evidence' (gunakan harga final jika ada coretan) + 'is_price_estimated': false; jika tidak terbaca, set null + true. Konversi 1L=1000ml, 1kg=1000g.
             4. Kategori & Gizi BPOM: 'non_food' wajib gula=0, protein=0, kalori=0, is_nutrition_estimated=false. 'food_beverage' isi gizi TOTAL 1 kemasan utuh (per sajian x jumlah sajian; air mineral=0).
-            5. 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 membungkus 1 unit terdepan. Kembalikan JSON sesuai skema.
+            5. 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 membungkus 1 unit terdepan. Kembalikan JSON sesuai skema.$ocrHintSection
         """.trimIndent()
 
         val inputContent = content {
@@ -374,6 +400,70 @@ class ShelfScannerRepository(
         return enrichedProducts
     }
 
+    suspend fun lookupBarcode(code: String): OpenFoodFactsClient.BarcodeOutcome =
+        openFoodFactsClient.lookupByBarcode(code)
+
+    internal fun applyOpenFoodFacts(
+        product: RawShelfProduct,
+        result: OpenFoodFactsClient.OffLookupResult
+    ): RawShelfProduct = openFoodFactsClient.applyLookupResult(product, result)
+
+    suspend fun rescanShelfRegion(
+        fullBitmap: Bitmap,
+        selectedRegion: BoundingBox,
+        existingProducts: List<RawShelfProduct>,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList(),
+        onStageText: (String) -> Unit = {}
+    ): List<RawShelfProduct> {
+        val (croppedBitmap, actualCropBox) = ImageUtils.cropNormalizedRegion(fullBitmap, selectedRegion)
+        try {
+            val transportCrop = ImageUtils.compressForTransport(croppedBitmap)
+            val ocrHints = OnDeviceShelfMlAnalyzer.extractShelfOcrHints(croppedBitmap)
+            val ocrBlock = ocrHints.buildPromptHintBlock(maxPrices = 10, maxProducts = 12).let {
+                if (it.isNotBlank()) "\n\n$it" else ""
+            }
+            val prompt = """
+                FOKUS POTONGAN AREA RAK (ZOOM).
+                Pengguna menandai area ini karena ada produk yang belum terdeteksi pada scan awal.
+                Ekstrak SEMUA produk unik (1-10 SKU) yang terlihat di dalam potongan foto ini, baik 'food_beverage' maupun 'non_food'.
+                - Jika tag harga tidak ikut terpotong di area ini, tetap masukkan produk dengan price_evidence: null dan is_price_estimated: true.
+                - 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 relatif terhadap potongan gambar ini.
+                - Kembalikan JSON sesuai skema.$ocrBlock
+            """.trimIndent()
+
+            val input = content {
+                image(transportCrop)
+                text(prompt)
+            }
+
+            val (jsonText, _) = executeShelfScanWithFallback(onStatus = onStageText) { model ->
+                val raw = model.generateContent(input).text.orEmpty()
+                if (raw.isBlank()) throw IOException("AI mengembalikan respons kosong untuk area pilihan.")
+                raw
+            }
+
+            val prefix = "region_${System.currentTimeMillis() % 100000}_"
+            val parsed = parseRawProductsFromJson(jsonText, idPrefix = prefix)
+            if (parsed.rawProducts.isEmpty()) return emptyList()
+
+            val remapped = parsed.rawProducts.map { item ->
+                item.copy(box2d = ImageUtils.remapBoxToFullImage(item.box2d, actualCropBox))
+            }
+
+            val existingIds = existingProducts.map { it.id }.toSet()
+            val merged = ShelfProductPostProcessor.process(
+                rawProducts = existingProducts + remapped,
+                reportedSkippedObscured = 0,
+                cloudProfiles = cloudProfiles
+            ).products
+            return merged.filter { it.id !in existingIds }
+        } finally {
+            if (croppedBitmap !== fullBitmap && !croppedBitmap.isRecycled) {
+                croppedBitmap.recycle()
+            }
+        }
+    }
+
     suspend fun analyzeNutritionLabelImage(
         bitmap: Bitmap,
         productName: String
@@ -396,11 +486,23 @@ class ShelfScannerRepository(
             text(prompt)
         }
 
-        val jsonText = runWithModelChain(
-            models = listOf(labelPrimaryModel, labelFallbackModel)
-        ) { model ->
-            val response = model.generateContent(input)
-            response.text.orEmpty()
+        val jsonText = try {
+            runWithModelChain(
+                models = listOf(labelHeliumModel, labelHydrogenModel, labelFallbackLiteModel)
+            ) { model ->
+                val response = model.generateContent(input)
+                response.text.orEmpty()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Zero-quota on-device ML Kit OCR fallback when Gemini is overloaded/offline
+            val offlineResult = OnDeviceShelfMlAnalyzer.scanNutritionLabelOnDevice(bitmap)
+            if (offlineResult != null) {
+                Log.d(TAG, "Recovered nutrition label via on-device ML Kit OCR fallback")
+                return offlineResult
+            }
+            throw e
         }
 
         if (jsonText.isBlank()) {
@@ -708,7 +810,7 @@ class ShelfScannerRepository(
         useFallbackModel: Boolean,
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>
     ): GeminiShelfResponse {
-        val rescueModel = if (useFallbackModel) fallbackModel else primaryModel
+        val rescueModel = if (useFallbackModel) fallbackLiteModel else heliumModel
         val alreadyListed = baseResponse.products.joinToString("\n") { p ->
             "- ${p.name} [box: ${p.box2d.ymin},${p.box2d.xmin},${p.box2d.ymax},${p.box2d.xmax}]"
         }
@@ -902,84 +1004,98 @@ class ShelfScannerRepository(
         }
     }
 
+    internal fun isModelUnavailableFailure(e: Exception): Boolean {
+        val chain = generateSequence<Throwable>(e) { it.cause }.toList()
+        return chain.any { t ->
+            val msg = t.message.orEmpty()
+            val msgLower = msg.lowercase()
+            MODEL_UNAVAILABLE_REGEX.containsMatchIn(msg) ||
+                MODEL_UNAVAILABLE_PHRASES.any { phrase -> phrase in msgLower }
+        }
+    }
+
     private suspend fun <T> executeShelfScanWithFallback(
         onStatus: (String) -> Unit,
         block: suspend (GenerativeModel) -> T
     ): Pair<T, Boolean> {
-        var primaryError: Exception? = null
-        val tier0Start = System.currentTimeMillis()
-        try {
-            val result = withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-            Log.d(TAG, "Model tier #0 succeeded in ${System.currentTimeMillis() - tier0Start}ms")
-            return result to false
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            primaryError = e
-            Log.w(TAG, "Model tier #0 timed out after ${PRIMARY_TIMEOUT_MS}ms", e)
-            onStatus("Analisis foto padat terlalu lama, beralih ke model cepat...")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            primaryError = e
-            Log.w(TAG, "Model tier #0 hit transient error (${e.javaClass.simpleName}) after ${System.currentTimeMillis() - tier0Start}ms", e)
+        data class ModelTier(
+            val label: String,
+            val model: GenerativeModel,
+            val timeoutMs: Long,
+            val isWeakFallback: Boolean,
+            val retryBackoffsMs: List<Long>
+        )
 
-            if (isQuotaLimitFailure(e)) {
-                onStatus("Batas kuota model utama tercapai, beralih ke model cepat...")
-            } else {
-                // Retry primary model once after backoff on non-quota server overload / network glitches
-                onStatus("Server Google padat sementara, mencoba ulang...")
-                delay(PRIMARY_RETRY_BACKOFF_MS)
-                val retryStart = System.currentTimeMillis()
+        val tiers = listOf(
+            ModelTier(
+                label = "gemini-helium",
+                model = heliumModel,
+                timeoutMs = PRIMARY_TIMEOUT_MS,
+                isWeakFallback = false,
+                retryBackoffsMs = listOf(PRIMARY_RETRY_BACKOFF_MS)
+            ),
+            ModelTier(
+                label = "gemini-4-hydrogen",
+                model = hydrogenModel,
+                timeoutMs = PRIMARY_TIMEOUT_MS,
+                isWeakFallback = false,
+                retryBackoffsMs = listOf(PRIMARY_RETRY_BACKOFF_MS)
+            ),
+            ModelTier(
+                label = "gemini-3.5-flash-lite",
+                model = fallbackLiteModel,
+                timeoutMs = FALLBACK_TIMEOUT_MS,
+                isWeakFallback = true,
+                retryBackoffsMs = listOf(FALLBACK_RETRY_BACKOFF_MS, FINAL_OVERLOAD_RETRY_BACKOFF_MS)
+            )
+        )
+
+        var lastError: Exception? = null
+        for ((index, tier) in tiers.withIndex()) {
+            val hasNextTier = index < tiers.lastIndex
+            for (attempt in 0..tier.retryBackoffsMs.size) {
+                val tierStart = System.currentTimeMillis()
                 try {
-                    val retryResult = withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-                    Log.d(TAG, "Model tier #0 succeeded on retry in ${System.currentTimeMillis() - retryStart}ms")
-                    return retryResult to false
-                } catch (retryErr: TimeoutCancellationException) {
+                    val result = withTimeout(tier.timeoutMs) { block(tier.model) }
+                    Log.d(TAG, "Model tier #$index (${tier.label}) succeeded (attempt ${attempt + 1}) in ${System.currentTimeMillis() - tierStart}ms")
+                    return result to tier.isWeakFallback
+                } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
-                    primaryError = retryErr
-                    Log.w(TAG, "Model tier #0 retry timed out after ${PRIMARY_TIMEOUT_MS}ms", retryErr)
-                    onStatus("Server utama lambat, beralih ke model cepat...")
-                } catch (retryErr: CancellationException) {
-                    throw retryErr
-                } catch (retryErr: Exception) {
-                    if (!isTransientAiFailure(retryErr)) throw retryErr
-                    primaryError = retryErr
-                    Log.w(TAG, "Model tier #0 retry failed (${retryErr.javaClass.simpleName}); falling back", retryErr)
-                    onStatus("Server utama masih sibuk, beralih ke model cepat...")
-                }
-            }
-        }
-
-        // Tier #1 fallback (gemini-3.5-flash-lite with ThinkingLevel.MEDIUM) + exponential backoff on 503 overload spikes
-        val fallbackBackoffs = listOf(FALLBACK_RETRY_BACKOFF_MS, FINAL_OVERLOAD_RETRY_BACKOFF_MS)
-        var lastFallbackError: Exception = primaryError
-        for (attempt in 0..fallbackBackoffs.size) {
-            val tier1Start = System.currentTimeMillis()
-            try {
-                val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
-                Log.d(TAG, "Model tier #1 succeeded (attempt ${attempt + 1}) in ${System.currentTimeMillis() - tier1Start}ms")
-                return fallbackResult to true
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Model tier #1 timed out after ${FALLBACK_TIMEOUT_MS}ms", e)
-                throw primaryError
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientAiFailure(e)) throw e
-                lastFallbackError = e
-                // Stop early if quota is exhausted or we exhausted retry budget
-                if (isQuotaLimitFailure(e) || attempt >= fallbackBackoffs.size) {
+                    lastError = e
+                    Log.w(TAG, "Model tier #$index (${tier.label}) timed out after ${tier.timeoutMs}ms", e)
+                    if (hasNextTier) {
+                        onStatus("${tier.label} butuh waktu lama, beralih ke model cadangan...")
+                    }
+                    break
+                } catch (e: CancellationException) {
                     throw e
+                } catch (e: Exception) {
+                    if (!isTransientAiFailure(e)) throw e
+                    lastError = e
+                    val skipRetry = isQuotaLimitFailure(e) || isModelUnavailableFailure(e)
+                    Log.w(
+                        TAG,
+                        "Model tier #$index (${tier.label}) error (${e.javaClass.simpleName}, attempt ${attempt + 1}, skipRetry=$skipRetry) after ${System.currentTimeMillis() - tierStart}ms",
+                        e
+                    )
+                    if (skipRetry || attempt >= tier.retryBackoffsMs.size) {
+                        if (hasNextTier) {
+                            val reason = when {
+                                isQuotaLimitFailure(e) -> "Kuota ${tier.label} penuh"
+                                isModelUnavailableFailure(e) -> "Model ${tier.label} belum tersedia"
+                                else -> "Server ${tier.label} sedang padat"
+                            }
+                            onStatus("$reason, beralih ke ${tiers[index + 1].label}...")
+                        }
+                        break
+                    }
+                    val waitMs = tier.retryBackoffsMs[attempt]
+                    onStatus("Server AI Google sedang padat, mencoba ulang otomatis...")
+                    delay(waitMs)
                 }
-                val waitMs = fallbackBackoffs[attempt]
-                Log.w(TAG, "Model tier #1 hit transient overload (attempt ${attempt + 1}); retrying after ${waitMs}ms", e)
-                onStatus("Server AI Google sedang padat, mencoba ulang otomatis...")
-                delay(waitMs)
             }
         }
-        throw lastFallbackError
+        throw lastError ?: IllegalStateException("Semua model AI sedang sibuk.")
     }
 
     private suspend fun <T> runWithModelChain(

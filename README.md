@@ -18,17 +18,20 @@ Aplikasi ini menggabungkan **Firebase AI Logic (Gemini Vision)**, **Katalog BPOM
 
 ## Fitur Utama Saat Ini
 
-1. **Mode Tamu + Login Google Opsional**
-   - Fitur scan rak, detail gizi, zoom, filter, bagikan, dan preferensi diet bisa langsung dipakai **tanpa login** (`REQUIRE_LOGIN_GATE = false`).
+1. **Mode Tamu Penuh (Room DB) + Login Google Opsional**
+   - Fitur scan rak, detail gizi, zoom, filter, bagikan kartu gambar, riwayat lokal, daftar belanja (dengan budget & kuantitas), diary gula harian, riwayat harga per toko, dan antrean offline bisa langsung dipakai **tanpa login** (`REQUIRE_LOGIN_GATE = false`).
    - Login Google via Android Credential Manager opsional untuk sinkronisasi **Riwayat Scan**, **Checklist Favorit**, dan kontribusi **Verifikasi Label Gizi** ke Cloud Firestore.
-2. **Pemindaian Rak Menyeluruh (1-35 SKU Unik)**
-   - Memindai semua baris rak (atas ke bawah, tepi kiri ke kanan) dengan resolusi AI `1536px` (presisi logo & tag harga tanpa tambah tile Vision), cache lokal berbasis fingerprint foto, retry overload otomatis, failover 2 lapis (`gemini-4-hydrogen` -> `gemini-3.5-flash-lite`), serta *Low-Recall Rescue Sweep* jika hasil terlalu sedikit.
-   - **Deduplikasi kemasan kembar (*facing*)**: produk identik yang berjejer digabung menjadi 1 kartu dengan badge `Nx di rak`, sedangkan beda rasa/ukuran tetap dipisah.
-   - **Pemisahan Cerdas Makanan vs Non-Makanan**: produk non-makanan (sampo, sabun, deterjen, pembersih lantai, tisu, popok, skincare, baterai, dll.) otomatis dinolkan gizinya, tidak pernah ikut lomba *Rendah Gula*/*Tinggi Protein*, dan dinilai murni dari efisiensi harga serta promo.
-3. **3-Tier Data Gizi Faktual & Sheet Detail Komposisi**
+2. **Pemindaian Rak Menyeluruh (1-35 SKU Unik) + On-Device ML Kit & CameraX**
+   - Kamera In-App CameraX dengan garis panduan rak, flash/torch, dan peringatan cahaya gelap langsung.
+   - Analisa kualitas foto lokal (gelap/silau/buram) + **ML Kit Text Recognition (OCR)** on-device pada resolusi `1920px` untuk menyuntikkan petunjuk harga & merek ke Gemini Vision (`1536px`).
+   - **ML Kit Barcode Scanner** (0 kuota AI) dengan lookup EAN ke Katalog BPOM & Open Food Facts + tombol tambahkan ke perbandingan rak aktif.
+   - **Tandai Area Terlewat (Gambar Kotak + Crop Rescan)** dan **Tambah Produk Manual** jika ada item yang terlewat di sudut rak.
+   - **Deduplikasi kemasan kembar (*facing*)** & **Pemisahan Cerdas Makanan vs Non-Makanan**.
+3. **3-Tier Data Gizi Faktual + Skor GGL (A-D) + Diary Gula Harian**
    - **Tier 1 (Katalog Cloud `/product_catalog` + Fallback BPOM lokal):** 55+ profil produk populer Indonesia lengkap dengan makro BPOM dan daftar bahan komposisi.
    - **Tier 2 (Open Food Facts Live Lookup):** Pencarian otomatis non-blocking ke `id.openfoodfacts.org` untuk produk konsumsi yang belum ada di katalog BPOM.
-   - **Tier 3 (Foto Tabel Gizi Belakang Kemasan):** Tombol kamera/galeri di sheet **Detail Gizi & Komposisi** untuk OCR langsung tabel Informasi Nilai Gizi asli (`temperature = 0.0f`) dan menyimpannya ke akun pengguna.
+   - **Tier 3 (Foto Tabel Gizi Belakang Kemasan + Fallback ML Kit OCR Offline):** OCR langsung tabel Informasi Nilai Gizi asli (`temperature = 0.0f`) dengan fallback lokal ML Kit saat offline/overloaded.
+   - **Skor GGL (Grade A sampai D)** dihitung deterministik hanya pada produk dengan gizi terverifikasi, ditambah **Bandingkan 2 Produk Berdampingan** dan **Diary Gula Harian** (tersambung ke target 50g/35g/25g).
 4. **4 Tujuan Belanja + Filter Cepat + Edit Lengkap**
    - **Paling Hemat**, **Rendah Gula**, **Tinggi Protein**, dan **Pilihan Cerdas** (hitung ulang instan secara lokal).
    - Filter cepat: `Semua`, `Promo Jebakan`, `Rendah Gula`, `Gizi Terverifikasi`.
@@ -101,11 +104,11 @@ flowchart TB
 | Bahasa & UI | Kotlin + Jetpack Compose Material 3 | Kotlin `2.4.21`, Compose BOM `2024.09.00` |
 | Build System | Gradle + Android Gradle Plugin | Gradle `9.3.1`, AGP `9.1.1`, JDK `25` |
 | Target Android | Android SDK | `minSdk 24`, `targetSdk 36`, `compileSdk 36.1` |
-| AI Vision & OCR | Firebase AI Logic (`firebase-ai`) | `gemini-4-hydrogen` + fallback `gemini-3.5-flash-lite` |
+| AI Vision & OCR | Firebase AI Logic (`firebase-ai`) | `gemini-helium` -> `gemini-4-hydrogen` -> `gemini-3.5-flash-lite` |
 | Database & Auth | Cloud Firestore + Firebase Auth + Credential Manager | Firebase BOM `35.1.0`, Named DB `ai-studio-android-...` |
 | HTTP Client | OkHttp (`4.10.0`) | Lookup Open Food Facts Indonesia (`id.openfoodfacts.org`) |
 | Tipografi | Static TTF Fonts (`tnum`) | `Plus Jakarta Sans`, `Inter`, `JetBrains Mono` |
-| Pengujian | JUnit 4 + Robolectric (`4.16.1`) + Compose UI Test | **41/41 unit & UI test aktif** + `firestore.test.js` |
+| Pengujian | JUnit 4 + Robolectric (`4.16.1`) + Compose UI Test | **53/53 unit & UI test aktif** + `firestore.test.js` |
 
 ---
 
@@ -118,7 +121,7 @@ Perintah inti di PowerShell Windows:
 ```powershell
 $env:JAVA_HOME = "D:\AndroidStudio\jbr"
 
-# 1. Jalankan seluruh 41 unit & Compose UI test + build APK debug
+# 1. Jalankan seluruh 53 unit & Compose UI test + build APK debug
 & "D:\Android\gradle-9.3.1\bin\gradle.bat" :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
 # 2. Cek perangkat/emulator yang terhubung
