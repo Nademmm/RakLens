@@ -466,3 +466,266 @@ test("favorites accepts optional valid category, omits category for legacy clien
     })
   );
 });
+
+function validVisualEmbeddingPayload(uid, now) {
+  return {
+    contributorUid: uid,
+    productKey: "ultrajaya_ultra_milk_full_cream_1000ml",
+    brand: "Ultrajaya",
+    canonicalName: "Ultra Milk Full Cream 1000ml",
+    netContentValue: 1000,
+    netContentUnit: "ml",
+    category: "FOOD_BEVERAGE",
+    sugarGPerPack: 48,
+    proteinGPerPack: 32,
+    caloriesKcalPerPack: 600,
+    isNutritionVerified: true,
+    embeddingModel: "mobilenet_v3_small",
+    embeddingBase64: "A".repeat(256),
+    sampleCount: 3,
+    reportCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+test("visual_embeddings allows public get and list for guests and authenticated users, denies unauthenticated writes", async () => {
+  const created = new Date(Date.now() - 5000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("visual_embeddings").doc("emb_ultramilk_1").set(
+      validVisualEmbeddingPayload(ALICE_UID, created)
+    );
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Guest Mode and authenticated reads succeed
+  await assertSucceeds(unauthDb.collection("visual_embeddings").doc("emb_ultramilk_1").get());
+  await assertSucceeds(unauthDb.collection("visual_embeddings").get());
+  await assertSucceeds(aliceDb.collection("visual_embeddings").doc("emb_ultramilk_1").get());
+  await assertSucceeds(bobDb.collection("visual_embeddings").get());
+
+  // Invalid document ID on get is rejected
+  await assertFails(unauthDb.collection("visual_embeddings").doc("bad id!").get());
+
+  // Unauthenticated create, update, and delete are denied
+  await assertFails(
+    unauthDb.collection("visual_embeddings").doc("emb_unauth").set(
+      validVisualEmbeddingPayload(ALICE_UID, created)
+    )
+  );
+  await assertFails(
+    unauthDb.collection("visual_embeddings").doc("emb_ultramilk_1").update({
+      sampleCount: 4,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    unauthDb.collection("visual_embeddings").doc("emb_ultramilk_1").delete()
+  );
+});
+
+test("visual_embeddings enforces contributor ownership, immutable fields, strict schema, and anti-poisoning bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  const aliceCol = aliceDb.collection("visual_embeddings");
+  const bobCol = bobDb.collection("visual_embeddings");
+
+  // Contributor can create valid embedding
+  await assertSucceeds(
+    aliceCol.doc("emb_alice_1").set(validVisualEmbeddingPayload(ALICE_UID, created))
+  );
+
+  // Boundary checks: empty brand, min/max embeddingBase64 length, max sampleCount, NON_FOOD
+  await assertSucceeds(
+    aliceCol.doc("emb_alice_bounds").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      brand: "",
+      category: "NON_FOOD",
+      embeddingBase64: "B".repeat(64),
+      sampleCount: 1,
+    })
+  );
+  await assertSucceeds(
+    aliceCol.doc("emb_alice_max_vec").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      embeddingBase64: "C".repeat(16384),
+      sampleCount: 500,
+    })
+  );
+
+  // Owner can update mutable fields on their own embedding
+  await assertSucceeds(
+    aliceCol.doc("emb_alice_1").update({
+      embeddingBase64: "D".repeat(512),
+      sampleCount: 4,
+      canonicalName: "Ultra Milk Full Cream 1L",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Another authenticated user (Bob) cannot create under Alice's contributorUid
+  await assertFails(
+    bobCol.doc("emb_spoof").set(validVisualEmbeddingPayload(ALICE_UID, created))
+  );
+
+  // Bob cannot overwrite, partially update, or delete Alice's embedding
+  await assertFails(
+    bobCol.doc("emb_alice_1").update({
+      sampleCount: 5,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobCol.doc("emb_alice_1").set(validVisualEmbeddingPayload(BOB_UID, created))
+  );
+  await assertFails(bobCol.doc("emb_alice_1").delete());
+
+  // Reject non-zero reportCount on create
+  await assertFails(
+    aliceCol.doc("emb_bad_report").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      reportCount: 1,
+    })
+  );
+
+  // Reject ghost/extra fields (e.g. photoUrl, id, isAdmin) on create and update
+  await assertFails(
+    aliceCol.doc("emb_extra").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      photoUrl: "https://example.com/photo.jpg",
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_alice_1").update({
+      extraField: "poison",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject missing required field on create
+  const missingModel = validVisualEmbeddingPayload(ALICE_UID, created);
+  delete missingModel.embeddingModel;
+  await assertFails(aliceCol.doc("emb_missing").set(missingModel));
+
+  // Reject mutating immutable fields (contributorUid, createdAt, reportCount) on update
+  await assertFails(
+    aliceCol.doc("emb_alice_1").update({
+      contributorUid: BOB_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_alice_1").update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_alice_1").update({
+      reportCount: 2,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject oversized or undersized embeddingBase64 (anti-blob / anti-photo poisoning) on create & update
+  await assertFails(
+    aliceCol.doc("emb_too_big").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      embeddingBase64: "X".repeat(16385),
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_too_small").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      embeddingBase64: "X".repeat(63),
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_alice_1").update({
+      embeddingBase64: "X".repeat(16385),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject invalid types and range violations
+  await assertFails(
+    aliceCol.doc("emb_float_sample").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      sampleCount: 2.5,
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_over_sample").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      sampleCount: 501,
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_short_key").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      productKey: "ab",
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_short_name").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      canonicalName: "A",
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_bad_model").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      embeddingModel: "v3",
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_bad_unit").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      netContentUnit: "liter",
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_bad_cat").set({
+      ...validVisualEmbeddingPayload(ALICE_UID, created),
+      category: "ELECTRONICS",
+    })
+  );
+  await assertFails(
+    aliceCol.doc("emb_future_ts").set(
+      validVisualEmbeddingPayload(ALICE_UID, new Date(Date.now() + 60000))
+    )
+  );
+  await assertFails(
+    aliceCol.doc("emb_alice_1").update({
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // If Admin SDK previously incremented reportCount, owner can still update embedding without tampering reportCount
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("visual_embeddings").doc("emb_alice_1").update({
+      reportCount: 3,
+    });
+  });
+  await assertSucceeds(
+    aliceCol.doc("emb_alice_1").update({
+      sampleCount: 6,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  // Owner cannot reset reportCount back to 0
+  await assertFails(
+    aliceCol.doc("emb_alice_1").update({
+      reportCount: 0,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner can delete their own embedding
+  await assertSucceeds(aliceCol.doc("emb_alice_1").delete());
+});

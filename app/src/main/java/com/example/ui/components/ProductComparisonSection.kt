@@ -24,14 +24,17 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -264,14 +267,68 @@ fun ProductFilterBar(
     }
 }
 
+@Composable
+fun ShelfProductSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = RakLensThemeTokens.colors
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        placeholder = {
+            Text(
+                text = "Cari merek atau varian di rak ini...",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.inkSecondary
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = "Cari produk",
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        trailingIcon = if (query.isNotBlank()) {
+            {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Hapus pencarian",
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        } else null,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("shelf_search_input")
+    )
+}
+
 fun filterRankedProducts(
     items: List<RankedProduct>,
-    filter: ProductFilter
-): List<RankedProduct> = when (filter) {
-    ProductFilter.SEMUA -> items
-    ProductFilter.PROMO_JEBAKAN -> items.filter { it.isFakePromo }
-    ProductFilter.RENDAH_GULA -> items.filter { it.product.category.supportsNutrition && !it.isHighSugar }
-    ProductFilter.TERVERIFIKASI -> items.filter { it.product.category.supportsNutrition && it.product.isNutritionVerified }
+    filter: ProductFilter,
+    searchQuery: String = ""
+): List<RankedProduct> {
+    val byFilter = when (filter) {
+        ProductFilter.SEMUA -> items
+        ProductFilter.PROMO_JEBAKAN -> items.filter { it.isFakePromo }
+        ProductFilter.RENDAH_GULA -> items.filter { it.product.category.supportsNutrition && !it.isHighSugar }
+        ProductFilter.TERVERIFIKASI -> items.filter { it.product.category.supportsNutrition && it.product.isNutritionVerified }
+    }
+    val q = searchQuery.trim().lowercase()
+    if (q.isBlank()) return byFilter
+    return byFilter.filter { ranked ->
+        val p = ranked.product
+        p.name.lowercase().contains(q) || p.brand.lowercase().contains(q)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -142,7 +142,11 @@ data class GeminiShelfResponse(
     val products: List<RawShelfProduct>,
     val shelfSummary: String,
     val duplicateMergedCount: Int = 0,
-    val skippedObscuredCount: Int = 0
+    val skippedObscuredCount: Int = 0,
+    val onDeviceMatchedCount: Int = 0,
+    val llmCallsMade: Int = 0,
+    val modelUsed: String = "",
+    val detectorBoxesFound: Int = 0
 )
 
 data class RankedProduct(
@@ -181,7 +185,10 @@ data class ShelfAnalysisResult(
     val duplicateMergedCount: Int = 0,
     val skippedObscuredCount: Int = 0,
     val nonFoodCount: Int = 0,
-    val isAllNonFood: Boolean = false
+    val isAllNonFood: Boolean = false,
+    val onDeviceMatchedCount: Int = 0,
+    val llmCallsMade: Int = 0,
+    val modelUsed: String = ""
 )
 
 enum class ComparisonViewMode {

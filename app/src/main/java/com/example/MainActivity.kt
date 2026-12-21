@@ -22,6 +22,7 @@ private const val KEY_DAILY_SUGAR_LIMIT = "daily_sugar_limit_g"
 private const val KEY_AVOIDED_ALLERGENS = "avoided_allergens"
 private const val KEY_SHOPPING_BUDGET = "shopping_budget_idr"
 private const val KEY_ONBOARDING_SEEN = "onboarding_seen_v1"
+private const val KEY_SHARE_VISUAL_EMBEDDINGS = "share_visual_embeddings_opt_in"
 
 const val ACTION_SHORTCUT_SCAN_SHELF = "com.aistudio.raklens.ACTION_SCAN_SHELF"
 const val ACTION_SHORTCUT_SCAN_BARCODE = "com.aistudio.raklens.ACTION_SCAN_BARCODE"
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
         )
         val initialBudget = prefs.getFloat(KEY_SHOPPING_BUDGET, 0f).toDouble()
         val initialShowOnboarding = !prefs.getBoolean(KEY_ONBOARDING_SEEN, false)
+        val initialShareVisualEmbeddings = prefs.getBoolean(KEY_SHARE_VISUAL_EMBEDDINGS, false)
         val launchShortcutAction = intent?.action?.takeIf {
             it == ACTION_SHORTCUT_SCAN_SHELF || it == ACTION_SHORTCUT_SCAN_BARCODE
         }
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
             var dietPreferences by remember { mutableStateOf(initialDietPrefs) }
             var shoppingBudgetIdr by remember { mutableDoubleStateOf(initialBudget) }
             var showOnboarding by remember { mutableStateOf(initialShowOnboarding) }
+            var shareVisualEmbeddings by remember { mutableStateOf(initialShareVisualEmbeddings) }
 
             RakLensTheme(darkTheme = darkTheme) {
                 RakLensApp(
@@ -82,6 +85,11 @@ class MainActivity : ComponentActivity() {
                     onDismissOnboarding = {
                         showOnboarding = false
                         prefs.edit().putBoolean(KEY_ONBOARDING_SEEN, true).apply()
+                    },
+                    shareVisualEmbeddingsOptIn = shareVisualEmbeddings,
+                    onToggleShareVisualEmbeddings = { optIn ->
+                        shareVisualEmbeddings = optIn
+                        prefs.edit().putBoolean(KEY_SHARE_VISUAL_EMBEDDINGS, optIn).apply()
                     },
                     initialShortcutAction = launchShortcutAction
                 )

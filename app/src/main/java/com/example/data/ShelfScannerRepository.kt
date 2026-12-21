@@ -2,6 +2,9 @@ package com.example.data
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.local.LocalRakLensRepository
+import com.example.data.ml.DetectedShelfRegion
+import com.example.data.ml.OnDeviceHybridShelfRecognizer
 import com.example.domain.IndonesianProductCatalog
 import com.example.domain.ShelfProductPostProcessor
 import com.example.model.BoundingBox
@@ -15,11 +18,14 @@ import com.example.model.RawShelfProduct
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestOptions
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -40,17 +46,26 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.security.MessageDigest
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val TAG = "ShelfScannerRepo"
-private const val PRIMARY_TIMEOUT_MS = 30_000L
+private const val PRIMARY_TIMEOUT_MS = 24_000L
+private const val SECONDARY_TIMEOUT_MS = 22_000L
 private const val FALLBACK_TIMEOUT_MS = 22_000L
 private const val RESCUE_TIMEOUT_MS = 18_000L
 private const val PRIMARY_RETRY_BACKOFF_MS = 1_600L
 private const val FALLBACK_RETRY_BACKOFF_MS = 2_500L
 private const val FINAL_OVERLOAD_RETRY_BACKOFF_MS = 3_500L
 private const val MAX_SCAN_CACHE_ENTRIES = 12
-private const val LOW_RECALL_RESCUE_THRESHOLD = 4
+private const val FALLBACK_LOW_RECALL_RESCUE_THRESHOLD = 8
+private const val PRIMARY_MAX_OUTPUT_TOKENS = 20_480
+private const val DEEP_MAX_OUTPUT_TOKENS = 24_576
+private const val FALLBACK_MAX_OUTPUT_TOKENS = 16_384
+private const val DENSE_SHELF_DETECTOR_BOX_THRESHOLD = 14
+private const val DENSE_SHELF_OCR_HINT_THRESHOLD = 18
 
 private val QUOTA_HTTP_STATUS_REGEX = Regex("\\b429\\b")
 private val QUOTA_ERROR_PHRASES = listOf(
@@ -92,7 +107,9 @@ data class ScannedNutritionLabel(
 )
 
 class ShelfScannerRepository(
-    private val openFoodFactsClient: OpenFoodFactsClient = OpenFoodFactsClient()
+    private val openFoodFactsClient: OpenFoodFactsClient = OpenFoodFactsClient(),
+    private val hybridRecognizer: OnDeviceHybridShelfRecognizer? = null,
+    private val localRepository: LocalRakLensRepository? = null
 ) {
     // LRU cache keyed by lightweight bitmap fingerprint so repeated scans / sample tests never waste API quota.
     private val shelfScanCache = object : LinkedHashMap<String, GeminiShelfResponse>(16, 0.75f, true) {
@@ -161,10 +178,10 @@ class ShelfScannerRepository(
         properties = mapOf(
             "products" to Schema.array(
                 items = productItemSchema,
-                description = "Exhaustive list of ALL identifiable UNIQUE retail SKUs (1 to 35 items) scanning row-by-row top to bottom, left to right, including edges and bottom shelves; merge only identical facings"
+                description = "Exhaustive list of ALL visible UNIQUE retail SKUs (1 to 50 items) across every shelf row from top to bottom and left edge to right edge, including small packs, angled items, and items without visible price tags; merge ONLY 100% identical facings"
             ),
             "skipped_obscured_count" to Schema.integer(
-                description = "Count of completely unreadable >85% obscured background items skipped"
+                description = "Count ONLY background items >90% physically blocked behind front products with zero readable brand or identity; NEVER count visible edge, small, angled, or tagless front products here"
             ),
             "shelf_summary" to Schema.string(
                 description = "1 punchy Bahasa Indonesia sentence summarizing the smartest buy and any fake promo or high sugar warning"
@@ -172,11 +189,14 @@ class ShelfScannerRepository(
         )
     )
 
-    private fun buildConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildConfig(
+        level: ThinkingLevel,
+        maxTokens: Int = PRIMARY_MAX_OUTPUT_TOKENS
+    ) = generationConfig {
         temperature = 0.1f
         responseMimeType = "application/json"
         responseSchema = shelfResponseSchema
-        maxOutputTokens = 8192
+        maxOutputTokens = maxTokens
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -189,24 +209,40 @@ class ShelfScannerRepository(
     private val heliumModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-helium",
-            generationConfig = buildConfig(ThinkingLevel.LOW),
-            requestOptions = RequestOptions(timeoutInMillis = 36_000L)
+            generationConfig = buildConfig(ThinkingLevel.LOW, PRIMARY_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 30_000L)
+        )
+    }
+
+    private val heliumDeepModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-helium",
+            generationConfig = buildConfig(ThinkingLevel.MEDIUM, DEEP_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 32_000L)
         )
     }
 
     private val hydrogenModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.LOW),
-            requestOptions = RequestOptions(timeoutInMillis = 36_000L)
+            generationConfig = buildConfig(ThinkingLevel.LOW, PRIMARY_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 28_000L)
+        )
+    }
+
+    private val hydrogenDeepModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildConfig(ThinkingLevel.MEDIUM, DEEP_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 30_000L)
         )
     }
 
     private val fallbackLiteModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MEDIUM),
-            requestOptions = RequestOptions(timeoutInMillis = 28_000L)
+            generationConfig = buildConfig(ThinkingLevel.MEDIUM, FALLBACK_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 26_000L)
         )
     }
 
@@ -271,26 +307,129 @@ class ShelfScannerRepository(
         getCachedShelfResponse(fingerprint)?.let { cached ->
             Log.d(TAG, "Cache hit for shelf photo ($fingerprint); skipping API call to save quota.")
             onStageText("Memuat hasil terverifikasi dari cache lokal...")
-            return cached
+            return cached.copy(
+                llmCallsMade = 0,
+                modelUsed = "local-cache"
+            )
         }
 
         onStageText("Membaca teks harga & kemasan lokal (ML Kit OCR)...")
         val ocrHints = OnDeviceShelfMlAnalyzer.extractShelfOcrHints(bitmap)
-        val ocrHintSection = ocrHints.buildPromptHintBlock().let { block ->
+
+        // Phase 1-4: On-Device ML First Pass (Visual Embeddings + Detector + Optional Gemini Nano)
+        val hybridPass = hybridRecognizer?.let { recognizer ->
+            onStageText("Mencocokkan produk dengan ML & indeks visual di perangkat...")
+            runCatching {
+                recognizer.recognizeShelfOnDevice(
+                    bitmap = bitmap,
+                    ocrHints = ocrHints,
+                    localRepository = localRepository,
+                    cloudProfiles = cloudProfiles
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "On-device ML pass skipped: ${err.message}")
+            }.getOrNull()
+        }
+
+        // Zero-Cloud-LLM Hit: entire shelf recognized on-device with 0 Gemini Cloud quota consumed!
+        if (hybridPass != null && hybridPass.isCompleteZeroCloudHit) {
+            val nanoUsed = hybridPass.nanoResolvedCount > 0
+            val modelLabel = if (nanoUsed) "on-device-ml+gemini-nano" else "on-device-ml"
+            val summary = if (nanoUsed) {
+                "Terdeteksi ${hybridPass.onDeviceProducts.size} produk unik sepenuhnya di perangkat (Indeks ML + Gemini Nano, 0 kuota cloud)."
+            } else {
+                "Terdeteksi ${hybridPass.onDeviceProducts.size} produk unik sepenuhnya oleh ML di perangkat (0 kuota cloud)."
+            }
+            val zeroCloudResponse = GeminiShelfResponse(
+                products = hybridPass.onDeviceProducts,
+                shelfSummary = summary,
+                duplicateMergedCount = 0,
+                skippedObscuredCount = 0,
+                onDeviceMatchedCount = hybridPass.onDeviceProducts.size,
+                llmCallsMade = 0,
+                modelUsed = modelLabel,
+                detectorBoxesFound = hybridPass.detectorBoxes.size
+            )
+            putCachedShelfResponse(fingerprint, zeroCloudResponse)
+            return zeroCloudResponse
+        }
+
+        // Phase 3 Partial Hybrid Shortcut: if on-device ML already recognized >= 2 products and only 1..4
+        // unknown boxes remain, stitch them into ONE numbered collage and resolve in 1 single LLM call!
+        if (hybridPass != null &&
+            hybridPass.onDeviceProducts.size >= 2 &&
+            hybridPass.unknownRegions.size in 1..4
+        ) {
+            onStageText("ML lokal mengenali ${hybridPass.onDeviceProducts.size} produk, melengkapi ${hybridPass.unknownRegions.size} produk baru dalam 1 panggilan...")
+            val batchResult = runCatching {
+                identifyUnknownCropsCollageBatch(
+                    fullBitmap = bitmap,
+                    unknownRegions = hybridPass.unknownRegions.map { it.box2d },
+                    ocrHints = ocrHints,
+                    cloudProfiles = cloudProfiles,
+                    onStageText = onStageText
+                )
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Hybrid collage batch fell back to full scan: ${err.message}")
+            }.getOrNull()
+
+            if (batchResult != null && batchResult.first.isNotEmpty()) {
+                val newlyResolved = reconcilePricesWithLocalOcr(batchResult.first, ocrHints)
+                val mergedProcessed = ShelfProductPostProcessor.process(
+                    rawProducts = hybridPass.onDeviceProducts + newlyResolved,
+                    reportedSkippedObscured = 0,
+                    cloudProfiles = cloudProfiles
+                )
+                hybridRecognizer.learnFromResolvedShelf(bitmap, newlyResolved, localRepository)
+                val hybridResponse = GeminiShelfResponse(
+                    products = mergedProcessed.products,
+                    shelfSummary = "Mode Hybrid ML: ${hybridPass.onDeviceProducts.size} produk dikenali lokal dan ${newlyResolved.size} produk baru dilengkapi dalam 1 panggilan AI.",
+                    duplicateMergedCount = mergedProcessed.duplicateMergedCount,
+                    skippedObscuredCount = 0,
+                    onDeviceMatchedCount = hybridPass.onDeviceProducts.size,
+                    llmCallsMade = 1,
+                    modelUsed = "hybrid-ml+${batchResult.second}",
+                    detectorBoxesFound = hybridPass.detectorBoxes.size
+                )
+                putCachedShelfResponse(fingerprint, hybridResponse)
+                return hybridResponse
+            }
+        }
+
+        val ocrHintSection = ocrHints.buildPromptHintBlock(maxPrices = 24, maxProducts = 34).let { block ->
             if (block.isNotBlank()) "\n\n$block" else ""
+        }
+        val onDeviceAnchorSection = if (hybridPass != null && hybridPass.onDeviceProducts.isNotEmpty()) {
+            val knownLines = hybridPass.onDeviceProducts.take(12).joinToString("; ") { p ->
+                "\"${p.name}\"@[${p.box2d.ymin},${p.box2d.xmin},${p.box2d.ymax},${p.box2d.xmax}]"
+            }
+            "\n\nPETUNJUK ML LOKAL (produk yang sudah dikenali indeks visual, tetap sertakan dan lengkapi sisanya): $knownLines"
+        } else {
+            ""
+        }
+
+        val detectorBoxCount = hybridPass?.detectorBoxes?.size ?: 0
+        val useDeepThinking = shouldUseDeepThinking(detectorBoxCount, ocrHints.productHints.size)
+        val detectorTargetSection = if (detectorBoxCount >= 3) {
+            "\n\nTARGET CAKUPAN DETEKTOR ML LOKAL: Detektor kemasan di perangkat menemukan sekitar $detectorBoxCount kotak kemasan di foto ini. Pastikan seluruh SKU unik di semua baris rak masuk ke 'products' tanpa melewatkan area mana pun!"
+        } else {
+            ""
         }
 
         val promptText = """
-            Auditor ritel & ahli gizi minimarket Indonesia. Lakukan SAPUAN SISTEMATIS seluruh rak:
-            - Pindai baris per baris dari RAK PALING ATAS ke RAK PALING BAWAH, dan dari TEPI KIRI ke TEPI KANAN.
-            - Ekstrak SEMUA SKU unik (1-35 produk) yang merek atau kemasannya bisa dikenali, baik 'food_beverage' maupun 'non_food' (sampo/sabun/deterjen/pembersih/tisu/popok/skincare/baterai).
-            - JANGAN berhenti setelah beberapa produk pertama; lanjutkan hingga seluruh baris rak di foto selesai dipindai!
+            Auditor ritel & ahli gizi minimarket Indonesia. Tugas utama: DETEKSI 100% PRODUK UNIK YANG TERLIHAT TANPA ADA YANG TERLEWAT!
+            Lakukan SAPUAN MATRIKS SISTEMATIS pada seluruh foto:
+            - Sapu setiap tingkat rak satu per satu: RAK ATAS (kiri -> tengah -> kanan), RAK TENGAH (kiri -> tengah -> kanan), hingga RAK PALING BAWAH (kiri -> tengah -> kanan).
+            - Ekstrak SEMUA SKU unik (1-50 produk) yang terlihat di kamera, baik 'food_beverage' maupun 'non_food' (sampo/sabun/deterjen/pembersih/tisu/popok/skincare/baterai).
+            - DILARANG berhenti di tengah jalan atau melewati produk yang tampak kecil, miring, berada di pojok/tepi bingkai, atau di rak paling bawah!
             Aturan Wajib:
-            1. Cakupan Maksimal: Sertakan produk di tepi kiri/kanan, baris bawah, atau yang tag harganya terpotong/tidak terlihat (set price_evidence: null, is_price_estimated: true, visibility_confidence: 'medium'/'low'). Lewati HANYA barang belakang yang buram total atau tertutup >85%.
-            2. Anti-Duplikat Cerdas: Gabung jadi 1 entri + 'facing_count' HANYA jika merek, varian/rasa, DAN ukuran sama persis. Beda merek, beda rasa/varian, atau beda ukuran (mis. 250ml vs 1L) WAJIB entri terpisah.
-            3. Harga & Netto: Salin angka tag rak persis ke 'price_evidence' (gunakan harga final jika ada coretan) + 'is_price_estimated': false; jika tidak terbaca, set null + true. Konversi 1L=1000ml, 1kg=1000g.
+            1. Nol Produk Terlewat: Jika merek, bentuk kemasan, atau warna varian sebuah produk bisa dilihat mata manusia, WAJIB masukkan ke 'products'. JANGAN buang produk yang terlihat ke 'skipped_obscured_count' hanya karena tag harga tidak terlihat/terpotong (isi price_evidence: null, is_price_estimated: true, visibility_confidence: 'medium' atau 'low'). Isi 'skipped_obscured_count' HANYA untuk bayangan barang baris belakang yang tertutup >90% dan mustahil dikenali.
+            2. Anti-Duplikat Cerdas vs Varian Berbeda: Gabung jadi 1 entri + 'facing_count' HANYA jika merek, rasa/varian/warna kemasan, DAN ukuran bersih SAMA PERSIS 100%. Jika bersebelahan ada merek sama tetapi BEDA WARNA KEMASAN, BEDA RASA/VARIAN, atau BEDA UKURAN (mis. 250ml vs 1L, Cokelat vs Stroberi, Sapi Panggang vs Keju), itu BUKAN duplikat dan WAJIB dibuat entri terpisah!
+            3. Harga & Netto: Salin angka tag rak persis ke 'price_evidence' (gunakan harga promo/final jika ada coretan) + 'is_price_estimated': false; jika tag tidak terbaca, set null + true dengan estimasi harga pasar wajar. Konversi 1L=1000ml, 1kg=1000g.
             4. Kategori & Gizi BPOM: 'non_food' wajib gula=0, protein=0, kalori=0, is_nutrition_estimated=false. 'food_beverage' isi gizi TOTAL 1 kemasan utuh (per sajian x jumlah sajian; air mineral=0).
-            5. 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 membungkus 1 unit terdepan. Kembalikan JSON sesuai skema.$ocrHintSection
+            5. Hemat Token & Presisi Kotak: 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 membungkus tepat 1 unit terdepan tiap SKU unik. Tulis 'short_insight' ekstra singkat (maks 4 kata atau null) agar seluruh kapasitas token fokus mendaftar semua produk unik.$detectorTargetSection$ocrHintSection$onDeviceAnchorSection
         """.trimIndent()
 
         val inputContent = content {
@@ -298,8 +437,9 @@ class ShelfScannerRepository(
             text(promptText)
         }
 
-        val (baseResponse, usedFallback) = executeShelfScanWithFallback(
-            onStatus = onStageText
+        val execution = executeShelfScanWithFallback(
+            onStatus = onStageText,
+            useDeepThinking = useDeepThinking
         ) { model ->
             onStageText("Mendeteksi semua produk unik di rak...")
             val jsonText = coroutineScope {
@@ -312,7 +452,7 @@ class ShelfScannerRepository(
                     onStageText("Menyaring duplikat & menghitung per 100ml/g...")
                 }
                 try {
-                    model.generateContent(inputContent).text.orEmpty()
+                    generateJsonRecoveringStopped(model, inputContent)
                 } finally {
                     stageTicker.cancel()
                 }
@@ -324,20 +464,55 @@ class ShelfScannerRepository(
             parseResponse(jsonText, cloudProfiles)
         }
 
-        val finalResponse = if (shouldTriggerLowRecallRescue(baseResponse, usedFallback)) {
-            onStageText("Menyisir ulang produk lain yang terlewat...")
+        val baseResponse = execution.value
+        val usedFallback = execution.usedWeakFallback
+        var totalLlmCalls = 1
+
+        val uncoveredHints = findUncoveredOcrProductClusters(ocrHints, baseResponse.products)
+        val uncoveredDetectorRegions = findUncoveredDetectorRegions(
+            detectorRegions = hybridPass?.detectorBoxes.orEmpty(),
+            detectedProducts = baseResponse.products
+        )
+        val uncoveredSignalCount = max(uncoveredHints.size, uncoveredDetectorRegions.size)
+
+        val rescuedResponse = if (shouldTriggerLowRecallRescue(baseResponse, usedFallback, uncoveredSignalCount)) {
+            onStageText("Menyisir ulang celah rak (zoom otomatis) agar tidak ada produk terlewat...")
+            totalLlmCalls++
             attemptLowRecallRescue(
-                bitmap = optimizedBitmap,
+                fullBitmap = bitmap,
+                transportBitmap = optimizedBitmap,
                 baseResponse = baseResponse,
                 useFallbackModel = usedFallback,
+                uncoveredOcrHints = uncoveredHints,
+                uncoveredDetectorBoxes = uncoveredDetectorRegions.map { it.box2d },
                 cloudProfiles = cloudProfiles
             )
         } else {
             baseResponse
         }
 
+        // Cross-verify LLM prices & net content against full-resolution 1920px ML Kit OCR
+        val crossVerifiedProducts = crossVerifyProductsWithLocalOcr(rescuedResponse.products, ocrHints)
+
+        val finalResponse = rescuedResponse.copy(
+            products = crossVerifiedProducts,
+            onDeviceMatchedCount = hybridPass?.onDeviceProducts?.size ?: 0,
+            llmCallsMade = totalLlmCalls,
+            modelUsed = execution.modelLabel,
+            detectorBoxesFound = detectorBoxCount
+        )
+
         if (finalResponse.products.isNotEmpty()) {
             putCachedShelfResponse(fingerprint, finalResponse)
+            // Self-learning loop: index confirmed products into local Room visual embeddings
+            hybridRecognizer?.let { recognizer ->
+                runCatching {
+                    recognizer.learnFromResolvedShelf(bitmap, finalResponse.products, localRepository)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.w(TAG, "Self-learning embedding update skipped: ${err.message}")
+                }
+            }
         }
         return finalResponse
     }
@@ -436,11 +611,12 @@ class ShelfScannerRepository(
                 text(prompt)
             }
 
-            val (jsonText, _) = executeShelfScanWithFallback(onStatus = onStageText) { model ->
-                val raw = model.generateContent(input).text.orEmpty()
+            val regionExecution = executeShelfScanWithFallback(onStatus = onStageText) { model ->
+                val raw = generateJsonRecoveringStopped(model, input)
                 if (raw.isBlank()) throw IOException("AI mengembalikan respons kosong untuk area pilihan.")
                 raw
             }
+            val jsonText = regionExecution.value
 
             val prefix = "region_${System.currentTimeMillis() % 100000}_"
             val parsed = parseRawProductsFromJson(jsonText, idPrefix = prefix)
@@ -456,11 +632,205 @@ class ShelfScannerRepository(
                 reportedSkippedObscured = 0,
                 cloudProfiles = cloudProfiles
             ).products
-            return merged.filter { it.id !in existingIds }
+            val newlyAdded = merged.filter { it.id !in existingIds }
+            if (newlyAdded.isNotEmpty()) {
+                hybridRecognizer?.let { recognizer ->
+                    runCatching {
+                        recognizer.learnFromResolvedShelf(fullBitmap, newlyAdded, localRepository)
+                    }
+                }
+            }
+            return newlyAdded
         } finally {
             if (croppedBitmap !== fullBitmap && !croppedBitmap.isRecycled) {
                 croppedBitmap.recycle()
             }
+        }
+    }
+
+    /**
+     * Supervised instant learning: when the user corrects a product's name or metadata in EditProductSheet,
+     * immediately learn its MobileNetV3 visual fingerprint under the corrected SKU!
+     */
+    suspend fun learnSingleProductFromBitmap(bitmap: Bitmap, product: RawShelfProduct) {
+        hybridRecognizer?.let { recognizer ->
+            runCatching {
+                recognizer.learnSingleProduct(bitmap, product, localRepository)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w(TAG, "Supervised single-product learning skipped: ${err.message}")
+            }
+        }
+    }
+
+    /**
+     * Step 1.1: Adaptive Thinking Router.
+     * Uses fast LOW thinking on normal shelves, and automatically upgrades to MEDIUM thinking + 24,576
+     * output tokens when on-device ML detects a dense multi-row shelf (>= 14 boxes or >= 18 OCR hints).
+     */
+    internal fun shouldUseDeepThinking(
+        detectorBoxCount: Int,
+        ocrProductHintCount: Int
+    ): Boolean = detectorBoxCount >= DENSE_SHELF_DETECTOR_BOX_THRESHOLD ||
+        ocrProductHintCount >= DENSE_SHELF_OCR_HINT_THRESHOLD
+
+    /**
+     * Step 1.3: Cross-verifies LLM outputs against full-resolution 1920px on-device ML Kit OCR:
+     * 1. Upgrades estimated AI prices when a crisp Rp tag sits directly beneath the product box.
+     * 2. Flags severe price contradictions (> 35% difference from an aligned live OCR tag) by
+     *    downgrading confidence to LOW and marking isPriceEstimated = true instead of false certainty.
+     * 3. Flags severe net-content contradictions (> 25% difference from explicit OCR ml/g text inside
+     *    the exact same box) by downgrading confidence to LOW.
+     */
+    internal fun crossVerifyProductsWithLocalOcr(
+        products: List<RawShelfProduct>,
+        ocrHints: ShelfOcrHints
+    ): List<RawShelfProduct> {
+        if (products.isEmpty() || ocrHints.isEmpty) return products
+        val priceUpgraded = reconcilePricesWithLocalOcr(products, ocrHints)
+        return priceUpgraded.map { p ->
+            var updated = p
+            val alignedOcrPrice = OnDeviceHybridShelfRecognizer.findAlignedPriceBelowBox(p.box2d, ocrHints.priceHints)
+            if (!p.isPriceEstimated && alignedOcrPrice != null && p.priceIdr > 0.0) {
+                val ratioDiff = abs(p.priceIdr - alignedOcrPrice.first) / max(p.priceIdr, alignedOcrPrice.first)
+                if (ratioDiff > 0.35) {
+                    updated = updated.copy(
+                        confidence = DetectionConfidence.LOW,
+                        isPriceEstimated = true
+                    )
+                }
+            }
+
+            if (ocrHints.productHints.isNotEmpty() && p.netContentUnit != NetUnit.PCS) {
+                val boxOcrText = ocrHints.productHints.filter { h ->
+                    val cy = (h.box2d.safeYmin + h.box2d.safeYmax) / 2
+                    val cx = (h.box2d.safeXmin + h.box2d.safeXmax) / 2
+                    cy in p.box2d.safeYmin..p.box2d.safeYmax && cx in p.box2d.safeXmin..p.box2d.safeXmax
+                }.joinToString(" ") { it.text }
+                val ocrNet = OnDeviceHybridShelfRecognizer.parseNetContentFromOcr(boxOcrText)
+                if (ocrNet != null && ocrNet.second == p.netContentUnit && p.netContentValue > 0.0) {
+                    val sizeDiffRatio = abs(p.netContentValue - ocrNet.first) / max(p.netContentValue, ocrNet.first)
+                    if (sizeDiffRatio > 0.25) {
+                        updated = updated.copy(confidence = DetectionConfidence.LOW)
+                    }
+                }
+            }
+            updated
+        }
+    }
+
+    /**
+     * Upgrades estimated AI prices to verified prices whenever full-resolution 1920px ML Kit OCR
+     * clearly read an aligned Rp shelf tag directly beneath the product's bounding box.
+     */
+    internal fun reconcilePricesWithLocalOcr(
+        products: List<RawShelfProduct>,
+        ocrHints: ShelfOcrHints
+    ): List<RawShelfProduct> {
+        if (products.isEmpty() || ocrHints.priceHints.isEmpty()) return products
+        return products.map { p ->
+            if (!p.isPriceEstimated) {
+                p
+            } else {
+                val aligned = OnDeviceHybridShelfRecognizer.findAlignedPriceBelowBox(p.box2d, ocrHints.priceHints)
+                if (aligned != null) {
+                    p.copy(
+                        priceIdr = aligned.first,
+                        priceEvidence = aligned.second,
+                        isPriceEstimated = false
+                    )
+                } else {
+                    p
+                }
+            }
+        }
+    }
+
+    /**
+     * Computes a focused 2x-zoom crop region around spatially concentrated uncovered items (e.g. only
+     * bottom row or right edge) so the rescue sweep sees full 1920px optical sharpness on small packs.
+     * Returns null when uncovered items span > 68% of the shelf area (full-frame sweep is better).
+     */
+    internal fun computeFocusedRescueCrop(
+        uncoveredOcrHints: List<OcrTextHint>,
+        uncoveredDetectorBoxes: List<BoundingBox>
+    ): BoundingBox? {
+        val boxes = uncoveredOcrHints.map { it.box2d } + uncoveredDetectorBoxes
+        if (boxes.isEmpty()) return null
+        val minY = (boxes.minOf { it.safeYmin } - 90).coerceIn(0, 920)
+        val minX = (boxes.minOf { it.safeXmin } - 70).coerceIn(0, 920)
+        val maxY = (boxes.maxOf { it.safeYmax } + 110).coerceIn(minY + 180, 1000)
+        val maxX = (boxes.maxOf { it.safeXmax } + 70).coerceIn(minX + 180, 1000)
+        val areaFraction = ((maxY - minY) / 1000.0) * ((maxX - minX) / 1000.0)
+        return if (areaFraction in 0.06..0.68) BoundingBox(minY, minX, maxY, maxX) else null
+    }
+
+    private suspend fun identifyUnknownCropsCollageBatch(
+        fullBitmap: Bitmap,
+        unknownRegions: List<BoundingBox>,
+        ocrHints: ShelfOcrHints,
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>,
+        onStageText: (String) -> Unit
+    ): Pair<List<RawShelfProduct>, String> {
+        val collage = ImageUtils.buildUnknownCropsCollage(fullBitmap, unknownRegions)
+        try {
+            val slotSummary = unknownRegions.take(4).mapIndexed { idx, region ->
+                val textInBox = ocrHints.productHints.filter { h ->
+                    val cy = (h.box2d.safeYmin + h.box2d.safeYmax) / 2
+                    val cx = (h.box2d.safeXmin + h.box2d.safeXmax) / 2
+                    cy in (region.safeYmin - 20)..(region.safeYmax + 20) &&
+                        cx in (region.safeXmin - 20)..(region.safeXmax + 20)
+                }.joinToString(" ") { it.text }.take(50)
+                val priceTag = OnDeviceHybridShelfRecognizer.findAlignedPriceBelowBox(region, ocrHints.priceHints)?.second
+                val priceInfo = if (priceTag != null) " | Tag harga OCR: $priceTag" else ""
+                "- SLOT #${idx + 1} (id wajib: slot_${idx + 1}): ${textInBox.ifBlank { "(baca langsung dari gambar)" }}$priceInfo"
+            }.joinToString("\n")
+
+            val prompt = """
+                Identifikasi ${collage.slotOriginalBoxes.size} potongan produk bernomor (SLOT #1 sampai SLOT #${collage.slotOriginalBoxes.size}) pada kolase ini.
+                $slotSummary
+                Aturan Wajib:
+                1. Kembalikan 1 entri produk per slot dengan field 'id' bernilai persis 'slot_1', 'slot_2', dst.
+                2. Isi brand, name lengkap + varian + ukuran, product_category ('food_beverage'/'non_food'), netto, gizi BPOM 1 kemasan utuh, dan box_2d dalam kolase.
+                3. Jika ada Tag harga OCR di atas, pakai persis sebagai price_evidence dan is_price_estimated=false.
+                4. Tulis short_insight maks 4 kata atau null. Kembalikan JSON sesuai skema.
+            """.trimIndent()
+
+            val input = content {
+                image(collage.bitmap)
+                text(prompt)
+            }
+            val execution = executeShelfScanWithFallback(onStatus = onStageText) { model ->
+                val raw = generateJsonRecoveringStopped(model, input)
+                if (raw.isBlank()) throw IOException("Respons kosong untuk kolase produk baru.")
+                raw
+            }
+            val parsed = parseRawProductsFromJson(execution.value, idPrefix = "")
+            val remapped = parsed.rawProducts.mapIndexed { idx, item ->
+                val slotById = Regex("slot_(\\d+)", RegexOption.IGNORE_CASE)
+                    .find(item.id)
+                    ?.groupValues?.get(1)?.toIntOrNull()?.minus(1)
+                val slotByCenter = collage.slotCollageBounds.indexOfFirst { sb ->
+                    val cy = (item.box2d.safeYmin + item.box2d.safeYmax) / 2
+                    val cx = (item.box2d.safeXmin + item.box2d.safeXmax) / 2
+                    cy in sb.safeYmin..sb.safeYmax && cx in sb.safeXmin..sb.safeXmax
+                }.takeIf { it >= 0 }
+                val resolvedSlot = (slotById ?: slotByCenter ?: idx)
+                    .coerceIn(0, collage.slotOriginalBoxes.lastIndex)
+                val originalBox = collage.slotOriginalBoxes[resolvedSlot]
+                item.copy(
+                    id = "hybrid_${resolvedSlot + 1}_${System.currentTimeMillis() % 10000}",
+                    box2d = originalBox
+                )
+            }
+            val processed = ShelfProductPostProcessor.process(
+                rawProducts = remapped,
+                reportedSkippedObscured = 0,
+                cloudProfiles = cloudProfiles
+            ).products
+            return processed to execution.modelLabel
+        } finally {
+            if (!collage.bitmap.isRecycled) collage.bitmap.recycle()
         }
     }
 
@@ -757,14 +1127,132 @@ class ShelfScannerRepository(
         )
     }
 
+    internal fun extractPartialTextFromStoppedResponse(e: ResponseStoppedException): String {
+        val direct = runCatching { e.response.text }.getOrNull().orEmpty()
+        if (direct.isNotBlank()) return direct
+        return e.response.candidates
+            .firstOrNull()
+            ?.content
+            ?.parts
+            ?.filterIsInstance<TextPart>()
+            ?.filterNot { it.isThought }
+            ?.joinToString("") { it.text }
+            .orEmpty()
+    }
+
+    private suspend fun generateJsonRecoveringStopped(
+        model: GenerativeModel,
+        input: Content
+    ): String {
+        return try {
+            model.generateContent(input).text.orEmpty()
+        } catch (e: ResponseStoppedException) {
+            val partial = extractPartialTextFromStoppedResponse(e)
+            val repaired = repairTruncatedShelfJson(extractJsonObject(partial))
+            if (repaired != null) {
+                Log.w(
+                    TAG,
+                    "Recovered partial shelf JSON from ResponseStoppedException (${partial.length} -> ${repaired.length} chars)"
+                )
+                repaired
+            } else {
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Identifies on-device ML Kit OCR packaging text regions that do not overlap any already-detected
+     * product box (and are not merely adjacent identical facings of a multi-facing SKU), clustered by
+     * package proximity so multi-line labels on one missed item count once.
+     */
+    internal fun findUncoveredOcrProductClusters(
+        ocrHints: ShelfOcrHints,
+        detectedProducts: List<RawShelfProduct>
+    ): List<OcrTextHint> {
+        if (ocrHints.productHints.isEmpty() || detectedProducts.isEmpty()) return emptyList()
+        val wordRegex = Regex("""[a-zA-Z]{3,}""")
+        val ignoredBannerWords = setOf(
+            "promo", "diskon", "hemat", "baru", "new", "gratis", "free", "beli",
+            "harga", "spesial", "special", "murah", "netto", "isi", "rasa", "variant"
+        )
+
+        val uncoveredRaw = ocrHints.productHints.filter { hint ->
+            val hBox = hint.box2d
+            val hCy = (hBox.safeYmin + hBox.safeYmax) / 2
+            val hCx = (hBox.safeXmin + hBox.safeXmax) / 2
+            val hArea = ((hBox.safeXmax - hBox.safeXmin) * (hBox.safeYmax - hBox.safeYmin)).coerceAtLeast(1)
+
+            val hintWords = wordRegex.findAll(hint.text.lowercase())
+                .map { it.value }
+                .filterNot { it in ignoredBannerWords }
+                .toSet()
+            if (hintWords.isEmpty()) return@filter false
+
+            val coveredSpatially = detectedProducts.any { p ->
+                val b = p.box2d
+                val insideExpanded = hCy in (b.safeYmin - 24)..(b.safeYmax + 24) &&
+                    hCx in (b.safeXmin - 24)..(b.safeXmax + 24)
+                if (insideExpanded) return@any true
+
+                val interW = (min(hBox.safeXmax, b.safeXmax) - max(hBox.safeXmin, b.safeXmin)).coerceAtLeast(0)
+                val interH = (min(hBox.safeYmax, b.safeYmax) - max(hBox.safeYmin, b.safeYmin)).coerceAtLeast(0)
+                val overlapOverHint = (interW * interH).toDouble() / hArea.toDouble()
+                overlapOverHint >= 0.35
+            }
+            if (coveredSpatially) return@filter false
+
+            // Ignore OCR text coming from adjacent identical facings of a multi-facing SKU on the same shelf row
+            val coveredByMultiFacingSpan = detectedProducts.any { p ->
+                if (p.facingCount <= 1) return@any false
+                val b = p.box2d
+                val pH = (b.safeYmax - b.safeYmin).coerceAtLeast(1)
+                val pW = (b.safeXmax - b.safeXmin).coerceAtLeast(1)
+                val sameRow = hCy in (b.safeYmin - pH / 4)..(b.safeYmax + pH / 4)
+                if (!sameRow) return@any false
+                val pCx = (b.safeXmin + b.safeXmax) / 2
+                val maxSpanDx = ((p.facingCount + 0.6) * pW).roundToInt()
+                if (abs(hCx - pCx) > maxSpanDx) return@any false
+
+                val skuTokens = wordRegex.findAll("${p.brand} ${p.name}".lowercase())
+                    .map { it.value }
+                    .toSet()
+                hintWords.all { hw -> skuTokens.any { st -> st == hw || st.contains(hw) || hw.contains(st) } }
+            }
+            !coveredByMultiFacingSpan
+        }
+
+        if (uncoveredRaw.isEmpty()) return emptyList()
+
+        // Cluster nearby text lines belonging to the same physical package
+        val representatives = mutableListOf<OcrTextHint>()
+        for (candidate in uncoveredRaw) {
+            val cy = (candidate.box2d.safeYmin + candidate.box2d.safeYmax) / 2
+            val cx = (candidate.box2d.safeXmin + candidate.box2d.safeXmax) / 2
+            val nearExisting = representatives.any { rep ->
+                val rCy = (rep.box2d.safeYmin + rep.box2d.safeYmax) / 2
+                val rCx = (rep.box2d.safeXmin + rep.box2d.safeXmax) / 2
+                abs(cx - rCx) <= 115 && abs(cy - rCy) <= 135
+            }
+            if (!nearExisting) {
+                representatives.add(candidate)
+            }
+        }
+        return representatives
+    }
+
     internal fun shouldTriggerLowRecallRescue(
         baseResponse: GeminiShelfResponse,
-        usedFallback: Boolean
+        usedFallback: Boolean,
+        uncoveredOcrClusterCount: Int = 0
     ): Boolean {
         val count = baseResponse.products.size
         if (count == 0) return false
-        return (usedFallback && count <= LOW_RECALL_RESCUE_THRESHOLD) ||
-            (!usedFallback && count <= 3 && baseResponse.skippedObscuredCount >= 2)
+        if (baseResponse.skippedObscuredCount >= 2) return true
+        if (usedFallback && count <= FALLBACK_LOW_RECALL_RESCUE_THRESHOLD) return true
+        if (uncoveredOcrClusterCount >= 2) return true
+        if (uncoveredOcrClusterCount == 1 && count <= 16) return true
+        return false
     }
 
     internal fun mergeRescueProducts(
@@ -787,61 +1275,154 @@ class ShelfScannerRepository(
             return baseResponse
         }
 
+        val newlyAddedCount = (mergedList.size - baseResponse.products.size).coerceAtLeast(0)
+        val remainingSkipped = (baseResponse.skippedObscuredCount - newlyAddedCount).coerceAtLeast(0)
+
         val updatedSummary = rescueParsed.summary
             .takeIf { it.isNotBlank() && mergedList.size > baseResponse.products.size }
             ?: "Terdeteksi ${mergedList.size} produk unik di rak setelah pemindaian menyeluruh."
 
         Log.d(
             TAG,
-            "Low-recall rescue expanded shelf: ${baseResponse.products.size} -> ${mergedList.size} unique products"
+            "Gap-fill rescue expanded shelf: ${baseResponse.products.size} -> ${mergedList.size} unique products (+$newlyAddedCount)"
         )
 
         return GeminiShelfResponse(
             products = mergedList,
             shelfSummary = updatedSummary,
             duplicateMergedCount = baseResponse.duplicateMergedCount + processed.duplicateMergedCount,
-            skippedObscuredCount = baseResponse.skippedObscuredCount
+            skippedObscuredCount = remainingSkipped
         )
     }
 
+    internal fun findUncoveredDetectorRegions(
+        detectorRegions: List<DetectedShelfRegion>,
+        detectedProducts: List<RawShelfProduct>
+    ): List<DetectedShelfRegion> {
+        if (detectorRegions.isEmpty() || detectedProducts.isEmpty()) return emptyList()
+        return detectorRegions.filter { region ->
+            val rb = region.box2d
+            val rCy = (rb.safeYmin + rb.safeYmax) / 2
+            val rCx = (rb.safeXmin + rb.safeXmax) / 2
+            detectedProducts.none { p ->
+                val pb = p.box2d
+                val pW = (pb.safeXmax - pb.safeXmin).coerceAtLeast(1)
+                val pH = (pb.safeYmax - pb.safeYmin).coerceAtLeast(1)
+                val inBox = rCy in (pb.safeYmin - 20)..(pb.safeYmax + 20) &&
+                    rCx in (pb.safeXmin - 20)..(pb.safeXmax + 20)
+                if (inBox) return@none true
+                // Also allow multi-facing horizontal spans for already-merged identical facings
+                if (p.facingCount > 1) {
+                    val sameRow = rCy in (pb.safeYmin - pH / 4)..(pb.safeYmax + pH / 4)
+                    val pCx = (pb.safeXmin + pb.safeXmax) / 2
+                    val maxSpan = ((p.facingCount + 0.5) * pW).roundToInt()
+                    if (sameRow && abs(rCx - pCx) <= maxSpan) return@none true
+                }
+                false
+            }
+        }
+    }
+
     private suspend fun attemptLowRecallRescue(
-        bitmap: Bitmap,
+        fullBitmap: Bitmap,
+        transportBitmap: Bitmap,
         baseResponse: GeminiShelfResponse,
         useFallbackModel: Boolean,
+        uncoveredOcrHints: List<OcrTextHint>,
+        uncoveredDetectorBoxes: List<BoundingBox> = emptyList(),
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>
     ): GeminiShelfResponse {
         val rescueModel = if (useFallbackModel) fallbackLiteModel else heliumModel
-        val alreadyListed = baseResponse.products.joinToString("\n") { p ->
-            "- ${p.name} [box: ${p.box2d.ymin},${p.box2d.xmin},${p.box2d.ymax},${p.box2d.xmax}]"
-        }
-        val rescuePrompt = """
-            PEMINDAIAN ULANG KHUSUS PRODUK TERLEWAT.
-            Sebelumnya baru ${baseResponse.products.size} produk terdeteksi:
-            $alreadyListed
-
-            TUGAS: Periksa kembali SELURUH foto dari baris rak paling atas hingga paling bawah serta sisi kiri dan kanan.
-            Ekstrak SEMUA produk unik LAIN (merek, varian, atau ukuran berbeda, baik food_beverage maupun non_food) yang BELUM masuk daftar di atas.
-            - JANGAN ulangi produk/kotak yang sudah terdaftar di atas.
-            - Jika tag harga tidak terlihat atau produk di tepi/rak bawah agak miring, TETAP masukkan dengan price_evidence: null dan is_price_estimated: true.
-            - Kembalikan hingga 25 produk tambahan dalam format JSON sesuai skema.
-        """.trimIndent()
-
-        val rescueContent = content {
-            image(bitmap)
-            text(rescuePrompt)
+        val focusedCropRegion = computeFocusedRescueCrop(uncoveredOcrHints, uncoveredDetectorBoxes)
+        val (targetBitmap, actualCropBox) = if (focusedCropRegion != null) {
+            val (cropped, clamped) = ImageUtils.cropNormalizedRegion(fullBitmap, focusedCropRegion, paddingFraction = 0.03f)
+            val transportCrop = ImageUtils.compressForTransport(cropped)
+            if (transportCrop !== cropped && !cropped.isRecycled) cropped.recycle()
+            Log.d(TAG, "Using 2x optical-zoom rescue crop: [${clamped.ymin},${clamped.xmin},${clamped.ymax},${clamped.xmax}]")
+            transportCrop to clamped
+        } else {
+            transportBitmap to null
         }
 
-        return try {
-            val rescueJson = withTimeout(RESCUE_TIMEOUT_MS) {
-                rescueModel.generateContent(rescueContent).text.orEmpty()
+        try {
+            val alreadyListed = baseResponse.products.joinToString("\n") { p ->
+                "- ${p.brand.ifBlank { "-" }} | ${p.name} [box: ${p.box2d.ymin},${p.box2d.xmin},${p.box2d.ymax},${p.box2d.xmax}]"
             }
-            if (rescueJson.isBlank()) baseResponse
-            else mergeRescueProducts(baseResponse, rescueJson, cloudProfiles)
+            val uncoveredSection = buildString {
+                if (uncoveredOcrHints.isNotEmpty()) {
+                    val coords = uncoveredOcrHints.take(16).joinToString("\n") { h ->
+                        "- Teks \"${h.text}\" di koordinat [${h.box2d.ymin},${h.box2d.xmin},${h.box2d.ymax},${h.box2d.xmax}]"
+                    }
+                    appendLine("\nAREA KEMASAN YANG TERBACA OCR LOKAL TETAPI BELUM MASUK DAFTAR (WAJIB DIPERIKSA):")
+                    appendLine(coords)
+                }
+                if (uncoveredDetectorBoxes.isNotEmpty()) {
+                    val detCoords = uncoveredDetectorBoxes.take(12).joinToString("; ") { b ->
+                        "[${b.ymin},${b.xmin},${b.ymax},${b.xmax}]"
+                    }
+                    appendLine("KOTAK DETEKTOR ML LOKAL YANG BELUM MEMILIKI PRODUK: $detCoords")
+                }
+            }
+            val cropNotice = if (actualCropBox != null) {
+                "FOTO INI ADALAH POTONGAN ZOOM AREA RAK YANG TERLEWAT. Kembalikan box_2d [0..1000] relatif terhadap potongan gambar ini.\n"
+            } else {
+                ""
+            }
+            val rescuePrompt = """
+                PENYISIRAN CELAH RAK KHUSUS PRODUK UNIK YANG TERLEWAT.
+                $cropNotice
+                Pada sapuan awal baru ${baseResponse.products.size} SKU unik yang tercatat:
+                $alreadyListed
+                $uncoveredSection
+                TUGAS: Periksa setiap celah rak yang BELUM tercakup oleh daftar di atas, mulai dari baris paling atas, tengah, hingga paling bawah serta sisi tepi kiri dan kanan.
+                1. Ekstrak SEMUA produk unik LAIN yang terlihat (beda merek, beda warna kemasan/rasa/varian di sebelah produk yang sudah ada, atau beda ukuran kemasan, baik food_beverage maupun non_food).
+                2. JANGAN ulangi produk yang merek + varian + ukurannya sudah sama persis dengan daftar di atas.
+                3. Jika tag harga tidak terlihat, kemasan agak kecil/miring, atau berada di pinggir foto, TETAP masukkan dengan price_evidence: null dan is_price_estimated: true.
+                4. Tulis short_insight maks 4 kata atau null. Kembalikan hingga 30 produk tambahan dalam JSON sesuai skema.
+            """.trimIndent()
+
+            val rescueContent = content {
+                image(targetBitmap)
+                text(rescuePrompt)
+            }
+
+            val rescueJson = withTimeout(RESCUE_TIMEOUT_MS) {
+                generateJsonRecoveringStopped(rescueModel, rescueContent)
+            }
+            if (rescueJson.isBlank()) return baseResponse
+
+            if (actualCropBox == null) {
+                return mergeRescueProducts(baseResponse, rescueJson, cloudProfiles)
+            }
+            val rescueParsed = parseRawProductsFromJson(rescueJson, idPrefix = "rescue_")
+            if (rescueParsed.rawProducts.isEmpty()) return baseResponse
+            val remapped = rescueParsed.rawProducts.map { item ->
+                item.copy(box2d = ImageUtils.remapBoxToFullImage(item.box2d, actualCropBox))
+            }
+            val processed = ShelfProductPostProcessor.process(
+                rawProducts = baseResponse.products + remapped,
+                reportedSkippedObscured = 0,
+                cloudProfiles = cloudProfiles
+            )
+            if (processed.products.size <= baseResponse.products.size) return baseResponse
+            val addedCount = (processed.products.size - baseResponse.products.size).coerceAtLeast(0)
+            Log.d(TAG, "2x-zoom rescue expanded shelf: ${baseResponse.products.size} -> ${processed.products.size} (+$addedCount)")
+            return GeminiShelfResponse(
+                products = processed.products,
+                shelfSummary = rescueParsed.summary.takeIf { it.isNotBlank() }
+                    ?: "Terdeteksi ${processed.products.size} produk unik di rak setelah penyisiran zoom otomatis.",
+                duplicateMergedCount = baseResponse.duplicateMergedCount + processed.duplicateMergedCount,
+                skippedObscuredCount = (baseResponse.skippedObscuredCount - addedCount).coerceAtLeast(0)
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Low-recall rescue pass skipped (${e.javaClass.simpleName}): ${e.message}")
-            baseResponse
+            Log.w(TAG, "Gap-fill rescue pass skipped (${e.javaClass.simpleName}): ${e.message}")
+            return baseResponse
+        } finally {
+            if (targetBitmap !== transportBitmap && targetBitmap !== fullBitmap && !targetBitmap.isRecycled) {
+                targetBitmap.recycle()
+            }
         }
     }
 
@@ -992,10 +1573,12 @@ class ShelfScannerRepository(
         return chain.any { t ->
             val msgLower = t.message.orEmpty().lowercase()
             t is RequestTimeoutException ||
+                t is ResponseStoppedException ||
                 t is QuotaExceededException ||
                 t is IOException ||
                 t is JSONException ||
                 t is ServerException ||
+                "max_tokens" in msgLower ||
                 TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(t.message.orEmpty()) ||
                 MODEL_UNAVAILABLE_REGEX.containsMatchIn(t.message.orEmpty()) ||
                 "not found" in msgLower ||
@@ -1014,10 +1597,17 @@ class ShelfScannerRepository(
         }
     }
 
+    private data class ScanExecutionResult<T>(
+        val value: T,
+        val usedWeakFallback: Boolean,
+        val modelLabel: String
+    )
+
     private suspend fun <T> executeShelfScanWithFallback(
         onStatus: (String) -> Unit,
+        useDeepThinking: Boolean = false,
         block: suspend (GenerativeModel) -> T
-    ): Pair<T, Boolean> {
+    ): ScanExecutionResult<T> {
         data class ModelTier(
             val label: String,
             val model: GenerativeModel,
@@ -1028,16 +1618,16 @@ class ShelfScannerRepository(
 
         val tiers = listOf(
             ModelTier(
-                label = "gemini-helium",
-                model = heliumModel,
-                timeoutMs = PRIMARY_TIMEOUT_MS,
+                label = if (useDeepThinking) "gemini-helium-medium" else "gemini-helium",
+                model = if (useDeepThinking) heliumDeepModel else heliumModel,
+                timeoutMs = if (useDeepThinking) 28_000L else PRIMARY_TIMEOUT_MS,
                 isWeakFallback = false,
                 retryBackoffsMs = listOf(PRIMARY_RETRY_BACKOFF_MS)
             ),
             ModelTier(
-                label = "gemini-4-hydrogen",
-                model = hydrogenModel,
-                timeoutMs = PRIMARY_TIMEOUT_MS,
+                label = if (useDeepThinking) "gemini-4-hydrogen-medium" else "gemini-4-hydrogen",
+                model = if (useDeepThinking) hydrogenDeepModel else hydrogenModel,
+                timeoutMs = if (useDeepThinking) 26_000L else SECONDARY_TIMEOUT_MS,
                 isWeakFallback = false,
                 retryBackoffsMs = listOf(PRIMARY_RETRY_BACKOFF_MS)
             ),
@@ -1051,20 +1641,33 @@ class ShelfScannerRepository(
         )
 
         var lastError: Exception? = null
+        var skipHeavyBackupAfterTimeout = false
         for ((index, tier) in tiers.withIndex()) {
+            if (index == 1 && skipHeavyBackupAfterTimeout) {
+                Log.d(TAG, "Skipping tier #1 (${tier.label}) after tier #0 timeout to avoid stacked latency; fast-tracking to ${tiers.last().label}")
+                continue
+            }
             val hasNextTier = index < tiers.lastIndex
             for (attempt in 0..tier.retryBackoffsMs.size) {
                 val tierStart = System.currentTimeMillis()
                 try {
                     val result = withTimeout(tier.timeoutMs) { block(tier.model) }
                     Log.d(TAG, "Model tier #$index (${tier.label}) succeeded (attempt ${attempt + 1}) in ${System.currentTimeMillis() - tierStart}ms")
-                    return result to tier.isWeakFallback
+                    return ScanExecutionResult(
+                        value = result,
+                        usedWeakFallback = tier.isWeakFallback,
+                        modelLabel = tier.label
+                    )
                 } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
                     lastError = e
+                    if (index == 0) {
+                        skipHeavyBackupAfterTimeout = true
+                    }
                     Log.w(TAG, "Model tier #$index (${tier.label}) timed out after ${tier.timeoutMs}ms", e)
                     if (hasNextTier) {
-                        onStatus("${tier.label} butuh waktu lama, beralih ke model cadangan...")
+                        val nextLabel = if (index == 0) tiers.last().label else tiers[index + 1].label
+                        onStatus("${tier.label} butuh waktu lama, beralih cepat ke $nextLabel...")
                     }
                     break
                 } catch (e: CancellationException) {

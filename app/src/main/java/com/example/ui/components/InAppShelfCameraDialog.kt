@@ -4,15 +4,19 @@ import android.net.Uri
 import android.util.Log
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,8 +55,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -59,7 +69,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.ImageUtils
+import kotlinx.coroutines.delay
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 private const val CAM_TAG = "InAppShelfCamera"
@@ -85,7 +98,17 @@ fun InAppShelfCameraDialog(
     var isLowLight by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
     val lastLumaSampleMs = remember { AtomicLong(0L) }
+
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            delay(1_100L)
+            focusPoint = null
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -121,7 +144,7 @@ fun InAppShelfCameraDialog(
                                 it.surfaceProvider = previewView.surfaceProvider
                             }
                             val capture = ImageCapture.Builder()
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                                 .build()
                             val analyzer = ImageAnalysis.Builder()
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -172,8 +195,40 @@ fun InAppShelfCameraDialog(
                 }
             )
 
-            // Shelf-Row Framing Guide Grid
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            // Shelf-Row Framing Guide Grid + Tap-to-Focus + Pinch-to-Zoom Surface
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { previewSize = it }
+                    .pointerInput(camera) {
+                        detectTransformGestures { _, _, zoomChange, _ ->
+                            val cam = camera ?: return@detectTransformGestures
+                            val zoomState = cam.cameraInfo.zoomState.value ?: return@detectTransformGestures
+                            val nextZoom = (zoomRatio * zoomChange)
+                                .coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio.coerceAtMost(5f))
+                            zoomRatio = nextZoom
+                            runCatching { cam.cameraControl.setZoomRatio(nextZoom) }
+                        }
+                    }
+                    .pointerInput(camera, previewSize) {
+                        detectTapGestures { offset ->
+                            val cam = camera ?: return@detectTapGestures
+                            if (previewSize.width <= 0 || previewSize.height <= 0) return@detectTapGestures
+                            focusPoint = offset
+                            runCatching {
+                                val factory = SurfaceOrientedMeteringPointFactory(
+                                    previewSize.width.toFloat(),
+                                    previewSize.height.toFloat()
+                                )
+                                val point = factory.createPoint(offset.x, offset.y)
+                                val action = FocusMeteringAction.Builder(point)
+                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                    .build()
+                                cam.cameraControl.startFocusAndMetering(action)
+                            }
+                        }
+                    }
+            ) {
                 val guideColor = Color.White.copy(alpha = 0.32f)
                 val stroke = 1.5.dp.toPx()
                 val marginX = size.width * 0.05f
@@ -188,6 +243,15 @@ fun InAppShelfCameraDialog(
                         start = Offset(marginX, y),
                         end = Offset(size.width - marginX, y),
                         strokeWidth = stroke
+                    )
+                }
+
+                focusPoint?.let { fp ->
+                    drawCircle(
+                        color = Color(0xFF10B981),
+                        radius = 34.dp.toPx(),
+                        center = fp,
+                        style = Stroke(width = 2.5.dp.toPx())
                     )
                 }
             }
@@ -218,7 +282,11 @@ fun InAppShelfCameraDialog(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "Sejajarkan rak & label harga",
+                        text = if (zoomRatio > 1.05f) {
+                            String.format(Locale.US, "Zoom %.1fx • Ketuk untuk fokus", zoomRatio)
+                        } else {
+                            "Ketuk untuk fokus • Cubit untuk zoom"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)

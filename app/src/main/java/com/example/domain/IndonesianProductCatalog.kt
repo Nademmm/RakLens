@@ -870,13 +870,13 @@ object IndonesianProductCatalog {
             if (entry.unit != unit) return@firstOrNull false
             if (entry.requiredTokens.isEmpty() && entry.anyOfTokens.isEmpty()) return@firstOrNull false
 
-            val hasAllRequired = entry.requiredTokens.all { req -> req in tokens }
+            val hasAllRequired = entry.requiredTokens.all { req -> tokenMatchesFuzzy(req, tokens) }
             if (!hasAllRequired) return@firstOrNull false
 
-            val hasAnyRequired = entry.anyOfTokens.isEmpty() || entry.anyOfTokens.any { opt -> opt in tokens }
+            val hasAnyRequired = entry.anyOfTokens.isEmpty() || entry.anyOfTokens.any { opt -> tokenMatchesFuzzy(opt, tokens) }
             if (!hasAnyRequired) return@firstOrNull false
 
-            val hasForbidden = entry.forbiddenTokens.any { bad -> bad in tokens }
+            val hasForbidden = entry.forbiddenTokens.any { bad -> tokenMatchesFuzzy(bad, tokens) }
             !hasForbidden
         }
     }
@@ -947,11 +947,75 @@ object IndonesianProductCatalog {
 
     private fun round1(v: Double): Double = (v * 10.0).roundToInt() / 10.0
 
+    /**
+     * Step 2.1: OCR-typo-resilient tokenization & matching.
+     * Normalizes classic OCR digit-to-letter homoglyphs inside alphabetic words (e.g. "U1tra" -> "ultra",
+     * "Mi1k" -> "milk", "P0cari" -> "pocari") and allows Levenshtein edit distance <= 1 ONLY on tokens
+     * of length >= 5 (applied symmetrically to required, anyOf, and forbidden tokens so variants never collide).
+     */
+    internal fun tokenMatchesFuzzy(target: String, candidateTokens: Set<String>): Boolean {
+        if (target in candidateTokens) return true
+        if (target.length < 5) return false
+        return candidateTokens.any { tok ->
+            tok.length >= 5 &&
+                kotlin.math.abs(tok.length - target.length) <= 1 &&
+                isWithinEditDistanceOne(target, tok)
+        }
+    }
+
+    private fun isWithinEditDistanceOne(a: String, b: String): Boolean {
+        val la = a.length
+        val lb = b.length
+        if (kotlin.math.abs(la - lb) > 1) return false
+        if (la == lb) {
+            var diffs = 0
+            for (i in 0 until la) {
+                if (a[i] != b[i]) {
+                    diffs++
+                    if (diffs > 1) return false
+                }
+            }
+            return diffs <= 1
+        }
+        val shorter = if (la < lb) a else b
+        val longer = if (la < lb) b else a
+        var i = 0
+        var j = 0
+        var skipped = false
+        while (i < shorter.length && j < longer.length) {
+            if (shorter[i] == longer[j]) {
+                i++
+                j++
+            } else {
+                if (skipped) return false
+                skipped = true
+                j++
+            }
+        }
+        return true
+    }
+
+    private fun normalizeOcrHomoglyphs(token: String): String {
+        val hasLetter = token.any { it in 'a'..'z' }
+        if (!hasLetter) return token
+        return token
+            .replace('0', 'o')
+            .replace('1', 'l')
+            .replace('5', 's')
+    }
+
     private fun tokenize(raw: String): Set<String> {
-        return raw.lowercase()
+        val rawTokens = raw.lowercase()
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() }
-            .toSet()
+        val out = LinkedHashSet<String>(rawTokens.size * 2)
+        for (tok in rawTokens) {
+            out.add(tok)
+            val norm = normalizeOcrHomoglyphs(tok)
+            if (norm != tok) out.add(norm)
+            if ("rn" in norm) out.add(norm.replace("rn", "m"))
+        }
+        return out
     }
 }

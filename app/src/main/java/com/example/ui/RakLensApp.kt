@@ -84,8 +84,15 @@ import com.example.data.ImageUtils
 import com.example.data.ProductCatalogRepository
 import com.example.data.ShareCardRenderer
 import com.example.data.ShelfCloudRepository
+import com.example.data.ShelfScannerRepository
 import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.RakLensDatabase
+import com.example.data.ml.CommunityVisualIndexSyncRepository
+import com.example.data.ml.GeminiNanoAvailability
+import com.example.data.ml.OnDeviceGeminiNanoClient
+import com.example.data.ml.OnDeviceHybridShelfRecognizer
+import com.example.data.ml.OnDeviceShelfDetector
+import com.example.data.ml.OnDeviceVisualEmbedder
 import com.example.domain.ShelfMathEngine
 import com.example.model.ComparisonViewMode
 import com.example.model.DietPreferences
@@ -107,6 +114,7 @@ import com.example.ui.components.HeroVerdictCard
 import com.example.ui.components.HistoryTabScreen
 import com.example.ui.components.InAppShelfCameraDialog
 import com.example.ui.components.ManualAddProductSheet
+import com.example.ui.components.MlDiagnosticsSheet
 import com.example.ui.components.OnboardingDialog
 import com.example.ui.components.PriceHistoryAnalyzer
 import com.example.ui.components.PriceHistorySheet
@@ -116,6 +124,7 @@ import com.example.ui.components.ProductFilterBar
 import com.example.ui.components.RankedProductCard
 import com.example.ui.components.SaveWithStoreDialog
 import com.example.ui.components.ScanErrorView
+import com.example.ui.components.ShelfProductSearchBar
 import com.example.ui.components.SpatialShelfViewer
 import com.example.ui.components.StagedLoadingView
 import com.example.ui.components.SugarDiarySheet
@@ -152,6 +161,8 @@ fun RakLensApp(
     onUpdateShoppingBudget: (Double) -> Unit = {},
     showOnboarding: Boolean = false,
     onDismissOnboarding: () -> Unit = {},
+    shareVisualEmbeddingsOptIn: Boolean = false,
+    onToggleShareVisualEmbeddings: (Boolean) -> Unit = {},
     initialShortcutAction: String? = null
 ) {
     val currentUser by remember { Firebase.auth.authStateFlow() }
@@ -185,6 +196,8 @@ fun RakLensApp(
                 onUpdateShoppingBudget = onUpdateShoppingBudget,
                 showOnboarding = showOnboarding,
                 onDismissOnboarding = onDismissOnboarding,
+                shareVisualEmbeddingsOptIn = shareVisualEmbeddingsOptIn,
+                onToggleShareVisualEmbeddings = onToggleShareVisualEmbeddings,
                 initialShortcutAction = initialShortcutAction,
                 onRequestSignIn = { showOptionalAuth = true }
             )
@@ -203,6 +216,8 @@ private fun RakLensMainShell(
     onUpdateShoppingBudget: (Double) -> Unit,
     showOnboarding: Boolean,
     onDismissOnboarding: () -> Unit,
+    shareVisualEmbeddingsOptIn: Boolean,
+    onToggleShareVisualEmbeddings: (Boolean) -> Unit,
     initialShortcutAction: String?,
     onRequestSignIn: () -> Unit
 ) {
@@ -216,12 +231,37 @@ private fun RakLensMainShell(
     val localRepository = remember(context) {
         LocalRakLensRepository(RakLensDatabase.getInstance(context).dao())
     }
+    val visualEmbedder = remember(context) { OnDeviceVisualEmbedder(context) }
+    val shelfDetector = remember(context) { OnDeviceShelfDetector(context) }
+    val geminiNanoClient = remember { OnDeviceGeminiNanoClient() }
+    val hybridRecognizer = remember(visualEmbedder, shelfDetector, geminiNanoClient) {
+        OnDeviceHybridShelfRecognizer(
+            embedder = visualEmbedder,
+            detector = shelfDetector,
+            geminiNanoClient = geminiNanoClient
+        )
+    }
+    val communityVisualSync = remember(context) { CommunityVisualIndexSyncRepository(context) }
+
+    DisposableEffect(visualEmbedder, shelfDetector) {
+        onDispose {
+            visualEmbedder.close()
+            shelfDetector.close()
+        }
+    }
 
     val scannerViewModel: RakLensViewModel = viewModel(
         key = "scanner_$sessionKey",
         factory = viewModelFactory {
             initializer {
-                RakLensViewModel(catalogRepository = catalogRepository)
+                RakLensViewModel(
+                    repository = ShelfScannerRepository(
+                        hybridRecognizer = hybridRecognizer,
+                        localRepository = localRepository
+                    ),
+                    catalogRepository = catalogRepository,
+                    localRepository = localRepository
+                )
             }
         }
     )
@@ -254,10 +294,26 @@ private fun RakLensMainShell(
     var showDietPrefsSheet by rememberSaveable { mutableStateOf(false) }
     var showSugarDiarySheet by rememberSaveable { mutableStateOf(false) }
     var showPriceHistorySheet by rememberSaveable { mutableStateOf(false) }
+    var showMlDiagnosticsSheet by rememberSaveable { mutableStateOf(false) }
+    var isSyncingVisualIndex by remember { mutableStateOf(false) }
+    var geminiNanoStatus by remember { mutableStateOf(GeminiNanoAvailability.UNAVAILABLE) }
     var showPrivacyPolicyDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteAccountDialog by rememberSaveable { mutableStateOf(false) }
     var isDeletingAccount by remember { mutableStateOf(false) }
     var showInAppCamera by remember { mutableStateOf(false) }
+
+    val telemetryRows by remember(localRepository) { localRepository.observeScanTelemetry() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val visualIndexCount by remember(localRepository) { localRepository.observeActiveEmbeddingCount() }
+        .collectAsStateWithLifecycle(initialValue = 0)
+
+    LaunchedEffect(geminiNanoClient, communityVisualSync, localRepository, shareVisualEmbeddingsOptIn, user?.uid) {
+        geminiNanoStatus = geminiNanoClient.checkAvailability()
+        communityVisualSync.syncWithCloud(
+            localRepository = localRepository,
+            allowOptInUpload = shareVisualEmbeddingsOptIn && user != null
+        )
+    }
     var pendingSaveAnalysis by remember { mutableStateOf<ShelfAnalysisResult?>(null) }
     var shortcutHandled by rememberSaveable { mutableStateOf(false) }
 
@@ -591,6 +647,7 @@ private fun RakLensMainShell(
                 onOpenDietPreferences = { showDietPrefsSheet = true },
                 onOpenSugarDiary = { showSugarDiarySheet = true },
                 onOpenPriceHistory = { showPriceHistorySheet = true },
+                onOpenMlDiagnostics = { showMlDiagnosticsSheet = true },
                 onOpenPrivacyPolicy = { showPrivacyPolicyDialog = true },
                 onOpenDeleteAccountOrData = { showDeleteAccountDialog = true }
             )
@@ -804,8 +861,12 @@ private fun RakLensMainShell(
                         is ScanScreenState.Success -> {
                             val listState = rememberLazyListState()
                             val analysis = screen.analysis
-                            val filteredProducts = remember(analysis.rankedProducts, uiState.activeFilter) {
-                                filterRankedProducts(analysis.rankedProducts, uiState.activeFilter)
+                            val filteredProducts = remember(analysis.rankedProducts, uiState.activeFilter, uiState.shelfSearchQuery) {
+                                filterRankedProducts(
+                                    items = analysis.rankedProducts,
+                                    filter = uiState.activeFilter,
+                                    searchQuery = uiState.shelfSearchQuery
+                                )
                             }
                             val isSavedHistory = cloudViewModel.buildScanSignature(analysis) in savedSignatures
 
@@ -892,6 +953,15 @@ private fun RakLensMainShell(
                                                 activeFilter = uiState.activeFilter,
                                                 onSelectFilter = scannerViewModel::setFilter
                                             )
+                                        }
+
+                                        if (analysis.rankedProducts.size >= 5) {
+                                            item(key = "shelf_search") {
+                                                ShelfProductSearchBar(
+                                                    query = uiState.shelfSearchQuery,
+                                                    onQueryChange = scannerViewModel::updateShelfSearchQuery
+                                                )
+                                            }
                                         }
 
                                         if (uiState.viewMode == ComparisonViewMode.CARDS) {
@@ -1023,6 +1093,15 @@ private fun RakLensMainShell(
                                         )
                                     }
 
+                                    if (analysis.rankedProducts.size >= 5) {
+                                        item(key = "shelf_search_mobile") {
+                                            ShelfProductSearchBar(
+                                                query = uiState.shelfSearchQuery,
+                                                onQueryChange = scannerViewModel::updateShelfSearchQuery
+                                            )
+                                        }
+                                    }
+
                                     if (uiState.viewMode == ComparisonViewMode.CARDS) {
                                         itemsIndexed(
                                             items = filteredProducts,
@@ -1135,6 +1214,11 @@ private fun RakLensMainShell(
                     proteinG = p.proteinGPerPack,
                     caloriesKcal = p.caloriesKcalPerPack
                 )
+            },
+            onReportWrongRecognition = { p ->
+                scannerViewModel.reportWrongRecognition(p) { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
             }
         )
     }
@@ -1183,6 +1267,53 @@ private fun RakLensMainShell(
         )
     }
 
+    if (showMlDiagnosticsSheet) {
+        val embedderLabel = if (visualEmbedder.isUsingMediaPipe) {
+            "MediaPipe MobileNetV3"
+        } else {
+            "Deskriptor Visual Lokal"
+        }
+        val detectorLabel = if (shelfDetector.activeEngineName == OnDeviceShelfDetector.ENGINE_CUSTOM_TFLITE) {
+            "MediaPipe EfficientDet (Custom)"
+        } else {
+            "ML Kit Tiled Multi-Object + OCR"
+        }
+        MlDiagnosticsSheet(
+            telemetryRows = telemetryRows,
+            visualIndexCount = visualIndexCount,
+            embedderEngineLabel = embedderLabel,
+            detectorEngineLabel = detectorLabel,
+            geminiNanoStatus = geminiNanoStatus,
+            shareEmbeddingsOptIn = shareVisualEmbeddingsOptIn,
+            isSignedIn = user != null,
+            isSyncing = isSyncingVisualIndex,
+            onToggleShareEmbeddings = onToggleShareVisualEmbeddings,
+            onSyncCommunityIndex = {
+                scope.launch {
+                    isSyncingVisualIndex = true
+                    try {
+                        val summary = communityVisualSync.syncWithCloud(
+                            localRepository = localRepository,
+                            allowOptInUpload = shareVisualEmbeddingsOptIn && user != null
+                        )
+                        snackbarHostState.showSnackbar(
+                            "Sinkronisasi selesai: ${summary.downloadedCount} diunduh, ${summary.uploadedCount} dibagikan."
+                        )
+                    } finally {
+                        isSyncingVisualIndex = false
+                    }
+                }
+            },
+            onClearVisualIndex = {
+                scope.launch {
+                    localRepository.clearAllVisualEmbeddings()
+                    snackbarHostState.showSnackbar("Indeks visual lokal telah direset.")
+                }
+            },
+            onDismiss = { showMlDiagnosticsSheet = false }
+        )
+    }
+
     if (showPrivacyPolicyDialog) {
         PrivacyPolicyDialog(onDismiss = { showPrivacyPolicyDialog = false })
     }
@@ -1197,6 +1328,9 @@ private fun RakLensMainShell(
                     isDeletingAccount = true
                     try {
                         cloudViewModel.clearAllLocalData()
+                        localRepository.clearScanTelemetry()
+                        localRepository.clearAllVisualEmbeddings()
+                        onToggleShareVisualEmbeddings(false)
                         onUpdateDietPreferences(DietPreferences())
                         onUpdateShoppingBudget(0.0)
                         if (user != null) {

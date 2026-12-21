@@ -58,7 +58,7 @@ object ShelfProductPostProcessor {
         setOf("sapi", "beef", "panggang", "bbq", "barbeque", "barbecue"),
         setOf("ayam", "chicken", "bawang", "onion"),
         setOf("pedas", "spicy", "balado", "cabai", "cabe", "chili", "hot"),
-        setOf("rumput", "seaweed", "nori"),
+        setOf("rumput", "seaweed", "nori", "rumputlaut"),
         setOf("apel", "apple"),
         setOf("lemon", "jeruk", "orange", "leci", "lychee", "mangga", "mango"),
         setOf("markisa", "passion"),
@@ -69,9 +69,24 @@ object ShelfProductPostProcessor {
         setOf("taro", "pisang", "banana", "melon", "karamel", "caramel", "almond", "cashew", "tempe", "singkong"),
         setOf("rendang", "soto", "kari", "curry", "kaldu", "seafood", "jagung", "corn"),
         setOf("hazelnut", "gulaaren", "aren", "tarik", "kelapa", "coconut", "pandan"),
+        setOf("anggur", "grape", "blackcurrant", "blueberry", "jambu", "guava", "peach", "persik", "yuzu"),
+        setOf("asin", "salted", "salt", "teriyaki", "matah", "geprek", "rica"),
+        setOf("extra", "ekstra", "double", "max", "rich", "crispy", "crunchy"),
         setOf("rose", "mawar", "lavender", "sereh", "lemongrass", "pine", "cemara", "mint", "menthol", "cool", "sakura", "bali", "classic", "fresh"),
         setOf("dandruff", "hairfall", "damage", "smooth", "silky", "hijab", "gentle", "sensitive", "charcoal"),
         setOf("gold", "black", "white", "pink", "blue", "red", "purple", "kids", "junior")
+    )
+
+    private val tokenSpellingAliases: Map<String, String> = mapOf(
+        "coklat" to "cokelat",
+        "stroberi" to "strawberry",
+        "vanila" to "vanilla",
+        "klasik" to "classic",
+        "mie" to "mi",
+        "pedes" to "pedas",
+        "barbeque" to "bbq",
+        "barbecue" to "bbq",
+        "yoghurt" to "yogurt"
     )
 
     private val sizeTokenRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg|pcs)\b""")
@@ -152,13 +167,12 @@ object ShelfProductPostProcessor {
 
         if (!hasSpecificIdentity) return true
 
-        // Only drop low-confidence items if they are truly tiny specks or ambiguous single-token guesses.
-        // Preserve slender vertical bottles (e.g. boxW=20, boxH=180) and cropped edge products whose
-        // price tag is outside the camera frame.
+        // Only drop low-confidence items if they are truly tiny specks or unanchored single-word guesses
+        // without an identified brand. Preserve real edge/small products when brand is explicitly read.
         if (item.confidence == DetectionConfidence.LOW && item.isPriceEstimated) {
             val isTinyBox = boxW < 16 || boxH < 16 || (boxW * boxH) < 400
-            val isWeakSingleToken = (specificNameTokens.size + specificBrandTokens.size) <= 1
-            if (isTinyBox || isWeakSingleToken) {
+            val isUnbrandedWeakSingleToken = specificBrandTokens.isEmpty() && specificNameTokens.size <= 1
+            if (isTinyBox || isUnbrandedWeakSingleToken) {
                 return true
             }
         }
@@ -267,11 +281,11 @@ object ShelfProductPostProcessor {
         val jaccard = jaccardSimilarity(tokensA, tokensB)
         val iou = computeIoU(a.box2d, b.box2d)
 
-        // If both items contain distinct non-noise tokens absent from the other (e.g. different scents/flavors/lines)
-        // and sit at separate horizontal/vertical locations (IoU < 0.50), treat them as distinct SKUs.
+        // If either item has any distinct non-noise token absent from the other (e.g. an unlisted sub-variant,
+        // flavor, or product line) and they sit at separate physical locations (IoU < 0.45), keep both SKUs!
         val onlyInA = tokensA - tokensB
         val onlyInB = tokensB - tokensA
-        if (onlyInA.isNotEmpty() && onlyInB.isNotEmpty() && iou < 0.50) {
+        if ((onlyInA.isNotEmpty() || onlyInB.isNotEmpty()) && iou < 0.45) {
             return false
         }
 
@@ -288,6 +302,7 @@ object ShelfProductPostProcessor {
             .lowercase()
             .replace(sizeTokenRegex, " ")
         return tokenizePlain(combined)
+            .map { tokenSpellingAliases[it] ?: it }
             .filterNot { it in skuNoiseWords || it.matches(Regex("""^\d+$""")) }
             .toSet()
     }

@@ -12,6 +12,7 @@ import com.example.data.OnDeviceShelfMlAnalyzer
 import com.example.data.OpenFoodFactsClient
 import com.example.data.ProductCatalogRepository
 import com.example.data.ShelfScannerRepository
+import com.example.data.local.LocalRakLensRepository
 import com.example.domain.IndonesianProductCatalog
 import com.example.domain.ShelfMathEngine
 import com.example.domain.ShelfProductPostProcessor
@@ -76,12 +77,14 @@ data class RakLensUiState(
     val isRescanningRegion: Boolean = false,
     val showManualAddSheet: Boolean = false,
     val isCompareMode: Boolean = false,
-    val compareProductIds: List<String> = emptyList()
+    val compareProductIds: List<String> = emptyList(),
+    val shelfSearchQuery: String = ""
 )
 
 class RakLensViewModel(
     private val repository: ShelfScannerRepository = ShelfScannerRepository(),
-    private val catalogRepository: ProductCatalogRepository? = null
+    private val catalogRepository: ProductCatalogRepository? = null,
+    private val localRepository: LocalRakLensRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RakLensUiState())
@@ -91,6 +94,10 @@ class RakLensViewModel(
     private var aiSummary: String = ""
     private var lastDuplicateMergedCount: Int = 0
     private var lastSkippedObscuredCount: Int = 0
+    private var lastOnDeviceMatchedCount: Int = 0
+    private var lastLlmCallsMade: Int = 0
+    private var lastModelUsed: String = ""
+    private var lastTelemetryScanId: String = ""
     private var lastBitmap: Bitmap? = null
     private var cachedCloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
     private var activeAnalysisJob: Job? = null
@@ -406,7 +413,24 @@ class RakLensViewModel(
                     } else state
                 }
             }
-            Log.d(TAG, "Shelf analysis completed in ${System.currentTimeMillis() - startMs}ms")
+            val durationMs = System.currentTimeMillis() - startMs
+            Log.d(TAG, "Shelf analysis completed in ${durationMs}ms (model=${response.modelUsed}, llmCalls=${response.llmCallsMade}, onDevice=${response.onDeviceMatchedCount})")
+
+            localRepository?.let { repo ->
+                runCatching {
+                    lastTelemetryScanId = repo.recordScanTelemetry(
+                        totalProducts = response.products.size,
+                        onDeviceMatchedCount = response.onDeviceMatchedCount,
+                        llmResolvedCount = (response.products.size - response.onDeviceMatchedCount).coerceAtLeast(0),
+                        llmCallsMade = response.llmCallsMade,
+                        modelUsed = response.modelUsed.ifBlank { "cloud-ai" },
+                        detectorBoxesFound = response.detectorBoxesFound,
+                        durationMs = durationMs
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Telemetry write skipped: ${err.message}")
+                }
+            }
 
             if (response.products.isEmpty()) {
                 val detail = response.shelfSummary.takeIf { it.isNotBlank() }
@@ -427,13 +451,19 @@ class RakLensViewModel(
             aiSummary = response.shelfSummary
             lastDuplicateMergedCount = response.duplicateMergedCount
             lastSkippedObscuredCount = response.skippedObscuredCount
+            lastOnDeviceMatchedCount = response.onDeviceMatchedCount
+            lastLlmCallsMade = response.llmCallsMade
+            lastModelUsed = response.modelUsed
             val currentGoal = _uiState.value.selectedGoal
             val evaluated = ShelfMathEngine.evaluate(
                 products = rawProducts,
                 goal = currentGoal,
                 aiShelfSummary = aiSummary,
                 duplicateMergedCount = lastDuplicateMergedCount,
-                skippedObscuredCount = lastSkippedObscuredCount
+                skippedObscuredCount = lastSkippedObscuredCount,
+                onDeviceMatchedCount = lastOnDeviceMatchedCount,
+                llmCallsMade = lastLlmCallsMade,
+                modelUsed = lastModelUsed
             )
 
             _uiState.update {
@@ -442,7 +472,8 @@ class RakLensViewModel(
                         bitmap = bitmap,
                         analysis = evaluated
                     ),
-                    selectedProductId = evaluated.winner?.product?.id
+                    selectedProductId = evaluated.winner?.product?.id,
+                    shelfSearchQuery = ""
                 )
             }
             onAnalysisSucceeded()
@@ -526,7 +557,10 @@ class RakLensViewModel(
                     goal = goal,
                     aiShelfSummary = aiSummary,
                     duplicateMergedCount = lastDuplicateMergedCount,
-                    skippedObscuredCount = lastSkippedObscuredCount
+                    skippedObscuredCount = lastSkippedObscuredCount,
+                    onDeviceMatchedCount = lastOnDeviceMatchedCount,
+                    llmCallsMade = lastLlmCallsMade,
+                    modelUsed = lastModelUsed
                 )
                 state.copy(
                     selectedGoal = goal,
@@ -536,6 +570,10 @@ class RakLensViewModel(
                 state.copy(selectedGoal = goal)
             }
         }
+    }
+
+    fun updateShelfSearchQuery(query: String) {
+        _uiState.update { it.copy(shelfSearchQuery = query.take(60)) }
     }
 
     fun setOverlayVisible(visible: Boolean) {
@@ -668,6 +706,24 @@ class RakLensViewModel(
     ) {
         if (newPriceIdr <= 0.0 || newNetValue <= 0.0) return
 
+        val previousItem = rawProducts.firstOrNull { it.id == productId }
+        if (previousItem != null && localRepository != null) {
+            val nameChanged = !newName.isNullOrBlank() && !newName.trim().equals(previousItem.name.trim(), ignoreCase = true)
+            viewModelScope.launch {
+                runCatching {
+                    localRepository.incrementScanUserCorrection(lastTelemetryScanId)
+                    if (nameChanged) {
+                        localRepository.invalidateVisualEmbeddingsForProduct(
+                            brand = previousItem.brand,
+                            name = previousItem.name,
+                            netValue = previousItem.netContentValue,
+                            unit = previousItem.netContentUnit.symbol
+                        )
+                    }
+                }
+            }
+        }
+
         rawProducts = rawProducts.map { item ->
             if (item.id == productId) {
                 val resolvedCategory = newCategory ?: item.category
@@ -728,6 +784,14 @@ class RakLensViewModel(
             }
         }
 
+        val updatedItem = rawProducts.firstOrNull { it.id == productId }
+        val activeBmp = lastBitmap
+        if (updatedItem != null && activeBmp != null && !activeBmp.isRecycled) {
+            viewModelScope.launch {
+                repository.learnSingleProductFromBitmap(activeBmp, updatedItem)
+            }
+        }
+
         _uiState.update { state ->
             val currentScreen = state.screenState
             if (currentScreen is ScanScreenState.Success) {
@@ -736,7 +800,10 @@ class RakLensViewModel(
                     goal = state.selectedGoal,
                     aiShelfSummary = aiSummary,
                     duplicateMergedCount = lastDuplicateMergedCount,
-                    skippedObscuredCount = lastSkippedObscuredCount
+                    skippedObscuredCount = lastSkippedObscuredCount,
+                    onDeviceMatchedCount = lastOnDeviceMatchedCount,
+                    llmCallsMade = lastLlmCallsMade,
+                    modelUsed = lastModelUsed
                 )
                 state.copy(
                     screenState = currentScreen.copy(analysis = updated),
@@ -747,6 +814,36 @@ class RakLensViewModel(
                 state.copy(editingProduct = null)
             }
         }
+    }
+
+    /**
+     * Phase 5 anti-poisoning safeguard: invalidates bad local visual embeddings for a misrecognized
+     * product, increments correction telemetry, and opens the product editor for immediate fix.
+     */
+    fun reportWrongRecognition(
+        product: RawShelfProduct,
+        onReported: (String) -> Unit = {}
+    ) {
+        if (localRepository != null) {
+            viewModelScope.launch {
+                runCatching {
+                    localRepository.invalidateVisualEmbeddingsForProduct(
+                        brand = product.brand,
+                        name = product.name,
+                        netValue = product.netContentValue,
+                        unit = product.netContentUnit.symbol
+                    )
+                    localRepository.incrementScanUserCorrection(lastTelemetryScanId)
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                detailProductId = null,
+                editingProduct = product
+            )
+        }
+        onReported("Sidik jari ML untuk \"${product.name}\" direset. Silakan koreksi nama atau harga produk.")
     }
 
     fun removeProduct(productId: String) {

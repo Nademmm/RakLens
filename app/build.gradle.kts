@@ -14,12 +14,16 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.raklens.xqvmkp"
-    minSdk = 24
+    minSdk = 28
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  androidResources {
+    noCompress += listOf("tflite", "lite")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -116,6 +120,9 @@ dependencies {
   implementation(libs.googleid)
   implementation(libs.play.services.code.scanner)
   implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.obj.detection)
+  implementation(libs.mlkit.genai.prompt)
+  implementation(libs.mediapipe.tasks.vision)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
@@ -126,6 +133,7 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
+  testImplementation(platform(libs.androidx.compose.bom))
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

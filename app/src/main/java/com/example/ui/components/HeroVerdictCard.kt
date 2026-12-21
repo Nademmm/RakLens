@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
@@ -97,7 +98,38 @@ fun HeroVerdictCard(
                     )
                 }
 
-                if (winner.product.isPriceEstimated && !winner.product.isUserEdited) {
+                val mlBadgeLabel = when {
+                    analysis.modelUsed == "local-cache" -> "Cache Lokal • 0 Kuota"
+                    analysis.llmCallsMade == 0 && analysis.onDeviceMatchedCount > 0 -> "ML Lokal • 0 Kuota"
+                    analysis.onDeviceMatchedCount > 0 && analysis.llmCallsMade > 0 -> "Hybrid ML • ${analysis.onDeviceMatchedCount}/${analysis.rankedProducts.size} Lokal"
+                    else -> null
+                }
+                if (mlBadgeLabel != null) {
+                    Surface(
+                        color = colors.surfaceCard.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("hero_ml_efficiency_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Memory,
+                                contentDescription = null,
+                                tint = colors.emeraldText,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = mlBadgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.emeraldText
+                            )
+                        }
+                    }
+                } else if (winner.product.isPriceEstimated && !winner.product.isUserEdited) {
                     Text(
                         text = "Estimasi harga",
                         style = MaterialTheme.typography.labelSmall,

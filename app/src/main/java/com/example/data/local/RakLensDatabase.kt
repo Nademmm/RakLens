@@ -11,9 +11,11 @@ import androidx.room.RoomDatabase
         LocalFavoriteRow::class,
         OfflineScanQueueRow::class,
         DailySugarLogRow::class,
-        PriceHistoryRow::class
+        PriceHistoryRow::class,
+        ScanTelemetryRow::class,
+        VisualProductEmbeddingRow::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class RakLensDatabase : RoomDatabase() {

@@ -207,6 +207,72 @@ class LocalRakLensRepository(
 
     suspend fun deletePriceHistory(id: String) = dao.deletePriceHistory(id)
 
+    // === Phase 0: Scan Telemetry ===
+    fun observeScanTelemetry(): Flow<List<ScanTelemetryRow>> = dao.observeScanTelemetry()
+
+    suspend fun recordScanTelemetry(
+        totalProducts: Int,
+        onDeviceMatchedCount: Int,
+        llmResolvedCount: Int,
+        llmCallsMade: Int,
+        modelUsed: String,
+        detectorBoxesFound: Int,
+        durationMs: Long
+    ): String {
+        val id = "tel_${UUID.randomUUID().toString().take(12)}"
+        dao.insertScanTelemetry(
+            ScanTelemetryRow(
+                id = id,
+                timestampMillis = System.currentTimeMillis(),
+                totalProducts = totalProducts.coerceAtLeast(0),
+                onDeviceMatchedCount = onDeviceMatchedCount.coerceAtLeast(0),
+                llmResolvedCount = llmResolvedCount.coerceAtLeast(0),
+                llmCallsMade = llmCallsMade.coerceAtLeast(0),
+                modelUsed = modelUsed.take(64),
+                detectorBoxesFound = detectorBoxesFound.coerceAtLeast(0),
+                durationMs = durationMs.coerceAtLeast(0L)
+            )
+        )
+        return id
+    }
+
+    suspend fun incrementScanUserCorrection(telemetryScanId: String) {
+        if (telemetryScanId.isNotBlank()) {
+            dao.incrementScanUserCorrection(telemetryScanId)
+        }
+    }
+
+    suspend fun clearScanTelemetry() = dao.clearScanTelemetry()
+
+    // === Phase 1 & 5: On-Device Visual Product Embeddings ===
+    fun observeActiveEmbeddingCount(): Flow<Int> = dao.observeActiveEmbeddingCount()
+
+    fun observeActiveEmbeddings(): Flow<List<VisualProductEmbeddingRow>> = dao.observeActiveEmbeddings()
+
+    suspend fun getActiveEmbeddingsForModel(model: String): List<VisualProductEmbeddingRow> =
+        dao.getActiveEmbeddingsForModel(model)
+
+    suspend fun getEmbeddingsForProductKey(productKey: String, model: String): List<VisualProductEmbeddingRow> =
+        dao.getEmbeddingsForProductKey(productKey, model)
+
+    suspend fun getUnsyncedEmbeddings(): List<VisualProductEmbeddingRow> =
+        dao.getUnsyncedEmbeddings()
+
+    suspend fun upsertVisualEmbedding(row: VisualProductEmbeddingRow) =
+        dao.upsertVisualEmbedding(row)
+
+    suspend fun upsertVisualEmbeddings(rows: List<VisualProductEmbeddingRow>) =
+        dao.upsertVisualEmbeddings(rows)
+
+    suspend fun markEmbeddingSynced(id: String) = dao.markEmbeddingSynced(id)
+
+    suspend fun invalidateVisualEmbeddingsForProduct(brand: String, name: String, netValue: Double, unit: String) {
+        val key = buildProductKey(brand, name, netValue, unit)
+        dao.deleteEmbeddingsForProduct(key)
+    }
+
+    suspend fun clearAllVisualEmbeddings() = dao.clearAllVisualEmbeddings()
+
     companion object {
         fun todayDateKey(nowMillis: Long = System.currentTimeMillis()): String {
             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)

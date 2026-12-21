@@ -126,7 +126,10 @@ object ShelfMathEngine {
         goal: ShoppingGoal,
         aiShelfSummary: String,
         duplicateMergedCount: Int = 0,
-        skippedObscuredCount: Int = 0
+        skippedObscuredCount: Int = 0,
+        onDeviceMatchedCount: Int = 0,
+        llmCallsMade: Int = 0,
+        modelUsed: String = ""
     ): ShelfAnalysisResult {
         if (products.isEmpty()) {
             return ShelfAnalysisResult(
@@ -146,7 +149,10 @@ object ShelfMathEngine {
                 maxProteinPer10k = 0.0,
                 hasMixedUnits = false,
                 duplicateMergedCount = duplicateMergedCount,
-                skippedObscuredCount = skippedObscuredCount
+                skippedObscuredCount = skippedObscuredCount,
+                onDeviceMatchedCount = onDeviceMatchedCount,
+                llmCallsMade = llmCallsMade,
+                modelUsed = modelUsed
             )
         }
 
@@ -318,7 +324,10 @@ object ShelfMathEngine {
             duplicateMergedCount = duplicateMergedCount,
             skippedObscuredCount = skippedObscuredCount,
             nonFoodCount = nonFoodCount,
-            isAllNonFood = isAllNonFood
+            isAllNonFood = isAllNonFood,
+            onDeviceMatchedCount = onDeviceMatchedCount,
+            llmCallsMade = llmCallsMade,
+            modelUsed = modelUsed
         )
     }
 

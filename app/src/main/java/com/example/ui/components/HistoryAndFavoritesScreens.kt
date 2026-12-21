@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -138,6 +140,16 @@ fun HistoryTabScreen(
             }
             is CloudUiState.Success -> {
                 val items = state.data
+                var historyQuery by remember { mutableStateOf("") }
+                val visibleHistory = remember(items, historyQuery) {
+                    val q = historyQuery.trim().lowercase()
+                    if (q.isBlank()) items else items.filter { entry ->
+                        entry.winnerName.lowercase().contains(q) ||
+                            entry.storeName.lowercase().contains(q) ||
+                            entry.shelfSummary.lowercase().contains(q) ||
+                            entry.summaryItems.any { it.name.lowercase().contains(q) }
+                    }
+                }
                 if (items.isEmpty()) {
                     CloudEmptyBox(
                         icon = Icons.Filled.History,
@@ -165,7 +177,7 @@ fun HistoryTabScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Riwayat Scan Rak (${items.size})",
+                                            text = "Riwayat Scan Rak (${visibleHistory.size})",
                                             style = MaterialTheme.typography.titleMedium,
                                             color = colors.inkPrimary
                                         )
@@ -194,11 +206,49 @@ fun HistoryTabScreen(
                                         }
                                     }
                                 }
+                                if (items.size >= 4) {
+                                    OutlinedTextField(
+                                        value = historyQuery,
+                                        onValueChange = { historyQuery = it.take(60) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        placeholder = {
+                                            Text(
+                                                text = "Cari riwayat produk atau nama toko...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.inkSecondary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Search,
+                                                contentDescription = "Cari riwayat",
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        trailingIcon = if (historyQuery.isNotBlank()) {
+                                            {
+                                                IconButton(onClick = { historyQuery = "" }) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Close,
+                                                        contentDescription = "Hapus pencarian",
+                                                        tint = colors.inkSecondary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("history_search_input")
+                                    )
+                                }
                             }
                         }
 
                         items(
-                            items = items,
+                            items = visibleHistory,
                             key = { it.id }
                         ) { entry ->
                             ScanHistoryCard(

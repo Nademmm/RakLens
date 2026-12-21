@@ -4,7 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
@@ -202,6 +208,91 @@ object ImageUtils {
             xmin = (cropRegion.safeXmin + (localBox.safeXmin * regionW) / 1000).coerceIn(0, 1000),
             ymax = (cropRegion.safeYmin + (localBox.safeYmax * regionH) / 1000).coerceIn(0, 1000),
             xmax = (cropRegion.safeXmin + (localBox.safeXmax * regionW) / 1000).coerceIn(0, 1000)
+        )
+    }
+
+    data class CollageBatch(
+        val bitmap: Bitmap,
+        val slotOriginalBoxes: List<BoundingBox>,
+        val slotCollageBounds: List<BoundingBox>
+    )
+
+    /**
+     * Stitches 1..4 unknown cropped shelf regions into a single numbered high-contrast grid collage
+     * so Hybrid ML mode can resolve all remaining unknown items in ONE single Cloud LLM call instead of N calls.
+     */
+    fun buildUnknownCropsCollage(
+        fullBitmap: Bitmap,
+        regions: List<BoundingBox>
+    ): CollageBatch {
+        val limited = regions.take(4)
+        require(limited.isNotEmpty())
+        val cols = if (limited.size == 1) 1 else 2
+        val rows = (limited.size + cols - 1) / cols
+        val cellW = 440
+        val headerH = 44
+        val imgH = 420
+        val cellH = headerH + imgH
+        val totalW = cols * cellW
+        val totalH = rows * cellH
+
+        val out = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.rgb(241, 245, 249))
+
+        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(15, 23, 42) }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 24f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(148, 163, 184)
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+
+        val slotCollageBounds = mutableListOf<BoundingBox>()
+        limited.forEachIndexed { idx, region ->
+            val col = idx % cols
+            val row = idx / cols
+            val left = col * cellW
+            val top = row * cellH
+
+            canvas.drawRect(left.toFloat(), top.toFloat(), (left + cellW).toFloat(), (top + headerH).toFloat(), headerPaint)
+            canvas.drawText("SLOT #${idx + 1}", left + 16f, top + 30f, textPaint)
+
+            val (crop, _) = cropNormalizedRegion(fullBitmap, region, paddingFraction = 0.05f)
+            try {
+                val pad = 8
+                val availW = (cellW - pad * 2).toFloat()
+                val availH = (imgH - pad * 2).toFloat()
+                val scale = minOf(availW / crop.width.coerceAtLeast(1), availH / crop.height.coerceAtLeast(1))
+                val drawW = crop.width * scale
+                val drawH = crop.height * scale
+                val dx = left + pad + (availW - drawW) / 2f
+                val dy = top + headerH + pad + (availH - drawH) / 2f
+                val destRect = RectF(dx, dy, dx + drawW, dy + drawH)
+                canvas.drawBitmap(crop, Rect(0, 0, crop.width, crop.height), destRect, null)
+            } finally {
+                if (crop !== fullBitmap && !crop.isRecycled) crop.recycle()
+            }
+
+            canvas.drawRect(left.toFloat(), top.toFloat(), (left + cellW).toFloat(), (top + cellH).toFloat(), borderPaint)
+            slotCollageBounds.add(
+                BoundingBox(
+                    ymin = ((top.toFloat() / totalH) * 1000f).toInt().coerceIn(0, 1000),
+                    xmin = ((left.toFloat() / totalW) * 1000f).toInt().coerceIn(0, 1000),
+                    ymax = (((top + cellH).toFloat() / totalH) * 1000f).toInt().coerceIn(0, 1000),
+                    xmax = (((left + cellW).toFloat() / totalW) * 1000f).toInt().coerceIn(0, 1000)
+                )
+            )
+        }
+
+        return CollageBatch(
+            bitmap = out,
+            slotOriginalBoxes = limited,
+            slotCollageBounds = slotCollageBounds
         )
     }
 

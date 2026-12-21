@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Verified
@@ -85,7 +86,8 @@ fun ProductDetailSheet(
     onScanNutritionGallery: (String) -> Unit,
     isStandalone: Boolean = false,
     onLogConsumed: ((RawShelfProduct) -> Unit)? = null,
-    onAddToShelf: (() -> Unit)? = null
+    onAddToShelf: (() -> Unit)? = null,
+    onReportWrongRecognition: ((RawShelfProduct) -> Unit)? = null
 ) {
     val colors = RakLensThemeTokens.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -109,6 +111,7 @@ fun ProductDetailSheet(
             isStandalone = isStandalone,
             onLogConsumed = onLogConsumed,
             onAddToShelf = onAddToShelf,
+            onReportWrongRecognition = onReportWrongRecognition,
             onScanNutritionGallery = onScanNutritionGallery,
             modifier = Modifier
                 .fillMaxWidth()
@@ -135,6 +138,7 @@ fun ProductDetailContent(
     isStandalone: Boolean = false,
     onLogConsumed: ((RawShelfProduct) -> Unit)? = null,
     onAddToShelf: (() -> Unit)? = null,
+    onReportWrongRecognition: ((RawShelfProduct) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -592,6 +596,31 @@ fun ProductDetailContent(
                     text = if (isFavorite) "Tersimpan" else "Simpan Favorit",
                     style = MaterialTheme.typography.labelLarge,
                     color = if (isFavorite) colors.cobaltText else colors.inkPrimary
+                )
+            }
+        }
+
+        if (!isStandalone && onReportWrongRecognition != null) {
+            OutlinedButton(
+                onClick = { onReportWrongRecognition(product) },
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, colors.borderHairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("report_wrong_recognition_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Flag,
+                    contentDescription = null,
+                    tint = colors.amberText,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Salah Kenali? Koreksi & Reset ML",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.inkSecondary
                 )
             }
         }

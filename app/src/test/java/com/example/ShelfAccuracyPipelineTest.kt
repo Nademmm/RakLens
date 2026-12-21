@@ -482,4 +482,73 @@ class ShelfAccuracyPipelineTest {
         assertEquals(0, processed.duplicateMergedCount)
         assertEquals(setOf("t1", "t2", "b1"), processed.products.map { it.id }.toSet())
     }
+
+    @Test
+    fun retainsLowConfidenceBrandedEdgeItem_andPreservesUnlistedSubVariantAtSeparateBox() {
+        // Explicit brand ("Oreo") + generic category noun ("Biskuit 133g") at edge without price tag MUST NOT be dropped
+        val brandedEdgeSnack = product(
+            id = "e1",
+            brand = "Oreo",
+            name = "Biskuit 133g",
+            price = 9500.0,
+            isPriceEstimated = true,
+            netValue = 133.0,
+            unit = NetUnit.G,
+            confidence = DetectionConfidence.LOW,
+            box = BoundingBox(760, 20, 960, 170)
+        )
+
+        // Two products sharing many tokens + 1 unlisted distinguishing token ("Marshmallow") at separate shelf boxes MUST stay separate
+        val subVariantA = product(
+            id = "v1",
+            brand = "Lotte",
+            name = "Lotte Choco Pie Soft Cake Fun Pack Special Edition 168g",
+            price = 18500.0,
+            netValue = 168.0,
+            unit = NetUnit.G,
+            box = BoundingBox(200, 100, 480, 280)
+        )
+        val subVariantB = product(
+            id = "v2",
+            brand = "Lotte",
+            name = "Lotte Choco Pie Soft Cake Fun Pack Special Edition Marshmallow 168g",
+            price = 19500.0,
+            netValue = 168.0,
+            unit = NetUnit.G,
+            box = BoundingBox(200, 320, 480, 500)
+        )
+
+        // Meanwhile, Indonesian spelling variants ("Coklat" vs "Cokelat") of identical facings MUST still merge into 1 card!
+        val coklatFacing1 = product(
+            id = "c1",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Coklat 250ml",
+            price = 7200.0,
+            netValue = 250.0,
+            unit = NetUnit.ML,
+            box = BoundingBox(100, 550, 420, 680)
+        )
+        val cokelatFacing2 = product(
+            id = "c2",
+            brand = "Ultra Milk",
+            name = "Ultra Milk UHT Cokelat 250 ml",
+            price = 7200.0,
+            priceEvidence = "Rp 7.200",
+            isPriceEstimated = false,
+            netValue = 250.0,
+            unit = NetUnit.ML,
+            box = BoundingBox(100, 700, 420, 830)
+        )
+
+        val processed = ShelfProductPostProcessor.process(
+            listOf(brandedEdgeSnack, subVariantA, subVariantB, coklatFacing1, cokelatFacing2)
+        )
+        assertEquals(4, processed.products.size)
+        assertEquals(1, processed.duplicateMergedCount)
+        assertTrue(processed.products.any { it.id == "e1" })
+        assertTrue(processed.products.any { it.id == "v1" })
+        assertTrue(processed.products.any { it.id == "v2" })
+        val mergedMilk = processed.products.single { it.brand == "Ultra Milk" }
+        assertEquals(2, mergedMilk.facingCount)
+    }
 }

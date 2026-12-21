@@ -36,6 +36,29 @@ rules_version = '2';
 //     - servingInfo: string (0..120 chars)
 //     - createdAt: timestamp (<= request.time)
 //
+// Collection: visual_embeddings/{embeddingId}
+//   Opt-in community anonymized visual product embeddings (no PII, no photos).
+//   Public read (`get` with valid ID, `list`) for all clients including Guest Mode.
+//   Authenticated create/update/delete restricted to the document's contributorUid.
+//   Fields (exact allowlist, 17 required fields):
+//     - contributorUid: string (== request.auth.uid, immutable after create)
+//     - productKey: string (3..140 chars)
+//     - brand: string (0..100 chars)
+//     - canonicalName: string (2..140 chars)
+//     - netContentValue: number (> 0 && <= 1000000)
+//     - netContentUnit: string ('ml' | 'g' | 'pcs')
+//     - category: string ('FOOD_BEVERAGE' | 'NON_FOOD')
+//     - sugarGPerPack: number (0..10000)
+//     - proteinGPerPack: number (0..10000)
+//     - caloriesKcalPerPack: number (0..50000)
+//     - isNutritionVerified: bool
+//     - embeddingModel: string (3..64 chars, e.g. 'mobilenet_v3_small')
+//     - embeddingBase64: string (64..16384 chars; bounded base64 float32 vector)
+//     - sampleCount: int (1..500)
+//     - reportCount: int (0..1000, must be 0 on create, immutable by client on update)
+//     - createdAt: timestamp (<= request.time on create, immutable after create)
+//     - updatedAt: timestamp (<= request.time)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -128,6 +151,39 @@ service cloud.firestore {
              data.servingInfo is string && data.servingInfo.size() <= 120;
     }
 
+    function hasValidVisualEmbeddingKeys(data) {
+      let allowedKeys = [
+        'contributorUid', 'productKey', 'brand', 'canonicalName',
+        'netContentValue', 'netContentUnit', 'category',
+        'sugarGPerPack', 'proteinGPerPack', 'caloriesKcalPerPack',
+        'isNutritionVerified', 'embeddingModel', 'embeddingBase64',
+        'sampleCount', 'reportCount', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys) && data.keys().hasOnly(allowedKeys);
+    }
+
+    function isValidVisualEmbedding(data) {
+      return hasValidVisualEmbeddingKeys(data) &&
+             data.contributorUid is string &&
+             data.contributorUid == request.auth.uid &&
+             data.productKey is string && data.productKey.size() >= 3 && data.productKey.size() <= 140 &&
+             data.brand is string && data.brand.size() <= 100 &&
+             data.canonicalName is string && data.canonicalName.size() >= 2 && data.canonicalName.size() <= 140 &&
+             data.netContentValue is number && data.netContentValue > 0 && data.netContentValue <= 1000000 &&
+             isValidUnit(data.netContentUnit) &&
+             isValidProductCategory(data.category) &&
+             data.sugarGPerPack is number && data.sugarGPerPack >= 0 && data.sugarGPerPack <= 10000 &&
+             data.proteinGPerPack is number && data.proteinGPerPack >= 0 && data.proteinGPerPack <= 10000 &&
+             data.caloriesKcalPerPack is number && data.caloriesKcalPerPack >= 0 && data.caloriesKcalPerPack <= 50000 &&
+             data.isNutritionVerified is bool &&
+             data.embeddingModel is string && data.embeddingModel.size() >= 3 && data.embeddingModel.size() <= 64 &&
+             data.embeddingBase64 is string && data.embeddingBase64.size() >= 64 && data.embeddingBase64.size() <= 16384 &&
+             data.sampleCount is int && data.sampleCount >= 1 && data.sampleCount <= 500 &&
+             data.reportCount is int && data.reportCount >= 0 && data.reportCount <= 1000 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // Public read-only Cloud Product Catalog (supports Guest Mode shelf scanning; Admin SDK writes only)
     match /product_catalog/{skuId} {
       allow list: if true;
@@ -135,6 +191,39 @@ service cloud.firestore {
       allow create: if false;
       allow update: if false;
       allow delete: if false;
+    }
+
+    // Community anonymized visual product embeddings (public read for Guest Mode sync; owner-only writes)
+    match /visual_embeddings/{embeddingId} {
+      allow list: if true;
+      allow get: if isValidId(embeddingId);
+
+      allow create: if isSignedIn() &&
+                       isValidId(embeddingId) &&
+                       isValidVisualEmbedding(incoming()) &&
+                       incoming().reportCount == 0 &&
+                       incoming().createdAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(embeddingId) &&
+                       existing().contributorUid is string &&
+                       existing().contributorUid == request.auth.uid &&
+                       isValidVisualEmbedding(incoming()) &&
+                       incoming().contributorUid == existing().contributorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().reportCount == existing().reportCount &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'productKey', 'brand', 'canonicalName', 'netContentValue',
+                         'netContentUnit', 'category', 'sugarGPerPack',
+                         'proteinGPerPack', 'caloriesKcalPerPack',
+                         'isNutritionVerified', 'embeddingModel', 'embeddingBase64',
+                         'sampleCount', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(embeddingId) &&
+                       existing().contributorUid is string &&
+                       existing().contributorUid == request.auth.uid;
     }
 
     match /users/{userId}/scan_history/{scanId} {

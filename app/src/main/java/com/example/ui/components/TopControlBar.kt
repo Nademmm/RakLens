@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalDrink
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WaterDrop
@@ -77,6 +78,7 @@ fun TopControlBar(
     onOpenDietPreferences: (() -> Unit)? = null,
     onOpenSugarDiary: (() -> Unit)? = null,
     onOpenPriceHistory: (() -> Unit)? = null,
+    onOpenMlDiagnostics: (() -> Unit)? = null,
     onOpenPrivacyPolicy: (() -> Unit)? = null,
     onOpenDeleteAccountOrData: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -306,6 +308,30 @@ fun TopControlBar(
                                         onOpenPriceHistory()
                                     },
                                     modifier = Modifier.testTag("price_history_menu_item")
+                                )
+                            }
+                            if (onOpenMlDiagnostics != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Statistik & Indeks ML Lokal",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Memory,
+                                            contentDescription = null,
+                                            tint = colors.emeraldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenMlDiagnostics()
+                                    },
+                                    modifier = Modifier.testTag("ml_diagnostics_menu_item")
                                 )
                             }
                             if (onOpenPrivacyPolicy != null) {

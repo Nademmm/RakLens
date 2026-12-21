@@ -66,6 +66,16 @@ fun PrivacyPolicyDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.inkSecondary
                 )
+                Text(
+                    text = "4. Indeks Visual ML Lokal & Berbagi Anonim",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.inkPrimary
+                )
+                Text(
+                    text = "RakLens menyimpan sidik jari visual berupa vektor angka (bukan foto kamera) di perangkatmu agar produk yang sama dikenali tanpa kuota cloud. Opsi berbagi vektor ke komunitas bersifat sukarela (opt-in) dan dapat dimatikan kapan saja di menu Statistik & Indeks ML Lokal. Data nutrisi referensi menggunakan katalog BPOM RI dan Open Food Facts (ODbL / CC-BY-SA).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary
+                )
             }
         },
         confirmButton = {

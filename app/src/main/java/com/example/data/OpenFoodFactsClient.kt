@@ -229,41 +229,50 @@ class OpenFoodFactsClient(
         brand: String,
         productName: String
     ): FetchOutcome = withContext(Dispatchers.IO) {
-        try {
-            val url = "https://id.openfoodfacts.org/cgi/search.pl".toHttpUrl().newBuilder()
-                .addQueryParameter("search_terms", query)
-                .addQueryParameter("search_simple", "1")
-                .addQueryParameter("action", "process")
-                .addQueryParameter("json", "1")
-                .addQueryParameter("page_size", "6")
-                .addQueryParameter(
-                    "fields",
-                    "code,product_name,brands,quantity,nutriments,ingredients_text_id,ingredients_text,serving_size"
-                )
-                .build()
+        val hosts = listOf(
+            "https://id.openfoodfacts.org/cgi/search.pl",
+            "https://world.openfoodfacts.org/cgi/search.pl"
+        )
+        var sawTransient = false
+        for (baseUrl in hosts) {
+            try {
+                val url = baseUrl.toHttpUrl().newBuilder()
+                    .addQueryParameter("search_terms", query)
+                    .addQueryParameter("search_simple", "1")
+                    .addQueryParameter("action", "process")
+                    .addQueryParameter("json", "1")
+                    .addQueryParameter("page_size", "6")
+                    .addQueryParameter(
+                        "fields",
+                        "code,product_name,brands,quantity,nutriments,ingredients_text_id,ingredients_text,serving_size"
+                    )
+                    .build()
 
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "RakLensAndroid/1.0 (https://github.com/Nademmm/RakLens)")
-                .get()
-                .build()
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "RakLensAndroid/1.0 (https://github.com/Nademmm/RakLens)")
+                    .get()
+                    .build()
 
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "Open Food Facts HTTP ${response.code} for '$query'")
-                    return@withContext FetchOutcome.TransientError
+                httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        Log.w(TAG, "Open Food Facts HTTP ${response.code} ($baseUrl) for '$query'")
+                        sawTransient = true
+                        return@use
+                    }
+                    val body = response.body?.string().orEmpty()
+                    if (body.isBlank()) return@withContext FetchOutcome.NotFound
+                    val best = parseBestCandidate(body, brand, productName)
+                    return@withContext if (best != null) FetchOutcome.Found(best) else FetchOutcome.NotFound
                 }
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) return@withContext FetchOutcome.NotFound
-                val best = parseBestCandidate(body, brand, productName)
-                if (best != null) FetchOutcome.Found(best) else FetchOutcome.NotFound
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Open Food Facts lookup skipped ($baseUrl) for '$query': ${e.message}")
+                sawTransient = true
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Open Food Facts lookup skipped for '$query': ${e.message}")
-            FetchOutcome.TransientError
         }
+        if (sawTransient) FetchOutcome.TransientError else FetchOutcome.NotFound
     }
 
     internal fun parseBestCandidate(

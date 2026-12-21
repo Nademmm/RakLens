@@ -19,3 +19,6 @@
 -dontwarn okio.**
 -dontwarn javax.annotation.**
 -dontwarn com.google.mlkit.**
+-dontwarn com.google.mediapipe.**
+-keep class com.google.mediapipe.** { *; }
+-keep class com.google.mlkit.genai.** { *; }

@@ -2,9 +2,13 @@ package com.example
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import com.example.data.OcrTextHint
+import com.example.data.ShelfOcrHints
 import com.example.data.ShelfScannerRepository
+import com.example.model.BoundingBox
 import com.example.model.GeminiShelfResponse
 import com.example.model.NetUnit
+import com.example.model.RawShelfProduct
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -295,7 +299,62 @@ class ShelfScannerRepositoryParseTest {
         assertTrue(repository.isQuotaLimitFailure(RuntimeException("HTTP 429 RESOURCE_EXHAUSTED quota")))
         assertFalse(repository.isQuotaLimitFailure(RuntimeException("Gemini Developer API is overloaded. Please try again later.")))
         assertTrue(repository.isTransientAiFailure(RuntimeException("Gemini Developer API is overloaded. Please try again later.")))
+        assertTrue(repository.isTransientAiFailure(RuntimeException("Content generation stopped. Reason: MAX_TOKENS")))
         assertTrue(repository.isModelUnavailableFailure(RuntimeException("HTTP 404 Model gemini-helium not found")))
         assertFalse(repository.isModelUnavailableFailure(RuntimeException("Gemini Developer API is overloaded.")))
+    }
+
+    @Test
+    fun gapFillSweep_triggersOnDenseSkippedCountAndUncoveredOcrClusters_ignoringMultiFacingSiblings() {
+        val products = (1..8).map { idx ->
+            RawShelfProduct(
+                id = "p_$idx",
+                brand = "Ultra Milk",
+                name = "Ultra Milk Varian$idx 250ml",
+                priceIdr = 6900.0,
+                isPriceEstimated = false,
+                netContentValue = 250.0,
+                netContentUnit = NetUnit.ML,
+                promoLabelSeen = null,
+                sugarGPerPack = 12.0,
+                proteinGPerPack = 8.0,
+                caloriesKcalPerPack = 150.0,
+                isNutritionEstimated = false,
+                box2d = BoundingBox(100, (idx - 1) * 100 + 20, 420, (idx - 1) * 100 + 100),
+                shortInsight = "Susu UHT.",
+                facingCount = if (idx == 8) 2 else 1
+            )
+        }
+
+        // Case 1: 8 products detected on primary model, but AI reported skippedObscuredCount = 5 -> MUST trigger sweep!
+        val skippedDense = GeminiShelfResponse(
+            products = products,
+            shelfSummary = "8 produk.",
+            skippedObscuredCount = 5
+        )
+        assertTrue(repository.shouldTriggerLowRecallRescue(skippedDense, usedFallback = false, uncoveredOcrClusterCount = 0))
+
+        // Case 2: 0 reported skipped, OCR only sees text inside p_1 and adjacent 2nd facing of p_8 -> 0 uncovered clusters!
+        val coveredHints = ShelfOcrHints(
+            productHints = listOf(
+                OcrTextHint("Ultra Milk", BoundingBox(150, 35, 220, 90), isPriceOrPromo = false),
+                OcrTextHint("Ultra Milk", BoundingBox(150, 815, 220, 875), isPriceOrPromo = false)
+            )
+        )
+        val uncoveredZero = repository.findUncoveredOcrProductClusters(coveredHints, products)
+        assertEquals(0, uncoveredZero.size)
+        val cleanBase = skippedDense.copy(skippedObscuredCount = 0)
+        assertFalse(repository.shouldTriggerLowRecallRescue(cleanBase, usedFallback = false, uncoveredOcrClusterCount = uncoveredZero.size))
+
+        // Case 3: OCR reads a visible bottom-row brand ("Chitato Sapi Panggang") outside all detected boxes -> 1 uncovered cluster -> triggers sweep!
+        val missedRowHints = ShelfOcrHints(
+            productHints = listOf(
+                OcrTextHint("Chitato", BoundingBox(620, 140, 680, 240), isPriceOrPromo = false),
+                OcrTextHint("Sapi Panggang", BoundingBox(690, 145, 735, 245), isPriceOrPromo = false)
+            )
+        )
+        val uncoveredBottom = repository.findUncoveredOcrProductClusters(missedRowHints, products)
+        assertEquals(1, uncoveredBottom.size)
+        assertTrue(repository.shouldTriggerLowRecallRescue(cleanBase, usedFallback = false, uncoveredOcrClusterCount = uncoveredBottom.size))
     }
 }

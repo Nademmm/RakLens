@@ -84,3 +84,78 @@ data class PriceHistoryRow(
     val storeName: String,
     val recordedAtMillis: Long
 )
+
+/**
+ * Phase 0: Local scan telemetry measuring real on-device ML vs Cloud LLM usage per scan.
+ */
+@Entity(
+    tableName = "scan_telemetry",
+    indices = [Index(value = ["timestampMillis"])]
+)
+data class ScanTelemetryRow(
+    @PrimaryKey val id: String,
+    val timestampMillis: Long,
+    val totalProducts: Int,
+    val onDeviceMatchedCount: Int,
+    val llmResolvedCount: Int,
+    val llmCallsMade: Int,
+    val modelUsed: String,
+    val detectorBoxesFound: Int,
+    val durationMs: Long,
+    val userCorrectionsCount: Int = 0
+)
+
+/**
+ * Phase 1 & 5: On-device visual fingerprint index (MediaPipe MobileNetV3 L2-normalized embedding).
+ * Stores ONLY numerical vector bytes + product metadata (never raw camera photos).
+ */
+@Entity(
+    tableName = "visual_product_embeddings",
+    indices = [
+        Index(value = ["productKey"]),
+        Index(value = ["embeddingModel"])
+    ]
+)
+data class VisualProductEmbeddingRow(
+    @PrimaryKey val id: String,
+    val productKey: String,
+    val brand: String,
+    val canonicalName: String,
+    val netContentValue: Double,
+    val netContentUnit: String,
+    val category: String,
+    val sugarGPerPack: Double,
+    val proteinGPerPack: Double,
+    val caloriesKcalPerPack: Double,
+    val isNutritionVerified: Boolean,
+    val nutritionSource: String,
+    val embeddingModel: String,
+    val embeddingBytes: ByteArray,
+    val sampleCount: Int = 1,
+    val lastPriceIdr: Double = 0.0,
+    val updatedAtMillis: Long,
+    val isSyncedToCloud: Boolean = false,
+    val isFlaggedWrong: Boolean = false
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is VisualProductEmbeddingRow) return false
+        return id == other.id &&
+            productKey == other.productKey &&
+            embeddingModel == other.embeddingModel &&
+            sampleCount == other.sampleCount &&
+            updatedAtMillis == other.updatedAtMillis &&
+            isSyncedToCloud == other.isSyncedToCloud &&
+            isFlaggedWrong == other.isFlaggedWrong &&
+            embeddingBytes.contentEquals(other.embeddingBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + productKey.hashCode()
+        result = 31 * result + embeddingModel.hashCode()
+        result = 31 * result + embeddingBytes.contentHashCode()
+        result = 31 * result + updatedAtMillis.hashCode()
+        return result
+    }
+}

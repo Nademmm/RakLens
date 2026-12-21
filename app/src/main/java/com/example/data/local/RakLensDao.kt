@@ -91,4 +91,54 @@ interface RakLensDao {
 
     @Query("DELETE FROM price_history WHERE id = :id")
     suspend fun deletePriceHistory(id: String)
+
+    // === Phase 0: Scan Telemetry ===
+    @Query("SELECT * FROM scan_telemetry ORDER BY timestampMillis DESC LIMIT 100")
+    fun observeScanTelemetry(): Flow<List<ScanTelemetryRow>>
+
+    @Query("SELECT * FROM scan_telemetry ORDER BY timestampMillis DESC LIMIT 100")
+    suspend fun getScanTelemetryOnce(): List<ScanTelemetryRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertScanTelemetry(row: ScanTelemetryRow)
+
+    @Query("UPDATE scan_telemetry SET userCorrectionsCount = userCorrectionsCount + 1 WHERE id = :scanId")
+    suspend fun incrementScanUserCorrection(scanId: String)
+
+    @Query("DELETE FROM scan_telemetry")
+    suspend fun clearScanTelemetry()
+
+    // === Phase 1 & 5: On-Device Visual Product Embeddings ===
+    @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 AND embeddingModel = :model ORDER BY updatedAtMillis DESC LIMIT 600")
+    suspend fun getActiveEmbeddingsForModel(model: String): List<VisualProductEmbeddingRow>
+
+    @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 ORDER BY updatedAtMillis DESC")
+    fun observeActiveEmbeddings(): Flow<List<VisualProductEmbeddingRow>>
+
+    @Query("SELECT COUNT(*) FROM visual_product_embeddings WHERE isFlaggedWrong = 0")
+    fun observeActiveEmbeddingCount(): Flow<Int>
+
+    @Query("SELECT * FROM visual_product_embeddings WHERE productKey = :productKey AND embeddingModel = :model AND isFlaggedWrong = 0")
+    suspend fun getEmbeddingsForProductKey(productKey: String, model: String): List<VisualProductEmbeddingRow>
+
+    @Query("SELECT * FROM visual_product_embeddings WHERE isSyncedToCloud = 0 AND isFlaggedWrong = 0 LIMIT 50")
+    suspend fun getUnsyncedEmbeddings(): List<VisualProductEmbeddingRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVisualEmbedding(row: VisualProductEmbeddingRow)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVisualEmbeddings(rows: List<VisualProductEmbeddingRow>)
+
+    @Query("UPDATE visual_product_embeddings SET isSyncedToCloud = 1 WHERE id = :id")
+    suspend fun markEmbeddingSynced(id: String)
+
+    @Query("UPDATE visual_product_embeddings SET isFlaggedWrong = 1 WHERE productKey = :productKey")
+    suspend fun flagEmbeddingsWrongForProduct(productKey: String)
+
+    @Query("DELETE FROM visual_product_embeddings WHERE productKey = :productKey")
+    suspend fun deleteEmbeddingsForProduct(productKey: String)
+
+    @Query("DELETE FROM visual_product_embeddings")
+    suspend fun clearAllVisualEmbeddings()
 }
