@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
 @Composable
@@ -22,6 +24,7 @@ fun PrivacyPolicyDialog(
     val colors = RakLensThemeTokens.colors
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RakLensRadii.Card,
         modifier = Modifier.testTag("privacy_policy_dialog"),
         containerColor = colors.surfaceCard,
         title = {
@@ -80,7 +83,7 @@ fun PrivacyPolicyDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Tutup", color = colors.cobaltText)
+                Text("Tutup", color = colors.emeraldText)
             }
         }
     )
@@ -96,6 +99,7 @@ fun DeleteAccountOrDataDialog(
     val colors = RakLensThemeTokens.colors
     AlertDialog(
         onDismissRequest = { if (!isDeleting) onDismiss() },
+        shape = RakLensRadii.Card,
         modifier = Modifier.testTag("delete_account_dialog"),
         containerColor = colors.surfaceCard,
         title = {

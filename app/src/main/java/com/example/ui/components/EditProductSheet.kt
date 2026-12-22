@@ -49,6 +49,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.NetUnit
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
 import kotlin.math.roundToInt
@@ -95,18 +96,19 @@ fun EditProductSheet(
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = colors.inkPrimary,
         unfocusedTextColor = colors.inkPrimary,
-        focusedBorderColor = colors.cobaltAccent,
+        focusedBorderColor = colors.brandGreen,
         unfocusedBorderColor = colors.borderStrong,
-        focusedLabelColor = colors.cobaltText,
+        focusedLabelColor = colors.emeraldText,
         unfocusedLabelColor = colors.inkSecondary,
         focusedPrefixColor = colors.inkSecondary,
         unfocusedPrefixColor = colors.inkSecondary,
-        cursorColor = colors.cobaltAccent
+        cursorColor = colors.brandGreen
     )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RakLensRadii.SheetTop,
         containerColor = colors.surfaceCard
     ) {
         Column(
@@ -140,6 +142,7 @@ fun EditProductSheet(
                     { Text("Nama produk tidak boleh kosong", color = colors.redText) }
                 } else null,
                 singleLine = true,
+                shape = RakLensRadii.Input,
                 colors = fieldColors,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -160,6 +163,7 @@ fun EditProductSheet(
                     { Text("Masukkan harga lebih dari Rp 0", color = colors.redText) }
                 } else null,
                 singleLine = true,
+                shape = RakLensRadii.Input,
                 colors = fieldColors,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier
@@ -185,6 +189,7 @@ fun EditProductSheet(
                         { Text("Isi bersih harus > 0", color = colors.redText) }
                     } else null,
                     singleLine = true,
+                    shape = RakLensRadii.Input,
                     colors = fieldColors,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier
@@ -199,15 +204,15 @@ fun EditProductSheet(
                     NetUnit.entries.forEach { unit ->
                         val active = unit == selectedUnit
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (active) colors.cobaltBg else colors.surfaceCard,
+                            shape = RakLensRadii.Pill,
+                            color = if (active) colors.emeraldBg else colors.surfaceCard,
                             border = BorderStroke(
                                 width = if (active) 1.5.dp else 1.dp,
-                                color = if (active) colors.cobaltAccent else colors.borderHairline
+                                color = if (active) colors.brandGreen else colors.borderHairline
                             ),
                             modifier = Modifier
                                 .height(52.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RakLensRadii.Pill)
                                 .clickable { selectedUnit = unit }
                                 .testTag("edit_unit_${unit.symbol}")
                         ) {
@@ -220,7 +225,7 @@ fun EditProductSheet(
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (active) colors.cobaltText else colors.inkSecondary
+                                    color = if (active) colors.emeraldText else colors.inkSecondary
                                 )
                             }
                         }
@@ -243,16 +248,16 @@ fun EditProductSheet(
                 ProductCategory.entries.forEach { cat ->
                     val active = cat == selectedCategory
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (active) colors.cobaltBg else colors.surfaceCard,
+                        shape = RakLensRadii.Pill,
+                        color = if (active) colors.emeraldBg else colors.surfaceCard,
                         border = BorderStroke(
                             width = if (active) 1.5.dp else 1.dp,
-                            color = if (active) colors.cobaltAccent else colors.borderHairline
+                            color = if (active) colors.brandGreen else colors.borderHairline
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RakLensRadii.Pill)
                             .clickable { selectedCategory = cat }
                             .testTag("edit_category_${cat.name.lowercase()}")
                     ) {
@@ -262,7 +267,7 @@ fun EditProductSheet(
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                color = if (active) colors.cobaltText else colors.inkSecondary
+                                color = if (active) colors.emeraldText else colors.inkSecondary
                             )
                         }
                     }
@@ -273,14 +278,14 @@ fun EditProductSheet(
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                     color = colors.emeraldBg,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RakLensRadii.Input,
                     border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -306,6 +311,7 @@ fun EditProductSheet(
             ) {
                 TextButton(
                     onClick = onDismiss,
+                    shape = RakLensRadii.Pill,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -328,7 +334,7 @@ fun EditProductSheet(
                         containerColor = colors.ctaContainer,
                         contentColor = colors.ctaContent
                     ),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RakLensRadii.Pill,
                     modifier = Modifier
                         .weight(2f)
                         .height(48.dp)
@@ -342,7 +348,7 @@ fun EditProductSheet(
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = { showDeleteConfirm = true },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RakLensRadii.Pill,
                     border = BorderStroke(1.dp, colors.redAccent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -369,6 +375,7 @@ fun EditProductSheet(
     if (showDeleteConfirm && onDelete != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
+            shape = RakLensRadii.Card,
             containerColor = colors.surfaceCard,
             titleContentColor = colors.inkPrimary,
             textContentColor = colors.inkSecondary,

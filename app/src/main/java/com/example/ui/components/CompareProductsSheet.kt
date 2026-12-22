@@ -34,6 +34,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenDetector
 import com.example.model.DietPreferences
 import com.example.model.RankedProduct
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularSmallStyle
 
@@ -60,6 +61,7 @@ fun CompareProductsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RakLensRadii.SheetTop,
         containerColor = colors.surfaceCard
     ) {
         Column(
@@ -103,7 +105,7 @@ fun CompareProductsSheet(
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RakLensRadii.Card,
                 color = colors.surfaceSubtle,
                 border = BorderStroke(1.dp, colors.borderHairline),
                 modifier = Modifier.fillMaxWidth()
@@ -205,7 +207,7 @@ fun CompareProductsSheet(
 
             Button(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(10.dp),
+                shape = RakLensRadii.Pill,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.ctaContainer,
                     contentColor = colors.ctaContent
@@ -230,19 +232,19 @@ private fun CompareHeaderCard(
 ) {
     val colors = RakLensThemeTokens.colors
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RakLensRadii.Input,
         color = colors.surfaceMuted,
         border = BorderStroke(1.dp, colors.borderHairline),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "#$rank",
                 style = MaterialTheme.typography.labelSmall,
-                color = colors.cobaltText,
+                color = colors.emeraldText,
                 fontWeight = FontWeight.Bold
             )
             Text(

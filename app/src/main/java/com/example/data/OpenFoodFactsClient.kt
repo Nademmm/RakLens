@@ -229,25 +229,30 @@ class OpenFoodFactsClient(
         brand: String,
         productName: String
     ): FetchOutcome = withContext(Dispatchers.IO) {
-        val hosts = listOf(
-            "https://id.openfoodfacts.org/cgi/search.pl",
-            "https://world.openfoodfacts.org/cgi/search.pl"
+        val endpoints = listOf(
+            "https://search.openfoodfacts.org/search".toHttpUrl().newBuilder()
+                .addQueryParameter("q", query)
+                .addQueryParameter("page_size", "6")
+                .addQueryParameter(
+                    "fields",
+                    "code,product_name,brands,quantity,nutriments,ingredients_text_id,ingredients_text,serving_size"
+                )
+                .build(),
+            "https://world.openfoodfacts.org/cgi/search.pl".toHttpUrl().newBuilder()
+                .addQueryParameter("search_terms", query)
+                .addQueryParameter("search_simple", "1")
+                .addQueryParameter("action", "process")
+                .addQueryParameter("json", "1")
+                .addQueryParameter("page_size", "6")
+                .addQueryParameter(
+                    "fields",
+                    "code,product_name,brands,quantity,nutriments,ingredients_text_id,ingredients_text,serving_size"
+                )
+                .build()
         )
         var sawTransient = false
-        for (baseUrl in hosts) {
+        for (url in endpoints) {
             try {
-                val url = baseUrl.toHttpUrl().newBuilder()
-                    .addQueryParameter("search_terms", query)
-                    .addQueryParameter("search_simple", "1")
-                    .addQueryParameter("action", "process")
-                    .addQueryParameter("json", "1")
-                    .addQueryParameter("page_size", "6")
-                    .addQueryParameter(
-                        "fields",
-                        "code,product_name,brands,quantity,nutriments,ingredients_text_id,ingredients_text,serving_size"
-                    )
-                    .build()
-
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "RakLensAndroid/1.0 (https://github.com/Nademmm/RakLens)")
@@ -256,7 +261,7 @@ class OpenFoodFactsClient(
 
                 httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        Log.w(TAG, "Open Food Facts HTTP ${response.code} ($baseUrl) for '$query'")
+                        Log.w(TAG, "Open Food Facts HTTP ${response.code} (${url.host}) for '$query'")
                         sawTransient = true
                         return@use
                     }
@@ -268,7 +273,7 @@ class OpenFoodFactsClient(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Open Food Facts lookup skipped ($baseUrl) for '$query': ${e.message}")
+                Log.w(TAG, "Open Food Facts lookup skipped (${url.host}) for '$query': ${e.message}")
                 sawTransient = true
             }
         }
@@ -285,7 +290,7 @@ class OpenFoodFactsClient(
         } catch (_: Exception) {
             return null
         }
-        val products = root.optJSONArray("products") ?: return null
+        val products = root.optJSONArray("hits") ?: root.optJSONArray("products") ?: return null
         if (products.length() == 0) return null
 
         val targetTokens = tokenize("$targetBrand $targetName")

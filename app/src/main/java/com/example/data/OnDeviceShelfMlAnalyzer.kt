@@ -75,7 +75,7 @@ data class ShelfOcrHints(
 object OnDeviceShelfMlAnalyzer {
 
     private val priceOrPromoRegex = Regex(
-        """(?:rp\.?\s*\d|\b\d{1,3}[.,]\d{3}\b|\bdiskon\b|\bhemat\b|\bpromo\b|\bspecial\b|\bbeli\s*\d|\d+\s*%)""",
+        """(?:rp\.?\s*\d|\b\d{1,3}[.,]\d{3}\b|\bdiskon\b|\bhemat\b|\bpromo\b|\bspecial\b|\bbeli\s*\d|\bgratis\b|\bmember\b|\btebus\b|\btambah\s*rp|\d+\s*%)""",
         RegexOption.IGNORE_CASE
     )
     private val alphaWordRegex = Regex("""[a-zA-Z]{3,}""")
@@ -168,7 +168,7 @@ object OnDeviceShelfMlAnalyzer {
     suspend fun extractShelfOcrHints(bitmap: Bitmap): ShelfOcrHints = withContext(Dispatchers.Default) {
         val w = bitmap.width.coerceAtLeast(1)
         val h = bitmap.height.coerceAtLeast(1)
-        val result = withTimeoutOrNull(1_600L) {
+        val result = withTimeoutOrNull(3_000L) {
             try {
                 val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 try {
@@ -218,7 +218,7 @@ object OnDeviceShelfMlAnalyzer {
         val rowComparator = compareBy<OcrTextHint>({ it.box2d.ymin / 80 }, { it.box2d.xmin })
         val sortedPrices = prices.sortedWith(rowComparator)
         val sortedProducts = products.sortedWith(rowComparator)
-        Log.d(TAG, "ML Kit OCR extracted ${sortedPrices.size} price hints and ${sortedProducts.size} label hints")
+        Log.i(TAG, "ML Kit OCR extracted ${sortedPrices.size} price/promo hints and ${sortedProducts.size} packaging label hints")
 
         ShelfOcrHints(
             priceHints = sortedPrices,

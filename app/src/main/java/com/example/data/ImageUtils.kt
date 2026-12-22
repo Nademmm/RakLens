@@ -218,20 +218,24 @@ object ImageUtils {
     )
 
     /**
-     * Stitches 1..4 unknown cropped shelf regions into a single numbered high-contrast grid collage
+     * Stitches 1..6 unknown cropped shelf regions into a single numbered high-contrast grid collage
      * so Hybrid ML mode can resolve all remaining unknown items in ONE single Cloud LLM call instead of N calls.
      */
     fun buildUnknownCropsCollage(
         fullBitmap: Bitmap,
         regions: List<BoundingBox>
     ): CollageBatch {
-        val limited = regions.take(4)
+        val limited = regions.take(6)
         require(limited.isNotEmpty())
-        val cols = if (limited.size == 1) 1 else 2
+        val cols = when (limited.size) {
+            1 -> 1
+            in 2..4 -> 2
+            else -> 3
+        }
         val rows = (limited.size + cols - 1) / cols
-        val cellW = 440
+        val cellW = if (cols == 3) 400 else 440
         val headerH = 44
-        val imgH = 420
+        val imgH = if (cols == 3) 400 else 420
         val cellH = headerH + imgH
         val totalW = cols * cellW
         val totalH = rows * cellH

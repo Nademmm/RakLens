@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,11 +41,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -65,6 +71,7 @@ import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
 import com.example.ui.theme.TabularSmallStyle
@@ -82,36 +89,26 @@ fun ComparisonSectionHeader(
     val colors = RakLensThemeTokens.colors
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                    text = "Perbandingan Produk ($productCount)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.inkPrimary
-                )
-                Text(
-                    text = if (isCompareMode) {
-                        "Pilih 2 produk untuk dibandingkan berdampingan ($selectedCompareCount/2)"
-                    } else {
-                        "Ketuk kartu untuk sorot di foto, atau buka Detail Gizi"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isCompareMode) colors.cobaltText else colors.inkSecondary
-                )
-            }
+            Text(
+                text = "Produk ($productCount)",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.inkPrimary,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            )
 
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = colors.surfaceMuted,
+                shape = RakLensRadii.Pill,
+                color = colors.surfaceSubtle,
                 border = BorderStroke(1.dp, colors.borderHairline)
             ) {
-                Row(modifier = Modifier.padding(2.dp)) {
+                Row(modifier = Modifier.padding(3.dp)) {
                     ViewToggleButton(
                         icon = Icons.Filled.GridView,
                         label = "Kartu",
@@ -133,31 +130,31 @@ fun ComparisonSectionHeader(
         if (onToggleCompareMode != null && productCount >= 2) {
             Surface(
                 onClick = onToggleCompareMode,
-                shape = RoundedCornerShape(8.dp),
-                color = if (isCompareMode) colors.cobaltBg else colors.surfaceCard,
+                shape = RakLensRadii.Pill,
+                color = if (isCompareMode) colors.emeraldBg else colors.surfaceCard,
                 border = BorderStroke(
                     1.dp,
-                    if (isCompareMode) colors.cobaltAccent else colors.borderHairline
+                    if (isCompareMode) colors.ctaContainer else colors.borderHairline
                 ),
                 modifier = Modifier
-                    .height(44.dp)
+                    .height(40.dp)
                     .testTag("compare_mode_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                         contentDescription = null,
-                        tint = if (isCompareMode) colors.cobaltText else colors.inkSecondary,
+                        tint = if (isCompareMode) colors.emeraldText else colors.inkSecondary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (isCompareMode) "Batal Bandingkan ($selectedCompareCount/2)" else "Bandingkan 2 Produk",
+                        text = if (isCompareMode) "Batal ($selectedCompareCount/2)" else "Bandingkan 2 Produk",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isCompareMode) colors.cobaltText else colors.inkPrimary
+                        color = if (isCompareMode) colors.emeraldText else colors.inkPrimary
                     )
                 }
             }
@@ -175,30 +172,30 @@ private fun ViewToggleButton(
 ) {
     val colors = RakLensThemeTokens.colors
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (selected) colors.surfaceCard else Color.Transparent,
+        shape = RakLensRadii.Pill,
+        color = if (selected) colors.ctaContainer else Color.Transparent,
         modifier = Modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RakLensRadii.Pill)
             .semantics { this.selected = selected }
             .clickable(role = Role.Tab, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) colors.inkPrimary else colors.inkSecondary,
+                tint = if (selected) Color.White else colors.inkSecondary,
                 modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) colors.inkPrimary else colors.inkSecondary
+                color = if (selected) Color.White else colors.inkSecondary
             )
         }
     }
@@ -232,6 +229,7 @@ fun ProductFilterBar(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
             .testTag("product_filter_bar"),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -239,11 +237,11 @@ fun ProductFilterBar(
             val selected = filter == activeFilter
             Surface(
                 onClick = { onSelectFilter(filter) },
-                shape = RoundedCornerShape(8.dp),
-                color = if (selected) colors.cobaltBg else colors.surfaceCard,
+                shape = RakLensRadii.Pill,
+                color = if (selected) colors.emeraldBg else colors.surfaceCard,
                 border = BorderStroke(
                     if (selected) 1.5.dp else 1.dp,
-                    if (selected) colors.cobaltAccent else colors.borderHairline
+                    if (selected) colors.ctaContainer else colors.borderHairline
                 ),
                 modifier = Modifier
                     .height(44.dp)
@@ -251,7 +249,7 @@ fun ProductFilterBar(
                     .testTag("filter_chip_${filter.name.lowercase()}")
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -259,7 +257,7 @@ fun ProductFilterBar(
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = if (selected) colors.cobaltText else colors.inkSecondary
+                        color = if (selected) colors.emeraldText else colors.inkSecondary
                     )
                 }
             }
@@ -278,7 +276,7 @@ fun ShelfProductSearchBar(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
-        shape = RoundedCornerShape(10.dp),
+        shape = RakLensRadii.Pill,
         placeholder = {
             Text(
                 text = "Cari merek atau varian di rak ini...",
@@ -349,6 +347,7 @@ fun RankedProductCard(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val haptics = LocalHapticFeedback.current
     val unit = item.product.netContentUnit.symbol
     val supportsNutrition = item.product.category.supportsNutrition
     val isNutritionGoal = analysis.goal == ShoppingGoal.RENDAH_GULA || analysis.goal == ShoppingGoal.TINGGI_PROTEIN
@@ -371,247 +370,213 @@ fun RankedProductCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RakLensRadii.Card,
         color = colors.surfaceCard,
         border = BorderStroke(borderWidth, borderColor),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RakLensRadii.Card)
             .clickable(onClick = onClick)
             .testTag("product_card_${item.product.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            // Top Row: Rank + Title + Action Buttons
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Row 1: Rank Pill + Product Name + Minimal Icon Controls (Bookmark & Edit)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    modifier = Modifier.weight(1f).padding(end = 6.dp),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val rankBg = when {
-                        item.isWinnerForGoal -> Color(0xFF047857)
-                        item.isFakePromo || item.isHighSugar -> Color(0xFFB91C1C)
-                        item.isOverpriced -> Color(0xFFB45309)
-                        else -> colors.ctaContainer
+                        item.isWinnerForGoal -> colors.ctaContainer
+                        item.isFakePromo || item.isHighSugar -> colors.redAccent
+                        item.isOverpriced -> colors.amberAccent
+                        else -> colors.nightCanvas
                     }
-                    val rankContentColor = when {
-                        item.isWinnerForGoal || item.isFakePromo || item.isHighSugar || item.isOverpriced -> Color.White
-                        else -> colors.ctaContent
-                    }
+                    val rankContentColor = if (item.isOverpriced) Color(0xFF1C1D1D) else Color.White
                     Surface(
                         color = rankBg,
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RakLensRadii.Pill
                     ) {
                         Text(
                             text = "#${item.rank}",
                             style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                             color = rankContentColor,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.product.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.inkPrimary
-                        )
-                        if (!item.product.promoLabelSeen.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = "Tag promo: \"${item.product.promoLabelSeen}\"",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (item.isFakePromo) colors.redText else colors.cobaltText
-                            )
-                        }
-                    }
+                    Text(
+                        text = item.product.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.inkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
-                // Action buttons with 44dp minimum tap target
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (onToggleFavorite != null) {
-                        Surface(
-                            onClick = { onToggleFavorite(item) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isFavorite) colors.cobaltBg else colors.surfaceMuted,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isFavorite) colors.cobaltAccent.copy(alpha = 0.5f) else colors.borderHairline
-                            ),
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleFavorite(item)
+                            },
                             modifier = Modifier
                                 .size(44.dp)
                                 .testTag("favorite_button_${item.product.id}")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                    contentDescription = if (isFavorite) "Hapus dari favorit" else "Simpan ke favorit",
-                                    tint = if (isFavorite) colors.cobaltText else colors.inkPrimary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = if (isFavorite) "Hapus favorit" else "Simpan favorit",
+                                tint = if (isFavorite) colors.emeraldText else colors.inkSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 
-                    Surface(
+                    IconButton(
                         onClick = { onEditClick(item.product) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.surfaceMuted,
-                        border = BorderStroke(1.dp, colors.borderHairline),
                         modifier = Modifier
-                            .height(44.dp)
+                            .size(44.dp)
                             .testTag("edit_button_${item.product.id}")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = "Edit harga atau isi",
-                                tint = colors.inkPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Edit",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.inkPrimary
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Edit harga atau isi",
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Semantic & Transparency Badges
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Row 2: Scannable Price & Unit Price (zero bulky 3-box table clutter)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
             ) {
-                if (item.isWinnerForGoal) {
-                    val winnerText = if (analysis.isAllNonFood && isNutritionGoal) {
-                        "#1 TERHEMAT"
-                    } else {
-                        analysis.goal.winnerBadge
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = ShelfMathEngine.formatIdr(item.product.priceIdr),
+                        style = TabularMetricStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                        color = colors.inkPrimary
+                    )
+                    Text(
+                        text = "• ${ShelfMathEngine.formatNetContent(item.product.netContentValue, unit)}",
+                        style = TabularSmallStyle,
+                        color = colors.inkSecondary
+                    )
+                }
+
+                Text(
+                    text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(item.product.netContentUnit)}",
+                    style = TabularMetricStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    color = when {
+                        item.isWinnerForGoal -> colors.emeraldText
+                        item.isFakePromo -> colors.redText
+                        item.isOverpriced -> colors.amberText
+                        else -> colors.inkPrimary
                     }
-                    BadgePill(
-                        text = winnerText,
-                        bgColor = colors.emeraldBg,
-                        textColor = colors.emeraldText,
-                        borderColor = colors.emeraldAccent.copy(alpha = 0.45f)
-                    )
-                }
-                if (!supportsNutrition) {
-                    BadgePill(
-                        text = "Non-Makanan",
-                        bgColor = colors.surfaceMuted,
-                        textColor = colors.inkSecondary,
-                        borderColor = colors.borderStrong
-                    )
-                }
-                if (item.isFakePromo) {
-                    BadgePill(
-                        text = "PROMO JEBAKAN (+${item.percentMoreExpensiveThanBest}%)",
-                        bgColor = colors.redBg,
-                        textColor = colors.redText,
-                        borderColor = colors.redAccent.copy(alpha = 0.45f)
-                    )
-                } else if (item.isOverpriced) {
-                    BadgePill(
-                        text = "KURANG HEMAT (+${item.percentMoreExpensiveThanBest}%)",
-                        bgColor = colors.amberBg,
-                        textColor = colors.amberText,
-                        borderColor = colors.amberAccent.copy(alpha = 0.45f)
-                    )
-                }
-                if (item.isHighSugar) {
-                    BadgePill(
-                        text = "GULA TINGGI",
-                        bgColor = colors.redBg,
-                        textColor = colors.redText,
-                        borderColor = colors.redAccent.copy(alpha = 0.45f)
-                    )
-                }
-                if (item.product.isUserEdited) {
-                    BadgePill(
-                        text = "Diedit manual",
-                        bgColor = colors.cobaltBg,
-                        textColor = colors.cobaltText,
-                        borderColor = colors.cobaltAccent.copy(alpha = 0.4f)
-                    )
-                } else if (item.product.isPriceEstimated) {
-                    BadgePill(
-                        text = "Estimasi harga pasar",
-                        bgColor = colors.surfaceMuted,
-                        textColor = colors.inkSecondary,
-                        borderColor = colors.borderHairline
-                    )
-                } else {
-                    val tagText = item.product.priceEvidence
-                        ?.takeIf { it.length <= 24 }
-                        ?.let { "Label: $it" }
-                        ?: "Harga rak terbaca"
-                    BadgePill(
-                        text = tagText,
-                        bgColor = colors.emeraldBg,
-                        textColor = colors.emeraldText,
-                        borderColor = colors.emeraldAccent.copy(alpha = 0.35f)
-                    )
-                }
-                if (supportsNutrition) {
-                    when (item.product.nutritionSource) {
-                        NutritionSource.CLOUD_CATALOG -> {
-                            BadgePill(
-                                text = "BPOM terverifikasi",
-                                bgColor = colors.cobaltBg,
-                                textColor = colors.cobaltText,
-                                borderColor = colors.cobaltAccent.copy(alpha = 0.35f)
-                            )
-                        }
-                        NutritionSource.SCANNED_LABEL -> {
-                            BadgePill(
-                                text = "Label gizi difoto",
-                                bgColor = colors.emeraldBg,
-                                textColor = colors.emeraldText,
-                                borderColor = colors.emeraldAccent.copy(alpha = 0.35f)
-                            )
-                        }
-                        NutritionSource.OPEN_FOOD_FACTS -> {
-                            BadgePill(
-                                text = "Open Food Facts",
-                                bgColor = colors.cobaltBg,
-                                textColor = colors.cobaltText,
-                                borderColor = colors.cobaltAccent.copy(alpha = 0.35f)
-                            )
-                        }
-                        NutritionSource.AI_ESTIMATE -> {
-                            BadgePill(
-                                text = "Estimasi gizi",
-                                bgColor = colors.surfaceMuted,
-                                textColor = colors.inkSecondary,
-                                borderColor = colors.borderHairline
-                            )
-                        }
-                        NutritionSource.NOT_APPLICABLE -> Unit
+                )
+            }
+
+            // Smoothly animated relative value comparison bar
+            val animatedBar by animateFloatAsState(
+                targetValue = barProgress.coerceIn(0.08f, 1f),
+                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                label = "product_bar_${item.product.id}"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(colors.surfaceMuted)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction = animatedBar)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(barColor)
+                )
+            }
+
+            // High-signal status chips ONLY (max 2-3 critical chips, zero badge clutter)
+            val allergenMatches = AllergenDetector.findMatches(item.product, avoidedAllergens)
+            val ggl = if (supportsNutrition) NutritionGradeCalculator.evaluate(item.product) else null
+            val hasCriticalChips = item.isWinnerForGoal || !supportsNutrition || item.isFakePromo ||
+                item.isOverpriced || item.isHighSugar || isCompareMode || allergenMatches.isNotEmpty() ||
+                (ggl != null && ggl.grade in listOf(NutritionGrade.A, NutritionGrade.B, NutritionGrade.C, NutritionGrade.D)) ||
+                !priceTrendNote.isNullOrBlank()
+
+            if (hasCriticalChips) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (item.isWinnerForGoal) {
+                        val winnerText = if (analysis.isAllNonFood && isNutritionGoal) "#1 TERHEMAT" else analysis.goal.winnerBadge
+                        BadgePill(
+                            text = winnerText,
+                            bgColor = colors.emeraldBg,
+                            textColor = colors.emeraldText,
+                            borderColor = colors.emeraldAccent.copy(alpha = 0.35f)
+                        )
                     }
-                }
-                if (supportsNutrition) {
-                    val ggl = NutritionGradeCalculator.evaluate(item.product)
-                    if (ggl.grade in listOf(NutritionGrade.A, NutritionGrade.B, NutritionGrade.C, NutritionGrade.D)) {
+                    if (!supportsNutrition) {
+                        BadgePill(
+                            text = "Non-Makanan",
+                            bgColor = colors.surfaceMuted,
+                            textColor = colors.inkSecondary,
+                            borderColor = colors.borderHairline
+                        )
+                    }
+                    if (item.isFakePromo) {
+                        BadgePill(
+                            text = "Promo Jebakan +${item.percentMoreExpensiveThanBest}%",
+                            bgColor = colors.redBg,
+                            textColor = colors.redText,
+                            borderColor = colors.redAccent.copy(alpha = 0.4f)
+                        )
+                    } else if (item.isOverpriced) {
+                        BadgePill(
+                            text = "+${item.percentMoreExpensiveThanBest}% mahal",
+                            bgColor = colors.amberBg,
+                            textColor = colors.amberText,
+                            borderColor = colors.amberAccent.copy(alpha = 0.4f)
+                        )
+                    }
+                    if (item.isHighSugar) {
+                        BadgePill(
+                            text = "Gula Tinggi",
+                            bgColor = colors.redBg,
+                            textColor = colors.redText,
+                            borderColor = colors.redAccent.copy(alpha = 0.4f)
+                        )
+                    }
+                    if (ggl != null && ggl.grade in listOf(NutritionGrade.A, NutritionGrade.B, NutritionGrade.C, NutritionGrade.D)) {
                         val (gglBg, gglFg, gglBorder) = when (ggl.grade) {
-                            NutritionGrade.A -> Triple(colors.emeraldBg, colors.emeraldText, colors.emeraldAccent.copy(alpha = 0.45f))
-                            NutritionGrade.B -> Triple(colors.cobaltBg, colors.cobaltText, colors.cobaltAccent.copy(alpha = 0.4f))
-                            NutritionGrade.C -> Triple(colors.amberBg, colors.amberText, colors.amberAccent.copy(alpha = 0.45f))
-                            else -> Triple(colors.redBg, colors.redText, colors.redAccent.copy(alpha = 0.45f))
+                            NutritionGrade.A -> Triple(colors.emeraldBg, colors.emeraldText, colors.emeraldAccent.copy(alpha = 0.4f))
+                            NutritionGrade.B -> Triple(colors.cobaltBg, colors.cobaltText, colors.cobaltAccent.copy(alpha = 0.35f))
+                            NutritionGrade.C -> Triple(colors.amberBg, colors.amberText, colors.amberAccent.copy(alpha = 0.4f))
+                            else -> Triple(colors.redBg, colors.redText, colors.redAccent.copy(alpha = 0.4f))
                         }
                         BadgePill(
                             text = "GGL ${ggl.grade.code}",
@@ -620,170 +585,93 @@ fun RankedProductCard(
                             borderColor = gglBorder
                         )
                     }
-                }
-                if (isCompareMode) {
-                    BadgePill(
-                        text = if (isSelectedForCompare) "Dipilih Bandingkan" else "Ketuk untuk Bandingkan",
-                        bgColor = if (isSelectedForCompare) colors.cobaltBg else colors.surfaceMuted,
-                        textColor = if (isSelectedForCompare) colors.cobaltText else colors.inkSecondary,
-                        borderColor = if (isSelectedForCompare) colors.cobaltAccent else colors.borderHairline
-                    )
-                }
-                if (!priceTrendNote.isNullOrBlank()) {
-                    BadgePill(
-                        text = priceTrendNote,
-                        bgColor = colors.cobaltBg,
-                        textColor = colors.cobaltText,
-                        borderColor = colors.cobaltAccent.copy(alpha = 0.4f)
-                    )
-                }
-                if (item.product.facingCount > 1) {
-                    BadgePill(
-                        text = "${item.product.facingCount}x di rak",
-                        bgColor = colors.surfaceMuted,
-                        textColor = colors.inkSecondary,
-                        borderColor = colors.borderHairline
-                    )
-                }
-                val allergenMatches = AllergenDetector.findMatches(item.product, avoidedAllergens)
-                if (allergenMatches.isNotEmpty()) {
-                    val allergenLabel = allergenMatches.joinToString(", ") { it.allergen.label }
-                    BadgePill(
-                        text = "Alergen: $allergenLabel",
-                        bgColor = colors.redBg,
-                        textColor = colors.redText,
-                        borderColor = colors.redAccent.copy(alpha = 0.5f)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 3-Column Swiss-Grid Metrics Strip
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = colors.surfaceSubtle,
-                border = BorderStroke(1.dp, colors.borderHairline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    MetricColumn(
-                        label = ShelfMathEngine.unitPriceColumnTitle(item.product.netContentUnit),
-                        value = ShelfMathEngine.formatIdr(item.pricePer100Unit),
-                        valueColor = when {
-                            item.isWinnerForGoal -> colors.emeraldText
-                            item.isFakePromo -> colors.redText
-                            item.isOverpriced -> colors.amberText
-                            else -> colors.inkPrimary
-                        },
-                        modifier = Modifier.weight(1.1f)
-                    )
-                    MetricColumn(
-                        label = "Harga & Isi",
-                        value = "${ShelfMathEngine.formatIdr(item.product.priceIdr)} / ${
-                            ShelfMathEngine.formatNetContent(item.product.netContentValue, unit)
-                        }",
-                        valueColor = colors.inkPrimary,
-                        modifier = Modifier.weight(1.1f)
-                    )
-                    if (supportsNutrition) {
-                        MetricColumn(
-                            label = "Gula • Prot • Kal",
-                            value = "${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g • ${
-                                ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)
-                            }g • ${item.product.caloriesKcalPerPack.toInt()}",
-                            valueColor = if (item.isHighSugar) colors.redText else colors.inkPrimary,
-                            modifier = Modifier.weight(1.2f)
+                    if (isCompareMode) {
+                        BadgePill(
+                            text = if (isSelectedForCompare) "Dipilih" else "Pilih Bandingkan",
+                            bgColor = if (isSelectedForCompare) colors.cobaltBg else colors.surfaceMuted,
+                            textColor = if (isSelectedForCompare) colors.cobaltText else colors.inkSecondary,
+                            borderColor = if (isSelectedForCompare) colors.cobaltAccent else colors.borderHairline
                         )
-                    } else {
-                        MetricColumn(
-                            label = "Komposisi Gizi",
-                            value = "Tidak berlaku",
-                            valueColor = colors.inkMuted,
-                            modifier = Modifier.weight(1.2f)
+                    }
+                    if (!priceTrendNote.isNullOrBlank()) {
+                        BadgePill(
+                            text = priceTrendNote,
+                            bgColor = colors.cobaltBg,
+                            textColor = colors.cobaltText,
+                            borderColor = colors.cobaltAccent.copy(alpha = 0.35f)
+                        )
+                    }
+                    if (allergenMatches.isNotEmpty()) {
+                        BadgePill(
+                            text = "Alergen: ${allergenMatches.joinToString(", ") { it.allergen.label }}",
+                            bgColor = colors.redBg,
+                            textColor = colors.redText,
+                            borderColor = colors.redAccent.copy(alpha = 0.45f)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Horizontal Progress Bar for Quick Visual Scanning
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(colors.surfaceMuted)
+            // Row 3: Compact 1-Line Nutrition Meta + Clean "Detail" Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction = barProgress.coerceIn(0.08f, 1f))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(barColor)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = item.product.shortInsight,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.inkSecondary
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            val detailLabel = if (supportsNutrition) {
-                "Lihat Detail Gizi & Komposisi"
-            } else {
-                "Lihat Detail Produk & Harga"
-            }
-            Surface(
-                onClick = { onDetailClick(item.product) },
-                shape = RoundedCornerShape(8.dp),
-                color = colors.surfaceSubtle,
-                border = BorderStroke(1.dp, colors.borderHairline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .testTag("detail_button_${item.product.id}")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                if (supportsNutrition) {
+                    Text(
+                        text = "Gula ${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g • Prot ${
+                            ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)
+                        }g • ${item.product.caloriesKcalPerPack.toInt()} kkal",
+                        style = TabularSmallStyle,
+                        color = if (item.isHighSugar) colors.redText else colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                } else {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Info,
-                            contentDescription = null,
-                            tint = colors.cobaltText,
-                            modifier = Modifier.size(16.dp)
+                        Text(
+                            text = "Gizi:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkMuted
                         )
                         Text(
-                            text = detailLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.cobaltText
+                            text = "Tidak berlaku",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkMuted
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = colors.cobaltText,
-                        modifier = Modifier.size(18.dp)
-                    )
+                }
+
+                Surface(
+                    onClick = { onDetailClick(item.product) },
+                    shape = RakLensRadii.Pill,
+                    color = colors.emeraldBg,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .testTag("detail_button_${item.product.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Detail",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.emeraldText
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.emeraldText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -869,14 +757,14 @@ private fun BadgePill(
 ) {
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, borderColor)
+        shape = RakLensRadii.Pill,
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.55f))
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = textColor,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
 }
@@ -894,7 +782,7 @@ fun CompactComparisonTable(
     val scrollState = rememberScrollState()
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RakLensRadii.Card,
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.borderHairline),
         modifier = modifier
@@ -902,11 +790,11 @@ fun CompactComparisonTable(
             .testTag("comparison_table")
     ) {
         Column(modifier = Modifier.horizontalScroll(scrollState)) {
-            // Table Header
+            // Adaptive Table Header Band
             Row(
                 modifier = Modifier
-                    .background(colors.surfaceMuted)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .background(colors.headerRaised)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TableCell("Produk", 160.dp, isHeader = true)
@@ -924,7 +812,7 @@ fun CompactComparisonTable(
                 val isSelected = item.product.id == selectedProductId
                 val rowBg = when {
                     isSelected -> colors.cobaltBg
-                    item.isWinnerForGoal -> colors.emeraldBg.copy(alpha = 0.55f)
+                    item.isWinnerForGoal -> colors.emeraldBg.copy(alpha = 0.65f)
                     else -> colors.surfaceCard
                 }
                 val unit = item.product.netContentUnit.symbol
@@ -934,7 +822,7 @@ fun CompactComparisonTable(
                     modifier = Modifier
                         .background(rowBg)
                         .clickable { onSelectProduct(item.product.id) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.width(160.dp).padding(end = 8.dp)) {
@@ -1011,7 +899,7 @@ fun CompactComparisonTable(
                             Icon(
                                 imageVector = Icons.Filled.Info,
                                 contentDescription = "Detail gizi ${item.product.name}",
-                                tint = colors.cobaltText,
+                                tint = colors.emeraldText,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1049,9 +937,9 @@ private fun TableCell(
     bold: Boolean = false
 ) {
     val colors = RakLensThemeTokens.colors
-    val resolvedColor = color ?: if (isHeader) colors.inkSecondary else colors.inkPrimary
+    val resolvedColor = color ?: if (isHeader) colors.onHeaderSecondary else colors.inkPrimary
     val style = when {
-        isHeader -> MaterialTheme.typography.labelSmall.copy(color = colors.inkSecondary)
+        isHeader -> MaterialTheme.typography.labelSmall.copy(color = resolvedColor, fontWeight = FontWeight.Bold)
         isTabular -> TabularSmallStyle.copy(
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
             color = resolvedColor

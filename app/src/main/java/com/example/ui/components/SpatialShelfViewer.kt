@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Info
@@ -62,9 +63,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
+import com.example.domain.ShelfMathEngine
 import com.example.model.BoundingBox
 import com.example.model.RankedProduct
 import com.example.model.ShoppingGoal
@@ -86,6 +90,7 @@ import com.example.ui.theme.Amber500
 import com.example.ui.theme.Cobalt600
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.Red500
 
@@ -106,9 +111,11 @@ fun SpatialShelfViewer(
     isRescanningRegion: Boolean = false,
     onRescanRegion: ((BoundingBox) -> Unit)? = null,
     onAddManualClick: (() -> Unit)? = null,
+    onOpenSelectedDetail: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val haptics = LocalHapticFeedback.current
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val aspectRatio = remember(bitmap) {
         (bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.45f, 2.2f)
@@ -118,17 +125,17 @@ fun SpatialShelfViewer(
     var draftRegion by remember(bitmap) { mutableStateOf<BoundingBox?>(null) }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RakLensRadii.Card,
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.borderHairline),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Card Header with Overlay Switch
+            // Minimalist Photo Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -140,34 +147,16 @@ fun SpatialShelfViewer(
                     Icon(
                         imageVector = Icons.Filled.Layers,
                         contentDescription = null,
-                        tint = colors.cobaltAccent,
+                        tint = colors.emeraldText,
                         modifier = Modifier.size(18.dp)
                     )
-                    Column {
-                        Text(
-                            text = "Peta Produk Rak (${rankedProducts.size} produk unik)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.inkPrimary
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.TouchApp,
-                                contentDescription = null,
-                                tint = colors.inkSecondary,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = "Ketuk kotak pada foto untuk detail",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Foto Rak • ${rankedProducts.size} produk",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Row(
@@ -176,11 +165,10 @@ fun SpatialShelfViewer(
                 ) {
                     Surface(
                         onClick = { showFullscreenZoom = true },
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.surfaceMuted,
-                        border = BorderStroke(1.dp, colors.borderHairline),
+                        shape = RakLensRadii.Pill,
+                        color = colors.surfaceSubtle,
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .testTag("zoom_shelf_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -192,11 +180,6 @@ fun SpatialShelfViewer(
                             )
                         }
                     }
-                    Text(
-                        text = "Overlay",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.inkPrimary
-                    )
                     Switch(
                         checked = showOverlay,
                         onCheckedChange = onToggleOverlay,
@@ -211,7 +194,6 @@ fun SpatialShelfViewer(
                 }
             }
 
-            // Tightly-wrapped image container so bounding boxes never drift
             if (isSelectRegionMode) {
                 Surface(
                     color = colors.cobaltBg,
@@ -220,10 +202,10 @@ fun SpatialShelfViewer(
                         .testTag("region_select_instruction_banner")
                 ) {
                     Text(
-                        text = "Seret jari di atas foto untuk menggambar kotak pada produk yang terlewat, lalu ketuk Pindai Area Ini.",
+                        text = "Seret kotak pada produk yang terlewat.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.cobaltText,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -325,7 +307,10 @@ fun SpatialShelfViewer(
                                     .semantics {
                                         contentDescription = "Peringkat ${item.rank}, ${item.product.name}, $pillText"
                                     }
-                                    .clickable(role = Role.Button) { onSelectProduct(item.product.id) }
+                                    .clickable(role = Role.Button) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectProduct(item.product.id)
+                                    }
                                     .testTag("bbox_${item.product.id}")
                             ) {
                                 Surface(
@@ -392,6 +377,55 @@ fun SpatialShelfViewer(
                         }
                     }
                 }
+
+                // Floating Quick-Peek Strip when user taps any bounding box on the shelf photo
+                val selectedItem = remember(selectedProductId, rankedProducts) {
+                    rankedProducts.firstOrNull { it.product.id == selectedProductId }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = selectedItem != null && !isSelectRegionMode && onOpenSelectedDetail != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(10.dp)
+                        .zIndex(8f)
+                ) {
+                    val peek = selectedItem ?: return@AnimatedVisibility
+                    Surface(
+                        onClick = { onOpenSelectedDetail?.invoke(peek.product.id) },
+                        shape = RakLensRadii.Pill,
+                        color = colors.nightCanvas.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "#${peek.rank} ${peek.product.name}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Text(
+                                text = ShelfMathEngine.formatIdr(peek.product.priceIdr),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF86EFAC),
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = "Buka detail",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (isSelectRegionMode) {
@@ -406,11 +440,11 @@ fun SpatialShelfViewer(
                             isSelectRegionMode = false
                             draftRegion = null
                         },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RakLensRadii.Pill,
                         border = BorderStroke(1.dp, colors.borderStrong),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(46.dp)
                             .testTag("cancel_region_rescan_button")
                     ) {
                         Text("Batal", color = colors.inkPrimary)
@@ -423,14 +457,14 @@ fun SpatialShelfViewer(
                             onRescanRegion?.invoke(selected)
                         },
                         enabled = draftRegion != null && !isRescanningRegion,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RakLensRadii.Pill,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.cobaltAccent,
+                            containerColor = colors.ctaContainer,
                             contentColor = Color.White
                         ),
                         modifier = Modifier
                             .weight(1.4f)
-                            .height(44.dp)
+                            .height(46.dp)
                             .testTag("confirm_region_rescan_button")
                     ) {
                         Text("Pindai Area Ini")
@@ -438,33 +472,29 @@ fun SpatialShelfViewer(
                 }
             }
 
-            // Compact Color Legend Bar (wraps cleanly on narrow phones)
+            // Compact Color Legend Bar
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 LegendDot(color = colors.emeraldAccent, textColor = colors.emeraldText, label = "Terbaik")
-                LegendDot(color = colors.amberAccent, textColor = colors.amberText, label = "Kurang Hemat")
-                LegendDot(color = colors.redAccent, textColor = colors.redText, label = "Jebakan / Gula Tinggi")
+                LegendDot(color = colors.amberAccent, textColor = colors.amberText, label = "Mahal")
+                LegendDot(color = colors.redAccent, textColor = colors.redText, label = "Jebakan / Gula")
             }
 
             if (duplicateMergedCount > 0 || skippedObscuredCount > 0) {
                 val notes = buildList {
-                    if (duplicateMergedCount > 0) {
-                        add("$duplicateMergedCount kemasan duplikat digabung")
-                    }
-                    if (skippedObscuredCount > 0) {
-                        add("$skippedObscuredCount produk buram/tertutup dilewati agar akurat")
-                    }
+                    if (duplicateMergedCount > 0) add("$duplicateMergedCount duplikat digabung")
+                    if (skippedObscuredCount > 0) add("$skippedObscuredCount buram dilewati")
                 }.joinToString(" • ")
                 Text(
                     text = notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.inkSecondary,
-                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.inkMuted,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
                 )
             }
 
@@ -512,24 +542,24 @@ fun SpatialShelfViewer(
                                 isSelectRegionMode = true
                             },
                             enabled = !isRescanningRegion,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, colors.cobaltAccent.copy(alpha = 0.5f)),
+                            shape = RakLensRadii.Pill,
+                            border = BorderStroke(1.dp, colors.ctaContainer),
                             modifier = Modifier
                                 .weight(1.1f)
-                                .height(44.dp)
+                                .height(46.dp)
                                 .testTag("region_rescan_toggle_button")
                         ) {
                             if (isRescanningRegion) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = colors.cobaltText
+                                    color = colors.emeraldText
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "Memindai area...",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = colors.cobaltText,
+                                    color = colors.emeraldText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -537,14 +567,14 @@ fun SpatialShelfViewer(
                                 Icon(
                                     imageVector = Icons.Filled.CropFree,
                                     contentDescription = null,
-                                    tint = colors.cobaltText,
+                                    tint = colors.emeraldText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "Tandai Terlewat",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = colors.cobaltText,
+                                    color = colors.emeraldText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -556,11 +586,11 @@ fun SpatialShelfViewer(
                         OutlinedButton(
                             onClick = onAddManualClick,
                             enabled = !isRescanningRegion,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RakLensRadii.Pill,
                             border = BorderStroke(1.dp, colors.borderStrong),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(46.dp)
                                 .testTag("add_manual_product_button")
                         ) {
                             Icon(

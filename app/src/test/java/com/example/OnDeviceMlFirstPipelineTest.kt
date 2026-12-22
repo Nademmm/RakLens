@@ -23,14 +23,21 @@ import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.RakLensDatabase
 import com.example.data.local.ScanTelemetryRow
 import com.example.data.local.VisualProductEmbeddingRow
+import com.example.data.ml.BundledMlSeedLoader
 import com.example.data.ml.DetectedShelfRegion
 import com.example.data.ml.GeminiNanoAvailability
+import com.example.data.ml.HybridRecognitionResult
+import com.example.data.ml.HybridRouteStrategy
 import com.example.data.ml.OnDeviceHybridShelfRecognizer
 import com.example.data.ml.OnDeviceShelfDetector
 import com.example.data.ml.OnDeviceVisualEmbedder
+import com.example.domain.IndonesianProductCatalog
+import com.example.domain.NonFoodIndonesianCatalog
 import com.example.domain.ShelfMathEngine
+import com.example.model.AllergenOption
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
+import com.example.model.DietPreferences
 import com.example.model.NetUnit
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
@@ -313,6 +320,7 @@ class OnDeviceMlFirstPipelineTest {
         composeRule.onNodeWithTag("ml_diagnostics_sheet").assertIsDisplayed()
         composeRule.onNodeWithText("Mesin ML Lokal & Hemat Kuota").assertIsDisplayed()
         composeRule.onNodeWithText("13 SKU").assertIsDisplayed()
+        composeRule.onNodeWithTag("per_scan_ml_llm_history_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("share_embeddings_switch").performScrollTo().performClick()
         assertEquals(true, shareToggled)
         composeRule.onNodeWithTag("sync_visual_index_button").performScrollTo().performClick()
@@ -438,5 +446,581 @@ class OnDeviceMlFirstPipelineTest {
         }
         composeRule.onNodeWithTag("hero_ml_efficiency_badge").assertIsDisplayed()
         composeRule.onNodeWithText("ML Lokal • 0 Kuota").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_ml_vs_llm_summary").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_fact_reasons").assertIsDisplayed()
+    }
+
+    @Test
+    fun bundledMlSeedLoader_parsesOfflineCatalogAndVisualFingerprintsCleanly() {
+        val sampleCatalogJson = """
+            [
+              {
+                "barcode": "8998009010224",
+                "brand": "Ultra Milk",
+                "canonicalName": "Ultra Milk Full Cream",
+                "unit": "ml",
+                "requiredTokens": ["ultra", "milk", "full", "cream"],
+                "sugarPer100": 4.8,
+                "proteinPer100": 3.2,
+                "caloriesPer100": 60.0
+              }
+            ]
+        """.trimIndent()
+        val profiles = BundledMlSeedLoader.parseCatalogProfilesJson(sampleCatalogJson)
+        assertEquals(1, profiles.size)
+        assertEquals("8998009010224", profiles.single().barcode)
+
+        val dummyVec = FloatArray(32) { i -> if (i == 0) 1f else 0f }
+        val b64 = OnDeviceVisualEmbedder.toBase64(OnDeviceVisualEmbedder.toByteArray(dummyVec))
+        val sampleEmbJson = """
+            [
+              {
+                "id": "seed_8998009010224",
+                "productKey": "ultra_milk_full_cream_250_ml",
+                "brand": "Ultra Milk",
+                "canonicalName": "Ultra Milk Full Cream 250ml",
+                "netContentValue": 250,
+                "netContentUnit": "ml",
+                "category": "FOOD_BEVERAGE",
+                "sugarGPerPack": 12.0,
+                "proteinGPerPack": 8.0,
+                "caloriesKcalPerPack": 150.0,
+                "isNutritionVerified": true,
+                "embeddingModel": "mobilenet_v3_small",
+                "embeddingBase64": "$b64",
+                "sampleCount": 3
+              }
+            ]
+        """.trimIndent()
+        val rows = BundledMlSeedLoader.parseVisualSeedEmbeddingsJson(sampleEmbJson)
+        assertEquals(1, rows.size)
+        assertEquals("mobilenet_v3_small", rows.single().embeddingModel)
+        assertEquals(32, OnDeviceVisualEmbedder.fromByteArray(rows.single().embeddingBytes).size)
+    }
+
+    @Test
+    fun adaptiveThinking_crossVerification_andFuzzyBpomOcrWorkAccurately() {
+        val repo = ShelfScannerRepository()
+
+        // Step 1.1: Adaptive thinking escalates on dense shelves (>=14 boxes or >=18 OCR hints)
+        assertFalse(repo.shouldUseDeepThinking(detectorBoxCount = 6, ocrProductHintCount = 8))
+        assertTrue(repo.shouldUseDeepThinking(detectorBoxCount = 14, ocrProductHintCount = 8))
+        assertTrue(repo.shouldUseDeepThinking(detectorBoxCount = 5, ocrProductHintCount = 19))
+
+        // Step 1.3: Cross-verification flags severe LLM vs OCR price & size contradictions
+        val llmHallucinated = RawShelfProduct(
+            id = "h1",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 1000ml",
+            priceIdr = 21000.0,
+            isPriceEstimated = false,
+            netContentValue = 1000.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = null,
+            sugarGPerPack = 48.0,
+            proteinGPerPack = 32.0,
+            caloriesKcalPerPack = 600.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 100, 480, 320),
+            shortInsight = "Susu UHT.",
+            confidence = DetectionConfidence.HIGH
+        )
+        val contradictingOcr = ShelfOcrHints(
+            priceHints = listOf(OcrTextHint("Rp 6.900", BoundingBox(505, 130, 550, 290), isPriceOrPromo = true)),
+            productHints = listOf(OcrTextHint("Ultra Milk 250ml", BoundingBox(200, 140, 260, 290), isPriceOrPromo = false))
+        )
+        val crossChecked = repo.crossVerifyProductsWithLocalOcr(listOf(llmHallucinated), contradictingOcr).single()
+        assertEquals(DetectionConfidence.LOW, crossChecked.confidence)
+        assertTrue(crossChecked.isPriceEstimated)
+
+        // Step 2.1: Fuzzy OCR homoglyph + edit-distance <=1 matches BPOM while forbiddenTokens STILL guard flavors!
+        val typoMilk = IndonesianProductCatalog.findMatch(
+            brand = "U1tra",
+            name = "U1tra Mi1k Full Crean 250ml",
+            unit = NetUnit.ML
+        )
+        assertNotNull("OCR typo 'U1tra Mi1k Full Crean' must still match Ultra Milk Full Cream", typoMilk)
+        assertEquals("Ultra Milk Full Cream", typoMilk!!.canonicalName)
+
+        val typoStrawberry = IndonesianProductCatalog.findMatch(
+            brand = "U1tra",
+            name = "U1tra Mi1k Strobery 250ml",
+            unit = NetUnit.ML
+        )
+        assertNotNull("OCR typo 'Strobery' must match Ultra Milk Stroberi, NOT Full Cream", typoStrawberry)
+        assertEquals("Ultra Milk Stroberi", typoStrawberry!!.canonicalName)
+    }
+
+    @Test
+    fun promoBundleMath_allergenAwareRanking_andLowSugarSubstituteWorkDeterministically() {
+        val highSugarPromoDrink = RawShelfProduct(
+            id = "d1",
+            brand = "Teh Manis",
+            name = "Teh Manis Ekstra 350ml",
+            priceIdr = 7000.0,
+            isPriceEstimated = false,
+            netContentValue = 350.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = "Tambah Rp 1.000 Dapat 2",
+            sugarGPerPack = 34.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 140.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 100, 480, 260),
+            shortInsight = "Minuman teh."
+        )
+        val milkDrink = RawShelfProduct(
+            id = "d2",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 250ml",
+            priceIdr = 5500.0,
+            isPriceEstimated = false,
+            netContentValue = 250.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = null,
+            sugarGPerPack = 12.0,
+            proteinGPerPack = 8.0,
+            caloriesKcalPerPack = 150.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 300, 480, 460),
+            shortInsight = "Susu UHT."
+        )
+        val lowSugarTea = RawShelfProduct(
+            id = "d3",
+            brand = "Teh Tawar",
+            name = "Teh Melati Tawar 350ml",
+            priceIdr = 5800.0,
+            isPriceEstimated = false,
+            netContentValue = 350.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = null,
+            sugarGPerPack = 0.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 0.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 500, 480, 660),
+            shortInsight = "Tanpa gula."
+        )
+
+        // Step 3.1: "Tambah Rp 1.000 Dapat 2" on Rp 7.000 -> Rp 4.000/pcs -> NOT a fake promo!
+        val bundle = ShelfMathEngine.analyzePromoBundle(highSugarPromoDrink)
+        assertNotNull(bundle)
+        assertEquals(4000.0, bundle!!.effectivePackPriceIdr, 0.01)
+        assertEquals(2, bundle.requiredQuantity)
+
+        // Step 3.2: User avoids MILK allergen -> PILIHAN_CERDAS must NOT pick Ultra Milk as #1!
+        val dairyFreePrefs = DietPreferences(
+            dailySugarLimitG = 25,
+            avoidedAllergens = setOf(AllergenOption.MILK)
+        )
+        val analysis = ShelfMathEngine.evaluate(
+            products = listOf(highSugarPromoDrink, milkDrink, lowSugarTea),
+            goal = ShoppingGoal.PILIHAN_CERDAS,
+            aiShelfSummary = "Ringkasan rak.",
+            dietPreferences = dairyFreePrefs
+        )
+        assertEquals("d3", analysis.winner!!.product.id)
+        val evaluatedPromo = analysis.rankedProducts.first { it.product.id == "d1" }
+        assertFalse("Genuine Tambah Rp 1.000 Dapat 2 bundle must not be flagged as fake promo", evaluatedPromo.isFakePromo)
+
+        // Step 3.3: Viewing high-sugar d1 suggests low-sugar d3 on the same shelf (avoiding MILK d2!)
+        val sub = ShelfMathEngine.findHealthierSubstitute(evaluatedPromo, analysis, dairyFreePrefs)
+        assertNotNull(sub)
+        assertEquals("d3", sub!!.substitute.product.id)
+        assertEquals(100, sub.sugarSavedPercent)
+
+        // Step 3.4: Deterministic fact-based #1 reasons
+        val facts = ShelfMathEngine.buildWinnerFactReasons(analysis, dairyFreePrefs)
+        assertTrue(facts.any { it.contains("Bebas dari alergen") })
+    }
+
+    @Test
+    fun int8Quantization_lowesMarginCalibration_nonFoodOcr_andOfflineMlFallbackWork() = runTest {
+        // 1. Symmetric Int8 quantization preserves cosine similarity > 0.998 at 4x smaller payload
+        val rawVec = OnDeviceVisualEmbedder.l2Normalize(
+            FloatArray(1024) { i -> ((i * 37 % 101) - 50).toFloat() / 50f }
+        )
+        val floatBytes = OnDeviceVisualEmbedder.toByteArray(rawVec)
+        val int8Bytes = OnDeviceVisualEmbedder.toInt8ByteArray(rawVec)
+        assertTrue("Int8 payload (${int8Bytes.size}) must be ~4x smaller than Float32 (${floatBytes.size})", int8Bytes.size * 3 < floatBytes.size)
+        val decodedInt8 = OnDeviceVisualEmbedder.fromByteArray(int8Bytes)
+        assertEquals(1024, decodedInt8.size)
+        val int8Cos = OnDeviceVisualEmbedder.cosineSimilarity(rawVec, decodedInt8)
+        assertTrue("Int8 cosine accuracy must exceed 0.998 (got $int8Cos)", int8Cos > 0.998)
+
+        // 2. BundledMlSeedLoader parses v2 Int8 seed JSON accurately
+        val rawPayloadNoHeader = int8Bytes.copyOfRange(4, int8Bytes.size)
+        val int8B64 = OnDeviceVisualEmbedder.toBase64(rawPayloadNoHeader)
+        val seedInt8Json = """
+            [
+              {
+                "id": "seed_int8_1",
+                "productKey": "indomie_goreng_85_g",
+                "brand": "Indomie",
+                "canonicalName": "Indomie Mi Goreng Original 85g",
+                "netContentValue": 85,
+                "netContentUnit": "g",
+                "category": "FOOD_BEVERAGE",
+                "sugarGPerPack": 8.0,
+                "proteinGPerPack": 8.0,
+                "caloriesKcalPerPack": 380.0,
+                "isNutritionVerified": true,
+                "embeddingModel": "mobilenet_v3_small",
+                "vectorFormat": "int8",
+                "embeddingBase64": "$int8B64",
+                "sampleCount": 5
+              }
+            ]
+        """.trimIndent()
+        val parsedSeeds = BundledMlSeedLoader.parseVisualSeedEmbeddingsJson(seedInt8Json)
+        assertEquals(1, parsedSeeds.size)
+        val decodedFromSeed = OnDeviceVisualEmbedder.fromByteArray(parsedSeeds.single().embeddingBytes)
+        assertEquals(1024, decodedFromSeed.size)
+        assertTrue(OnDeviceVisualEmbedder.cosineSimilarity(rawVec, decodedFromSeed) > 0.998)
+
+        // 3. NonFoodIndonesianCatalog fuzzy OCR matcher recognizes toiletries/detergents with typos
+        assertEquals("Pantene", NonFoodIndonesianCatalog.findMatch("Pantene Anti Dandruff 160ml")?.brand)
+        assertEquals("Rinso", NonFoodIndonesianCatalog.findMatch("Rins0 Molto Deterjen 700g")?.brand)
+        assertEquals("Pepsodent", NonFoodIndonesianCatalog.findMatch("Peps0dent Pencegah Gigi Berlubang 190g")?.brand)
+
+        val embedder = OnDeviceVisualEmbedder(context = null)
+        val detector = OnDeviceShelfDetector(context = null)
+        val recognizer = OnDeviceHybridShelfRecognizer(embedder = embedder, detector = detector)
+
+        val nonFoodOcr = ShelfOcrHints(
+            priceHints = listOf(OcrTextHint("Rp 24.900", BoundingBox(520, 120, 560, 310), isPriceOrPromo = true)),
+            productHints = listOf(OcrTextHint("Pantene Shampoo 160ml", BoundingBox(150, 120, 260, 320), isPriceOrPromo = false))
+        )
+        val matchedNonFood = recognizer.tryMatchBoxViaOcrCatalog(
+            box2d = BoundingBox(100, 100, 500, 360),
+            index = 0,
+            ocrHints = nonFoodOcr,
+            cloudProfiles = emptyList()
+        )
+        assertNotNull("Non-food OCR matcher must resolve Pantene 160ml with 0 LLM calls", matchedNonFood)
+        assertEquals(ProductCategory.NON_FOOD, matchedNonFood!!.category)
+        assertEquals(0.0, matchedNonFood.sugarGPerPack, 0.001)
+        assertEquals(24900.0, matchedNonFood.priceIdr, 0.01)
+
+        // 4. Calibrated Lowe's Margin + Multi-Modal Fusion accepts realistic 0.75 dim-shelf match
+        //    while STILL blocking size mismatch (1000ml vs 250ml) and flavor conflicts!
+        val basisA = FloatArray(64) { i -> if (i == 0) 1f else 0f }
+        val basisB = FloatArray(64) { i -> if (i == 1) 1f else 0f }
+        // Construct a query vector with ~0.75 cosine similarity to basisA and 0.0 to basisB
+        val dimQuery = OnDeviceVisualEmbedder.l2Normalize(
+            FloatArray(64) { i -> when (i) { 0 -> 0.75f; 2 -> 0.66f; else -> 0f } }
+        )
+        val rowA = VisualProductEmbeddingRow(
+            id = "e1",
+            productKey = "ultra_milk_cokelat_250_ml",
+            brand = "Ultra Milk",
+            canonicalName = "Ultra Milk Cokelat 250ml",
+            netContentValue = 250.0,
+            netContentUnit = "ml",
+            category = "FOOD_BEVERAGE",
+            sugarGPerPack = 26.0,
+            proteinGPerPack = 8.0,
+            caloriesKcalPerPack = 200.0,
+            isNutritionVerified = true,
+            nutritionSource = "BPOM_CATALOG",
+            embeddingModel = embedder.activeModelName,
+            embeddingBytes = OnDeviceVisualEmbedder.toInt8ByteArray(basisA),
+            sampleCount = 5,
+            lastPriceIdr = 7200.0,
+            updatedAtMillis = 1000L
+        )
+        val rowB = rowA.copy(
+            id = "e2",
+            productKey = "ultra_milk_stroberi_250_ml",
+            canonicalName = "Ultra Milk Stroberi 250ml",
+            embeddingBytes = OnDeviceVisualEmbedder.toInt8ByteArray(basisB)
+        )
+        val index = listOf(rowA to basisA, rowB to basisB)
+
+        val dimOcrConfirm = ShelfOcrHints(
+            productHints = listOf(OcrTextHint("Ultra Milk Cokelat 250ml", BoundingBox(180, 130, 260, 320), isPriceOrPromo = false))
+        )
+        val calibratedMatch = recognizer.findVerifiedLocalMatch(
+            queryVec = dimQuery,
+            box2d = BoundingBox(100, 100, 500, 360),
+            ocrHints = dimOcrConfirm,
+            decodedIndex = index
+        )
+        assertNotNull("Benchmark-calibrated fusion must accept 0.75 dim-shelf match with OCR confirmation", calibratedMatch)
+        assertEquals("Ultra Milk Cokelat 250ml", calibratedMatch!!.first.canonicalName)
+
+        // Net-size safety gate: 1000ml OCR inside a 250ml embedding box must be rejected!
+        val sizeConflictOcr = ShelfOcrHints(
+            productHints = listOf(OcrTextHint("Ultra Milk Cokelat 1000ml", BoundingBox(180, 130, 260, 320), isPriceOrPromo = false))
+        )
+        val blockedBySize = recognizer.findVerifiedLocalMatch(
+            queryVec = dimQuery,
+            box2d = BoundingBox(100, 100, 500, 360),
+            ocrHints = sizeConflictOcr,
+            decodedIndex = index
+        )
+        assertNull("Severe pack-size mismatch (1000ml vs 250ml) must block false visual match", blockedBySize)
+
+        // 5. Zero-Crash Offline / 503 Overloaded ML Fallback recovers shelf results cleanly
+        val repoWithMl = ShelfScannerRepository(
+            hybridRecognizer = recognizer,
+            localRepository = localRepo
+        )
+        val fallbackBmp = makeColoredPackageBitmap(400, 400, Color.WHITE, Color.BLUE)
+        val offlineOcr = ShelfOcrHints(
+            priceHints = listOf(OcrTextHint("Rp 6.900", BoundingBox(520, 120, 565, 310), isPriceOrPromo = true)),
+            productHints = listOf(
+                OcrTextHint("Ultra Milk Full Cream 250ml", BoundingBox(150, 110, 240, 340), isPriceOrPromo = false)
+            )
+        )
+        val fallbackResp = repoWithMl.tryBuildOfflineMlFallbackResponse(
+            bitmap = fallbackBmp,
+            ocrHints = offlineOcr,
+            cloudProfiles = emptyList(),
+            hybridPass = null,
+            cloudError = IllegalStateException("503 Gemini Developer API is overloaded")
+        )
+        assertNotNull("Offline ML fallback must recover usable results when Cloud LLM hits 503", fallbackResp)
+        assertEquals("on-device-ml-offline", fallbackResp!!.modelUsed)
+        assertEquals(0, fallbackResp.llmCallsMade)
+        assertTrue(fallbackResp.products.isNotEmpty())
+        assertEquals(6900.0, fallbackResp.products.first().priceIdr, 0.01)
+    }
+
+    @Test
+    fun symbioticMlLlmRouter_pricePromoAuditor_autoHealingTeacher_and6SlotCollageWork() = runTest {
+        val embedder = OnDeviceVisualEmbedder(context = null)
+        val detector = OnDeviceShelfDetector(context = null)
+        val recognizer = OnDeviceHybridShelfRecognizer(embedder = embedder, detector = detector)
+        val repo = ShelfScannerRepository(hybridRecognizer = recognizer, localRepository = localRepo)
+
+        val verifiedMlProduct = RawShelfProduct(
+            id = "ml_1_ultra",
+            brand = "Ultra Milk",
+            name = "Ultra Milk Full Cream 250ml",
+            priceIdr = 6900.0,
+            isPriceEstimated = false,
+            priceEvidence = "Rp 6.900",
+            netContentValue = 250.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = null,
+            sugarGPerPack = 12.0,
+            proteinGPerPack = 8.0,
+            caloriesKcalPerPack = 150.0,
+            isNutritionEstimated = false,
+            isNutritionVerified = true,
+            box2d = BoundingBox(100, 100, 480, 320),
+            shortInsight = "ML lokal.",
+            confidence = DetectionConfidence.HIGH,
+            category = ProductCategory.FOOD_BEVERAGE
+        )
+        val fullMlPass = HybridRecognitionResult(
+            detectorBoxes = listOf(DetectedShelfRegion(verifiedMlProduct.box2d, 0.9f, "mlkit")),
+            onDeviceProducts = listOf(verifiedMlProduct),
+            unknownRegions = emptyList(),
+            nanoResolvedCount = 0,
+            detectorEngineName = "mlkit",
+            embedderModelName = embedder.activeModelName
+        )
+
+        // 1. Clean shelf (verified prices, verified BPOM, no complex promos) -> PURE_ON_DEVICE_ML (0 LLM calls)
+        val cleanOcr = ShelfOcrHints(
+            priceHints = listOf(OcrTextHint("Rp 6.900", BoundingBox(500, 120, 540, 300), isPriceOrPromo = true))
+        )
+        val pureRoute = OnDeviceHybridShelfRecognizer.decideHybridRoute(fullMlPass, cleanOcr)
+        assertEquals(HybridRouteStrategy.PURE_ON_DEVICE_ML, pureRoute.strategy)
+
+        // 2. Same 100%-ML shelf BUT complex Member / Beli 2 promo banner -> ML_PRIMARY_LLM_AUDIT (1 light audit call!)
+        val promoOcr = ShelfOcrHints(
+            priceHints = listOf(OcrTextHint("Khusus Member Rp 5.900 / Normal Rp 6.900", BoundingBox(500, 120, 540, 310), isPriceOrPromo = true))
+        )
+        val auditRoute = OnDeviceHybridShelfRecognizer.decideHybridRoute(fullMlPass, promoOcr)
+        assertEquals(HybridRouteStrategy.ML_PRIMARY_LLM_AUDIT, auditRoute.strategy)
+        assertTrue(auditRoute.hasComplexPromoSignal)
+
+        // 3. Partial ML (2 known + 5 unknown) -> HYBRID_COLLAGE_BATCH (supports up to 6 slots in 1 call!)
+        val partialPass = HybridRecognitionResult(
+            detectorBoxes = List(7) { i -> DetectedShelfRegion(BoundingBox(100, i * 120, 400, i * 120 + 100), 0.8f, "mlkit") },
+            onDeviceProducts = listOf(verifiedMlProduct, verifiedMlProduct.copy(id = "ml_2_milo", name = "Milo Active Go 180ml")),
+            unknownRegions = List(5) { i -> DetectedShelfRegion(BoundingBox(100, 200 + i * 120, 400, 290 + i * 120), 0.8f, "mlkit") },
+            nanoResolvedCount = 0,
+            detectorEngineName = "mlkit",
+            embedderModelName = embedder.activeModelName
+        )
+        val collageRoute = OnDeviceHybridShelfRecognizer.decideHybridRoute(partialPass, cleanOcr)
+        assertEquals(HybridRouteStrategy.HYBRID_COLLAGE_BATCH, collageRoute.strategy)
+
+        val shelfBmp = makeColoredPackageBitmap(600, 600, Color.WHITE, Color.BLUE)
+        val collage6 = ImageUtils.buildUnknownCropsCollage(
+            shelfBmp,
+            List(6) { i -> BoundingBox(100, 40 + i * 140, 400, 160 + i * 140) }
+        )
+        assertEquals(6, collage6.slotOriginalBoxes.size)
+        assertEquals(6, collage6.slotCollageBounds.size)
+
+        // 4. LLM Price/Promo Auditor JSON patches promo price, catches ML seasonal/variant error, and adds missed SKU
+        val auditJson = """
+            {
+              "audited_items": [
+                {
+                  "id": "ml_1_ultra",
+                  "price_idr": 5900,
+                  "price_evidence": "Member Rp 5.900",
+                  "is_price_estimated": false,
+                  "promo_label_seen": "Khusus Member Rp 5.900",
+                  "is_ml_wrong": true,
+                  "corrected_brand": "Ultra Milk",
+                  "corrected_name": "Ultra Milk Low Fat 250ml",
+                  "corrected_net_value": 250,
+                  "corrected_net_unit": "ml"
+                }
+              ],
+              "missed_products": [
+                {
+                  "id": "m1",
+                  "brand": "Oreo",
+                  "name": "Oreo Original 133g",
+                  "product_category": "food_beverage",
+                  "price_idr": 8900,
+                  "price_evidence": "Rp 8.900",
+                  "is_price_estimated": false,
+                  "net_content_value": 133,
+                  "net_content_unit": "g",
+                  "sugar_g_per_pack": 50,
+                  "protein_g_per_pack": 6,
+                  "calories_kcal_per_pack": 640,
+                  "box_2d": [500, 500, 820, 740]
+                }
+              ],
+              "shelf_summary": "Promo member Ultra Milk Low Fat paling hemat."
+            }
+        """.trimIndent()
+        val auditOutcome = repo.applyMlAuditJsonToProducts(listOf(verifiedMlProduct), auditJson, emptyList(), "gemini-helium")
+        assertEquals(2, auditOutcome.products.size)
+        assertEquals(1, auditOutcome.correctedCount)
+        assertEquals(1, auditOutcome.correctedOldItems.size)
+        val auditedUltra = auditOutcome.products.first { it.name.contains("Low Fat", ignoreCase = true) }
+        assertEquals(5900.0, auditedUltra.priceIdr, 0.01)
+        assertEquals("Khusus Member Rp 5.900", auditedUltra.promoLabelSeen)
+
+        // 5. LLM-as-Teacher Auto-Healing invalidates old wrong ML embedding & trains corrected SKU + multi-facing views
+        recognizer.learnFromResolvedShelf(shelfBmp, listOf(verifiedMlProduct), localRepo)
+        assertEquals(1, localRepo.observeActiveEmbeddingCount().first())
+
+        val correctedAtSameBox = verifiedMlProduct.copy(
+            id = "cloud_1",
+            name = "Ultra Milk Low Fat 250ml"
+        )
+        val extraFacingSameSku = correctedAtSameBox.copy(
+            id = "cloud_1_facing2",
+            box2d = BoundingBox(100, 360, 480, 580)
+        )
+        recognizer.healAndLearnFromCloudTeacher(
+            bitmap = shelfBmp,
+            mlBeforeProducts = listOf(verifiedMlProduct),
+            cloudTeacherProducts = listOf(correctedAtSameBox),
+            localRepository = localRepo,
+            rawPreDedupProducts = listOf(correctedAtSameBox, extraFacingSameSku)
+        )
+        val activeAfterHeal = localRepo.getActiveEmbeddingsForModel(embedder.activeModelName)
+        assertTrue("Old misidentified 'Full Cream' embedding must be auto-healed/invalidated", activeAfterHeal.none { it.canonicalName.contains("Full Cream") })
+        assertTrue("Corrected 'Low Fat' embedding must now be active in Room", activeAfterHeal.any { it.canonicalName.contains("Low Fat") })
+
+        // 6. Verified Nutrition Label sync updates Room embedding directly for future 0-LLM scans
+        val labelVerified = correctedAtSameBox.copy(
+            sugarGPerPack = 9.5,
+            proteinGPerPack = 9.0,
+            caloriesKcalPerPack = 125.0,
+            isNutritionVerified = true,
+            nutritionSource = com.example.model.NutritionSource.SCANNED_LABEL
+        )
+        val syncedRows = recognizer.updateVerifiedNutritionInVisualIndex(labelVerified, localRepo)
+        assertTrue(syncedRows >= 1)
+        val refreshed = localRepo.getActiveEmbeddingsForModel(embedder.activeModelName).first { it.canonicalName.contains("Low Fat") }
+        assertEquals(9.5, refreshed.sugarGPerPack, 0.01)
+        assertEquals("SCANNED_LABEL", refreshed.nutritionSource)
+    }
+
+    @Test
+    fun highRecallAndAccuracyFixes_variantSeparation_priceTagProposals_promoMasking_andZeroDropAutoFix() {
+        val repo = ShelfScannerRepository()
+
+        // 1. Distinct flavors in ShelfProductPostProcessor MUST NEVER merge (regression for grouped sets bug)
+        val rendang = RawShelfProduct(
+            id = "i1", brand = "Indomie", name = "Indomie Rendang 85g",
+            priceIdr = 3500.0, isPriceEstimated = false, netContentValue = 85.0, netContentUnit = NetUnit.G,
+            promoLabelSeen = null, sugarGPerPack = 6.0, proteinGPerPack = 8.0, caloriesKcalPerPack = 420.0,
+            isNutritionEstimated = false, box2d = BoundingBox(100, 100, 400, 300), shortInsight = "Mi instan."
+        )
+        val soto = rendang.copy(id = "i2", name = "Indomie Soto 85g", box2d = BoundingBox(100, 180, 400, 380))
+        val almond = rendang.copy(id = "sq1", brand = "SilverQueen", name = "SilverQueen Almond 62g", netContentValue = 62.0, box2d = BoundingBox(500, 100, 750, 260))
+        val cashew = almond.copy(id = "sq2", name = "SilverQueen Cashew 62g", box2d = BoundingBox(500, 160, 750, 320))
+        val processed = com.example.domain.ShelfProductPostProcessor.process(listOf(rendang, soto, almond, cashew))
+        assertEquals("Distinct flavors (Rendang vs Soto, Almond vs Cashew) must all survive", 4, processed.products.size)
+
+        // 2. Promo banner ("Hemat 15%!") closer to box must NOT mask real "Rp 6.900" tag below it
+        val productBox = BoundingBox(100, 100, 450, 320)
+        val priceHintsWithPromo = listOf(
+            OcrTextHint("Hemat 15%!", BoundingBox(460, 120, 495, 290), isPriceOrPromo = true),
+            OcrTextHint("Rp 6.900", BoundingBox(505, 130, 545, 295), isPriceOrPromo = true)
+        )
+        val alignedPrice = OnDeviceHybridShelfRecognizer.findAlignedPriceBelowBox(productBox, priceHintsWithPromo)
+        assertNotNull("Promo text without IDR digits must not shadow real Rp tag", alignedPrice)
+        assertEquals(6900.0, alignedPrice!!.first, 0.01)
+        assertEquals("Hemat 15%!", OnDeviceHybridShelfRecognizer.findNearbyPromoBanner(productBox, priceHintsWithPromo))
+
+        // 3. Uncovered Rp price tag creates price_tag_proposal AND blocks premature PURE_ON_DEVICE_ML shortcut
+        val ocrWithUncoveredTag = ShelfOcrHints(
+            priceHints = listOf(
+                OcrTextHint("Rp 6.900", BoundingBox(480, 120, 520, 290), isPriceOrPromo = true),
+                OcrTextHint("Rp 9.500", BoundingBox(480, 620, 520, 780), isPriceOrPromo = true)
+            )
+        )
+        val existingBoxOnlyLeft = listOf(DetectedShelfRegion(BoundingBox(120, 100, 460, 310), 0.85f, "mlkit"))
+        val withTagProposals = OnDeviceShelfDetector.mergeWithOcrProposals(existingBoxOnlyLeft, ocrWithUncoveredTag)
+        assertTrue("Uncovered Rp 9.500 tag must generate a price_tag_proposal box above it", withTagProposals.any { it.source == "price_tag_proposal" })
+
+        val mlPassMissingRight = HybridRecognitionResult(
+            detectorBoxes = existingBoxOnlyLeft,
+            onDeviceProducts = listOf(
+                RawShelfProduct(
+                    id = "ml_1", brand = "Ultra Milk", name = "Ultra Milk Full Cream 250ml",
+                    priceIdr = 6900.0, isPriceEstimated = false, priceEvidence = "Rp 6.900",
+                    netContentValue = 250.0, netContentUnit = NetUnit.ML, promoLabelSeen = null,
+                    sugarGPerPack = 12.0, proteinGPerPack = 8.0, caloriesKcalPerPack = 150.0,
+                    isNutritionEstimated = false, isNutritionVerified = true,
+                    box2d = BoundingBox(120, 100, 460, 310), shortInsight = "ML."
+                )
+            ),
+            unknownRegions = emptyList(),
+            nanoResolvedCount = 0,
+            detectorEngineName = "mlkit",
+            embedderModelName = "mobilenet_v3_small"
+        )
+        val guardedRoute = OnDeviceHybridShelfRecognizer.decideHybridRoute(mlPassMissingRight, ocrWithUncoveredTag)
+        assertEquals("Uncovered shelf price tag must prevent PURE_ON_DEVICE_ML shortcut", HybridRouteStrategy.ML_PRIMARY_LLM_AUDIT, guardedRoute.strategy)
+
+        // 4. Uncovered price tag triggers rescue sweep
+        val uncoveredTags = repo.findUncoveredPriceTagHints(ocrWithUncoveredTag, mlPassMissingRight.onDeviceProducts)
+        assertEquals(1, uncoveredTags.size)
+        assertTrue(uncoveredTags.single().text.contains("9.500"))
+
+        // 5. 10x zero-drop price typo + pack-size mismatch auto-correction with BPOM recalibration
+        val tenXAndSizeBug = RawShelfProduct(
+            id = "err1", brand = "Ultra Milk", name = "Ultra Milk Full Cream 1000ml",
+            priceIdr = 690.0, isPriceEstimated = false, priceEvidence = "Rp 690",
+            netContentValue = 1000.0, netContentUnit = NetUnit.ML, promoLabelSeen = null,
+            sugarGPerPack = 48.0, proteinGPerPack = 32.0, caloriesKcalPerPack = 600.0,
+            isNutritionEstimated = false, box2d = BoundingBox(120, 100, 460, 310), shortInsight = "Susu."
+        )
+        val sharpOcr = ShelfOcrHints(
+            priceHints = listOf(OcrTextHint("Rp 6.900", BoundingBox(480, 120, 520, 290), isPriceOrPromo = true)),
+            productHints = listOf(OcrTextHint("Ultra Milk 250ml", BoundingBox(200, 130, 260, 290), isPriceOrPromo = false))
+        )
+        val autoFixed = repo.crossVerifyProductsWithLocalOcr(listOf(tenXAndSizeBug), sharpOcr).single()
+        assertEquals("10x zero-drop Rp 690 must auto-snap to Rp 6.900", 6900.0, autoFixed.priceIdr, 0.01)
+        assertFalse(autoFixed.isPriceEstimated)
+        assertEquals("1000ml hallucination must auto-align to crisp OCR 250ml", 250.0, autoFixed.netContentValue, 0.01)
+        assertEquals("Recalibrated BPOM sugar for 250ml Ultra Milk Full Cream must be 12g", 12.0, autoFixed.sugarGPerPack, 0.2)
     }
 }

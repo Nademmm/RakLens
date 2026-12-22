@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.NetUnit
 import com.example.model.ProductCategory
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -57,6 +58,7 @@ fun ManualAddProductSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RakLensRadii.SheetTop,
         containerColor = colors.surfaceCard
     ) {
         Column(
@@ -89,6 +91,7 @@ fun ManualAddProductSheet(
                 label = { Text("Nama produk & varian") },
                 placeholder = { Text("Contoh: Ultra Milk Cokelat 250ml") },
                 singleLine = true,
+                shape = RakLensRadii.Input,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("manual_name_input")
@@ -106,6 +109,7 @@ fun ManualAddProductSheet(
                     },
                     label = { Text("Harga (Rp)") },
                     singleLine = true,
+                    shape = RakLensRadii.Input,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
                         .weight(1f)
@@ -119,6 +123,7 @@ fun ManualAddProductSheet(
                     },
                     label = { Text("Isi bersih") },
                     singleLine = true,
+                    shape = RakLensRadii.Input,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier
                         .weight(1f)
@@ -136,6 +141,7 @@ fun ManualAddProductSheet(
                     FilterChip(
                         selected = selectedUnit == unit,
                         onClick = { selectedUnit = unit },
+                        shape = RakLensRadii.Pill,
                         label = { Text(unit.symbol) },
                         modifier = Modifier.testTag("manual_unit_${unit.symbol}")
                     )
@@ -152,6 +158,7 @@ fun ManualAddProductSheet(
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = cat },
+                        shape = RakLensRadii.Pill,
                         label = { Text(cat.displayLabel) },
                         modifier = Modifier.testTag("manual_category_${cat.name.lowercase()}")
                     )
@@ -174,7 +181,7 @@ fun ManualAddProductSheet(
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RakLensRadii.Pill,
                     border = BorderStroke(1.dp, colors.borderStrong),
                     modifier = Modifier
                         .weight(1f)
@@ -195,7 +202,7 @@ fun ManualAddProductSheet(
                             else -> onAdd(cleanName, price, net, selectedUnit, selectedCategory)
                         }
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RakLensRadii.Pill,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.ctaContainer,
                         contentColor = colors.ctaContent

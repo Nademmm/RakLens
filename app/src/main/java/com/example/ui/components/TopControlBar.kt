@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -22,8 +23,10 @@ import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.LightMode
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.LocalDrink
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.DropdownMenu
@@ -50,15 +54,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.ShoppingGoal
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
 @Composable
@@ -68,6 +75,7 @@ fun TopControlBar(
     showGoalBar: Boolean,
     showRescanButton: Boolean,
     onRescanClick: () -> Unit,
+    onQuickBarcodeClick: (() -> Unit)? = null,
     userDisplayName: String?,
     userEmail: String?,
     darkTheme: Boolean,
@@ -84,10 +92,13 @@ fun TopControlBar(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val haptics = LocalHapticFeedback.current
     var accountMenuExpanded by remember { mutableStateOf(false) }
+    var goalMenuExpanded by remember { mutableStateOf(false) }
 
+    // Adaptive clean header (crisp white in Light Mode, deep slate in Dark Mode)
     Surface(
-        color = colors.surfaceCard,
+        color = colors.headerBg,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -95,105 +106,198 @@ fun TopControlBar(
                 .fillMaxWidth()
                 .statusBarsPadding()
         ) {
-            // Top Brand Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
+                // Interactive Top-Left Identity + Live Goal Switcher when goal bar is tucked away
+                Box {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.ctaContainer),
-                        contentAlignment = Alignment.Center
+                            .clip(RakLensRadii.Input)
+                            .then(
+                                if (!showGoalBar) {
+                                    Modifier.clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        goalMenuExpanded = true
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(end = 6.dp, top = 2.dp, bottom = 2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.CenterFocusStrong,
-                            contentDescription = "Ikon RakLens",
-                            tint = colors.emeraldAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(colors.ctaContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CenterFocusStrong,
+                                contentDescription = "Ikon RakLens",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "RakLens",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.onHeaderPrimary
+                            )
+                            if (!showGoalBar) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = selectedGoal.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onHeaderAccent
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.ExpandMore,
+                                        contentDescription = "Ubah prioritas belanja",
+                                        tint = colors.onHeaderAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Column {
+
+                    DropdownMenu(
+                        expanded = goalMenuExpanded,
+                        onDismissRequest = { goalMenuExpanded = false },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = colors.surfaceCard
+                    ) {
                         Text(
-                            text = "RakLens",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.inkPrimary
+                            text = "Prioritas Analisis",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.inkMuted,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
-                        Text(
-                            text = "Bandingkan harga & gizi rak minimarket",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        ShoppingGoal.entries.forEach { goal ->
+                            val isSelected = goal == selectedGoal
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = goal.title,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) colors.emeraldText else colors.inkPrimary
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = colors.emeraldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    goalMenuExpanded = false
+                                    onSelectGoal(goal)
+                                }
+                            )
+                        }
                     }
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (showRescanButton) {
                         Surface(
                             onClick = onRescanClick,
-                            shape = RoundedCornerShape(8.dp),
-                            color = colors.surfaceMuted,
-                            border = BorderStroke(1.dp, colors.borderHairline),
+                            shape = RakLensRadii.Pill,
+                            color = colors.headerRaised,
+                            border = BorderStroke(1.dp, colors.headerBorder),
                             modifier = Modifier
                                 .height(44.dp)
                                 .testTag("rescan_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
                                     contentDescription = "Scan rak baru",
-                                    tint = colors.inkPrimary,
+                                    tint = colors.onHeaderPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "Scan Ulang",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = colors.inkPrimary
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onHeaderPrimary
+                                )
+                            }
+                        }
+                    } else if (onQuickBarcodeClick != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.headerRaised,
+                            border = BorderStroke(1.dp, colors.headerBorder)
+                        ) {
+                            IconButton(
+                                onClick = onQuickBarcodeClick,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = "Scan barcode cepat",
+                                    tint = colors.onHeaderPrimary,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
                     }
 
                     Box {
-                        IconButton(
-                            onClick = { accountMenuExpanded = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("account_menu_button")
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.headerRaised,
+                            border = BorderStroke(1.dp, colors.headerBorder)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.AccountCircle,
-                                contentDescription = "Menu akun Google",
-                                tint = colors.inkPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
+                            IconButton(
+                                onClick = { accountMenuExpanded = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("account_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountCircle,
+                                    contentDescription = "Menu akun & pengaturan",
+                                    tint = colors.onHeaderPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
 
                         DropdownMenu(
                             expanded = accountMenuExpanded,
                             onDismissRequest = { accountMenuExpanded = false },
+                            shape = RoundedCornerShape(20.dp),
                             containerColor = colors.surfaceCard
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
@@ -202,14 +306,14 @@ fun TopControlBar(
                                     } else {
                                         "Mode Tamu"
                                     },
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = colors.inkPrimary
                                 )
                                 Text(
                                     text = if (isSignedIn) {
                                         userEmail?.takeIf { it.isNotBlank() } ?: "Sinkronisasi cloud aktif"
                                     } else {
-                                        "Tanpa login (scan tetap aktif)"
+                                        "Scan langsung tanpa login"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.inkSecondary
@@ -219,7 +323,7 @@ fun TopControlBar(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = if (darkTheme) "Ganti ke Mode Terang" else "Ganti ke Mode Gelap",
+                                        text = if (darkTheme) "Mode Terang" else "Mode Gelap",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = colors.inkPrimary
                                     )
@@ -228,7 +332,7 @@ fun TopControlBar(
                                     Icon(
                                         imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                                         contentDescription = null,
-                                        tint = colors.cobaltAccent,
+                                        tint = colors.emeraldText,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
@@ -275,7 +379,7 @@ fun TopControlBar(
                                         Icon(
                                             imageVector = Icons.Filled.LocalDrink,
                                             contentDescription = null,
-                                            tint = colors.cobaltText,
+                                            tint = colors.redText,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
@@ -299,7 +403,7 @@ fun TopControlBar(
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.TrendingDown,
                                             contentDescription = null,
-                                            tint = colors.emeraldText,
+                                            tint = colors.servicePaymentsPurple,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
@@ -308,30 +412,6 @@ fun TopControlBar(
                                         onOpenPriceHistory()
                                     },
                                     modifier = Modifier.testTag("price_history_menu_item")
-                                )
-                            }
-                            if (onOpenMlDiagnostics != null) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Statistik & Indeks ML Lokal",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.inkPrimary
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Memory,
-                                            contentDescription = null,
-                                            tint = colors.emeraldText,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        accountMenuExpanded = false
-                                        onOpenMlDiagnostics()
-                                    },
-                                    modifier = Modifier.testTag("ml_diagnostics_menu_item")
                                 )
                             }
                             if (onOpenPrivacyPolicy != null) {
@@ -356,6 +436,31 @@ fun TopControlBar(
                                         onOpenPrivacyPolicy()
                                     },
                                     modifier = Modifier.testTag("privacy_policy_menu_item")
+                                )
+                            }
+                            if (onOpenMlDiagnostics != null) {
+                                HorizontalDivider(color = colors.borderHairline)
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Pengaturan Pengenalan (Lanjutan)",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.inkSecondary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Memory,
+                                            contentDescription = null,
+                                            tint = colors.inkMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenMlDiagnostics()
+                                    },
+                                    modifier = Modifier.testTag("ml_diagnostics_menu_item")
                                 )
                             }
                             if (onOpenDeleteAccountOrData != null) {
@@ -411,14 +516,14 @@ fun TopControlBar(
                                         Text(
                                             text = "Masuk dengan Google",
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = colors.cobaltText
+                                            color = colors.emeraldText
                                         )
                                     },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.Login,
                                             contentDescription = null,
-                                            tint = colors.cobaltAccent,
+                                            tint = colors.emeraldText,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
@@ -435,39 +540,37 @@ fun TopControlBar(
             }
 
             if (showGoalBar) {
-                // 1-Tap Goal Selector Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        .padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ShoppingGoal.entries.forEach { goal ->
-                        val isSelected = goal == selectedGoal
-                        GoalChip(
+                        GoalPill(
                             goal = goal,
-                            selected = isSelected,
-                            onClick = { onSelectGoal(goal) }
+                            selected = goal == selectedGoal,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectGoal(goal)
+                            }
                         )
                     }
                 }
             }
-
-            HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
         }
     }
 }
 
 @Composable
-private fun GoalChip(
+private fun GoalPill(
     goal: ShoppingGoal,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
-    // Each icon maps directly to the shopper's decision criterion (price, sugar, protein, balanced score).
     val icon: ImageVector = when (goal) {
         ShoppingGoal.PALING_HEMAT -> Icons.Filled.LocalOffer
         ShoppingGoal.RENDAH_GULA -> Icons.Filled.WaterDrop
@@ -475,35 +578,35 @@ private fun GoalChip(
         ShoppingGoal.PILIHAN_CERDAS -> Icons.Filled.Balance
     }
 
-    val containerColor = if (selected) colors.cobaltBg else colors.surfaceCard
-    val contentColor = if (selected) colors.cobaltText else colors.inkSecondary
-    val borderColor = if (selected) colors.cobaltAccent else colors.borderHairline
+    val containerColor = if (selected) colors.ctaContainer else colors.headerRaised
+    val contentColor = if (selected) Color.White else colors.onHeaderSecondary
+    val borderColor = if (selected) colors.ctaContainer else colors.headerBorder
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RakLensRadii.Section,
         color = containerColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RakLensRadii.Section)
             .semantics { this.selected = selected }
             .clickable(role = Role.Tab, onClick = onClick)
             .testTag("goal_chip_${goal.name.lowercase()}")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) colors.cobaltAccent else colors.inkSecondary,
+                tint = contentColor,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = goal.title,
-                style = MaterialTheme.typography.labelLarge.copy(
+                style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),
                 color = contentColor,

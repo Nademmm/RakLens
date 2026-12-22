@@ -1,11 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,27 +20,37 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
+import com.example.model.DietPreferences
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
 import com.example.ui.theme.TabularSmallStyle
@@ -46,6 +59,7 @@ import com.example.ui.theme.TabularSmallStyle
 @Composable
 fun HeroVerdictCard(
     analysis: ShelfAnalysisResult,
+    dietPreferences: DietPreferences = DietPreferences(),
     isSavingHistory: Boolean = false,
     isSavedHistory: Boolean = false,
     onSaveHistoryClick: (() -> Unit)? = null,
@@ -57,26 +71,27 @@ fun HeroVerdictCard(
     val unit = winner.product.netContentUnit.symbol
     val isNutritionGoal = analysis.goal == ShoppingGoal.RENDAH_GULA || analysis.goal == ShoppingGoal.TINGGI_PROTEIN
     val effectiveWinnerBadge = if (analysis.isAllNonFood && isNutritionGoal) {
-        "#1 TERHEMAT (NON-MAKANAN)"
+        "#1 TERHEMAT"
     } else {
         analysis.goal.winnerBadge
     }
+    var detailsExpanded by remember(winner.product.id, analysis.goal) { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RakLensRadii.Card,
         color = colors.surfaceCard,
-        border = BorderStroke(1.5.dp, colors.emeraldAccent),
+        border = BorderStroke(1.5.dp, colors.ctaContainer),
         modifier = modifier
             .fillMaxWidth()
             .testTag("hero_verdict_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Emerald Verdict Banner Strip
+            // Crisp Gojek Green (#00880d) Top Banner
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.emeraldBg)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .background(colors.ctaContainer)
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -88,64 +103,71 @@ fun HeroVerdictCard(
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
                         contentDescription = null,
-                        tint = colors.emeraldText,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "REKOMENDASI TERBAIK • $effectiveWinnerBadge",
+                        text = effectiveWinnerBadge,
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.emeraldText
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
+                // Clean consumer status pill ONLY when offline / 0-quota local mode
                 val mlBadgeLabel = when {
                     analysis.modelUsed == "local-cache" -> "Cache Lokal • 0 Kuota"
+                    analysis.modelUsed == "on-device-ml-offline" -> "ML Offline • 0 Kuota"
                     analysis.llmCallsMade == 0 && analysis.onDeviceMatchedCount > 0 -> "ML Lokal • 0 Kuota"
-                    analysis.onDeviceMatchedCount > 0 && analysis.llmCallsMade > 0 -> "Hybrid ML • ${analysis.onDeviceMatchedCount}/${analysis.rankedProducts.size} Lokal"
                     else -> null
                 }
                 if (mlBadgeLabel != null) {
                     Surface(
-                        color = colors.surfaceCard.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.45f)),
+                        color = Color.White.copy(alpha = 0.2f),
+                        shape = RakLensRadii.Pill,
                         modifier = Modifier.testTag("hero_ml_efficiency_badge")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Memory,
                                 contentDescription = null,
-                                tint = colors.emeraldText,
+                                tint = Color.White,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = mlBadgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = colors.emeraldText
+                                color = Color.White
                             )
                         }
                     }
                 } else if (winner.product.isPriceEstimated && !winner.product.isUserEdited) {
-                    Text(
-                        text = "Estimasi harga",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.emeraldText
-                    )
+                    Surface(
+                        color = Color.White.copy(alpha = 0.2f),
+                        shape = RakLensRadii.Pill
+                    ) {
+                        Text(
+                            text = "Estimasi",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
-
-            HorizontalDivider(thickness = 1.dp, color = colors.emeraldDivider)
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Winner Name + Key Unit Price
+                // Scannable Winner Title + Unit Price
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -155,15 +177,14 @@ fun HeroVerdictCard(
                         Text(
                             text = winner.product.name,
                             style = MaterialTheme.typography.titleLarge,
-                            color = colors.inkPrimary
+                            color = colors.inkPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "${ShelfMathEngine.formatIdr(winner.product.priceIdr)} • Isi ${
-                                ShelfMathEngine.formatNetContent(
-                                    winner.product.netContentValue,
-                                    unit
-                                )
+                            text = "${ShelfMathEngine.formatIdr(winner.product.priceIdr)} • ${
+                                ShelfMathEngine.formatNetContent(winner.product.netContentValue, unit)
                             }",
                             style = TabularSmallStyle,
                             color = colors.inkSecondary
@@ -184,119 +205,26 @@ fun HeroVerdictCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Exact Savings / Advantage Pill
+                // 1-Line Savings Wash Pill
                 if (analysis.heroSavingsBadge.isNotBlank()) {
                     Surface(
                         color = colors.emeraldBg,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.4f)),
+                        shape = RakLensRadii.Input,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = analysis.heroSavingsBadge,
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.emeraldText,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                         )
                     }
                 }
 
-                if (analysis.heroReasonDetail.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = analysis.heroReasonDetail,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.inkSecondary
-                    )
-                }
-
-                // Non-food nutrition transparency notice
-                if (analysis.nonFoodCount > 0) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        color = colors.surfaceSubtle,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.borderStrong),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("non_food_notice_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Info,
-                                contentDescription = null,
-                                tint = colors.cobaltAccent,
-                                modifier = Modifier.size(16.dp).padding(top = 1.dp)
-                            )
-                            Text(
-                                text = if (analysis.isAllNonFood) {
-                                    "Produk di rak ini bukan makanan/minuman, sehingga komposisi gizi (gula, protein, kalori) tidak berlaku. Perbandingan difokuskan pada harga ${ShelfMathEngine.unitPriceDenominatorLabel(winner.product.netContentUnit)} dan deteksi promo jebakan."
-                                } else {
-                                    "Terdapat ${analysis.nonFoodCount} produk non-makanan di foto ini. Komposisi gizi hanya dihitung untuk produk makanan & minuman."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkPrimary
-                            )
-                        }
-                    }
-                }
-
-                // Mixed-unit transparency note
-                if (analysis.hasMixedUnits) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        color = colors.cobaltBg,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.cobaltAccent.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Foto berisi satuan berbeda (ml/g/pcs). Status hemat dan promo jebakan dibandingkan per kelompok satuan.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.cobaltText,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-
-                // AI Shelf Summary Box
-                if (analysis.aiShelfSummary.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = colors.surfaceSubtle,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, colors.borderHairline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Info,
-                                contentDescription = null,
-                                tint = colors.inkSecondary,
-                                modifier = Modifier.size(16.dp).padding(top = 1.dp)
-                            )
-                            Text(
-                                text = analysis.aiShelfSummary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.inkPrimary
-                            )
-                        }
-                    }
-                }
-
-                // Trap & Sugar Summary Alerts
-                if (analysis.fakePromoCount > 0 || analysis.overpricedCount > 0 || analysis.highSugarCount > 0) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                // Compact Warning Pills (only when traps/high sugar exist)
+                if (analysis.fakePromoCount > 0 || analysis.highSugarCount > 0) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -305,48 +233,148 @@ fun HeroVerdictCard(
                             AlertPill(
                                 text = "${analysis.fakePromoCount} Promo Jebakan",
                                 bgColor = colors.redBg,
-                                borderColor = colors.redAccent,
                                 textColor = colors.redText
-                            )
-                        }
-                        if (analysis.overpricedCount > 0) {
-                            AlertPill(
-                                text = "${analysis.overpricedCount} Kurang Hemat",
-                                bgColor = colors.amberBg,
-                                borderColor = colors.amberAccent,
-                                textColor = colors.amberText
                             )
                         }
                         if (analysis.highSugarCount > 0) {
                             AlertPill(
                                 text = "${analysis.highSugarCount} Gula Tinggi",
                                 bgColor = colors.redBg,
-                                borderColor = colors.redAccent,
                                 textColor = colors.redText
                             )
                         }
                     }
                 }
 
+                // Concise Non-Food Notice (1 short line)
+                if (analysis.nonFoodCount > 0) {
+                    Surface(
+                        color = colors.cobaltBg,
+                        shape = RakLensRadii.Input,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("non_food_notice_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = colors.cobaltText,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (analysis.isAllNonFood) {
+                                    "Produk non-makanan: dibandingkan dari harga satuan."
+                                } else {
+                                    "${analysis.nonFoodCount} produk non-makanan tidak dihitung gizinya."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.cobaltText
+                            )
+                        }
+                    }
+                }
+
+                // Clean 0-Quota Local Breakdown Line (ONLY on offline/0-quota local mode)
+                if (analysis.llmCallsMade == 0 && (analysis.modelUsed == "local-cache" || analysis.modelUsed == "on-device-ml-offline" || analysis.onDeviceMatchedCount > 0)) {
+                    val totalSku = analysis.rankedProducts.size.coerceAtLeast(1)
+                    val mlCount = analysis.onDeviceMatchedCount.coerceIn(0, totalSku)
+                    val breakdownText = when {
+                        analysis.modelUsed == "local-cache" -> "Dimuat instan dari cache lokal."
+                        analysis.modelUsed == "on-device-ml-offline" -> "Mode Offline: $mlCount produk dikenali lokal."
+                        else -> "ML Lokal: $mlCount/$totalSku produk, 0 kuota cloud."
+                    }
+                    Text(
+                        text = breakdownText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.emeraldText,
+                        modifier = Modifier.testTag("hero_ml_vs_llm_summary")
+                    )
+                }
+
+                // Smart Progressive Disclosure: Compact expandable "Kenapa #1?" row
+                val factReasons = ShelfMathEngine.buildWinnerFactReasons(analysis, dietPreferences)
+                val hasExtraReasoning = factReasons.isNotEmpty() || analysis.heroReasonDetail.isNotBlank() || analysis.aiShelfSummary.isNotBlank()
+                if (hasExtraReasoning) {
+                    Surface(
+                        color = colors.surfaceSubtle,
+                        shape = RakLensRadii.Input,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RakLensRadii.Input)
+                            .clickable { detailsExpanded = !detailsExpanded }
+                            .testTag("hero_fact_reasons")
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (detailsExpanded) "Ringkasan Alasan #1" else "Lihat alasan pilihan #1",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.inkPrimary
+                                )
+                                Icon(
+                                    imageVector = if (detailsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = null,
+                                    tint = colors.inkSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = detailsExpanded) {
+                                Column(
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    factReasons.forEach { reason ->
+                                        Text(
+                                            text = "• $reason",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.inkSecondary
+                                        )
+                                    }
+                                    if (analysis.heroReasonDetail.isNotBlank()) {
+                                        Text(
+                                            text = analysis.heroReasonDetail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.inkSecondary
+                                        )
+                                    }
+                                    if (analysis.aiShelfSummary.isNotBlank()) {
+                                        Text(
+                                            text = analysis.aiShelfSummary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.inkPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Action Row: Full-pill Gojek Green Save + Crisp Share Pill
                 if (onSaveHistoryClick != null || onShareClick != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (onSaveHistoryClick != null) {
-                            OutlinedButton(
+                            Button(
                                 onClick = onSaveHistoryClick,
                                 enabled = !isSavingHistory && !isSavedHistory,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSavedHistory) colors.emeraldAccent else colors.borderHairline
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
-                                    contentColor = if (isSavedHistory) colors.emeraldText else colors.inkPrimary,
-                                    disabledContainerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceSubtle,
+                                shape = RakLensRadii.Pill,
+                                contentPadding = PaddingValues(horizontal = 18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSavedHistory) colors.emeraldBg else colors.ctaContainer,
+                                    contentColor = if (isSavedHistory) colors.emeraldText else Color.White,
+                                    disabledContainerColor = if (isSavedHistory) colors.emeraldBg else colors.surfaceMuted,
                                     disabledContentColor = if (isSavedHistory) colors.emeraldText else colors.inkSecondary
                                 ),
                                 modifier = Modifier
@@ -358,13 +386,10 @@ fun HeroVerdictCard(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
-                                        color = colors.inkPrimary
+                                        color = Color.White
                                     )
                                     Spacer(modifier = Modifier.size(8.dp))
-                                    Text(
-                                        text = "Menyimpan...",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
+                                    Text("Menyimpan...", style = MaterialTheme.typography.labelLarge)
                                 } else {
                                     Icon(
                                         imageVector = if (isSavedHistory) Icons.Filled.CloudDone else Icons.Filled.BookmarkAdded,
@@ -373,7 +398,7 @@ fun HeroVerdictCard(
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
                                     Text(
-                                        text = if (isSavedHistory) "Tersimpan" else "Simpan Riwayat",
+                                        text = if (isSavedHistory) "Tersimpan" else "Simpan",
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -383,8 +408,9 @@ fun HeroVerdictCard(
                         if (onShareClick != null) {
                             OutlinedButton(
                                 onClick = onShareClick,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RakLensRadii.Pill,
                                 border = BorderStroke(1.dp, colors.borderStrong),
+                                contentPadding = PaddingValues(horizontal = 18.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = colors.surfaceCard,
                                     contentColor = colors.inkPrimary
@@ -399,10 +425,7 @@ fun HeroVerdictCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text(
-                                    text = "Bagikan",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                                Text("Bagikan", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -416,16 +439,14 @@ fun HeroVerdictCard(
 private fun AlertPill(
     text: String,
     bgColor: Color,
-    borderColor: Color,
     textColor: Color
 ) {
     Surface(
         color = bgColor,
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.45f))
+        shape = RakLensRadii.Pill
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -433,7 +454,7 @@ private fun AlertPill(
                 imageVector = Icons.Filled.Warning,
                 contentDescription = null,
                 tint = textColor,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size(13.dp)
             )
             Text(
                 text = text,

@@ -8,53 +8,44 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-// Each weight maps to its own static file. Pointing every weight at the Regular file made
-// Android synthesize fake bold, which smeared headings and price figures.
-
-// Headings and labels: Plus Jakarta Sans, drawn by Jakarta foundry Tokotype, a local voice for an Indonesian shopping tool.
-val PlusJakartaSansFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
+// Open typography pairing specified in DESIGN.md:
+// - Lexend (SemiBold/Bold/ExtraBold, lightly open tracking) replaces Maison Neue Extended for display/headlines/titles.
+// - DM Sans (Regular/Medium/SemiBold/Bold) replaces Maison Neue for body, buttons, nav, and UI labels.
+// - Never use Lexend for body copy (obeys DESIGN.md "Don't use the extended face for body text").
+val LexendFontFamily = FontFamily(
+    Font(R.font.lexend_semibold, FontWeight.SemiBold),
+    Font(R.font.lexend_bold, FontWeight.Bold),
+    Font(R.font.lexend_extrabold, FontWeight.ExtraBold)
 )
 
-// Body copy: Inter stays legible at 12-13sp on small phones with long Indonesian words.
-val InterFontFamily = FontFamily(
-    Font(R.font.inter, FontWeight.Normal),
-    Font(R.font.inter_medium, FontWeight.Medium),
-    Font(R.font.inter_semibold, FontWeight.SemiBold),
-    Font(R.font.inter_bold, FontWeight.Bold),
+val DmSansFontFamily = FontFamily(
+    Font(R.font.dm_sans, FontWeight.Normal),
+    Font(R.font.dm_sans_medium, FontWeight.Medium),
+    Font(R.font.dm_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.dm_sans_bold, FontWeight.Bold)
 )
 
-// Figures only: fixed-width digits keep prices and grams aligned when the eye compares rows.
-val JetBrainsMonoFontFamily = FontFamily(
-    Font(R.font.jetbrains_mono, FontWeight.Normal),
-    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
-    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
-    Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
-)
-
-// Tabular numeric styles for prices, unit math, and nutrition rows
+// Tabular numeric styles (DM Sans Bold/SemiBold with tnum feature so IDR prices & grams align cleanly)
 val TabularDisplayStyle = TextStyle(
-    fontFamily = JetBrainsMonoFontFamily,
-    fontWeight = FontWeight.Bold,
+    fontFamily = LexendFontFamily,
+    fontWeight = FontWeight.ExtraBold,
     fontSize = 22.sp,
     lineHeight = 28.sp,
+    letterSpacing = 0.2.sp,
     fontFeatureSettings = "tnum"
 )
 
 val TabularMetricStyle = TextStyle(
-    fontFamily = JetBrainsMonoFontFamily,
-    fontWeight = FontWeight.SemiBold,
+    fontFamily = DmSansFontFamily,
+    fontWeight = FontWeight.Bold,
     fontSize = 14.sp,
     lineHeight = 20.sp,
     fontFeatureSettings = "tnum"
 )
 
 val TabularSmallStyle = TextStyle(
-    fontFamily = JetBrainsMonoFontFamily,
-    fontWeight = FontWeight.Medium,
+    fontFamily = DmSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
     fontSize = 12.sp,
     lineHeight = 16.sp,
     fontFeatureSettings = "tnum"
@@ -62,76 +53,72 @@ val TabularSmallStyle = TextStyle(
 
 val RakLensTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.5).sp
+        fontFamily = LexendFontFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 26.sp,
+        lineHeight = 36.sp,
+        letterSpacing = 0.4.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
+        fontFamily = LexendFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.3).sp
+        fontSize = 22.sp,
+        lineHeight = 30.sp,
+        letterSpacing = 0.3.sp
     ),
     titleLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
+        fontFamily = LexendFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp
+        fontSize = 19.sp,
+        lineHeight = 26.sp,
+        letterSpacing = 0.2.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        letterSpacing = (-0.1).sp
+        fontFamily = DmSansFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.sp
+        fontFamily = DmSansFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 19.sp
+        fontSize = 14.sp,
+        lineHeight = 21.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 18.sp
+    ),
+    labelLarge = TextStyle(
+        fontFamily = DmSansFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 20.sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = DmSansFontFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp
     ),
-    labelLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
+    labelSmall = TextStyle(
+        fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        lineHeight = 13.sp,
-        letterSpacing = 0.3.sp
+        lineHeight = 14.sp
     )
 )

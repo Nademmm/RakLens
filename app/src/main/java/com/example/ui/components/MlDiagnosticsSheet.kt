@@ -38,11 +38,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.ScanTelemetryRow
 import com.example.data.ml.GeminiNanoAvailability
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
 import com.example.ui.theme.TabularSmallStyle
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -71,6 +76,7 @@ fun MlDiagnosticsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RakLensRadii.SheetTop,
         containerColor = colors.surfaceCard
     ) {
         MlDiagnosticsContent(
@@ -171,7 +177,7 @@ fun MlDiagnosticsContent(
 
         // Real Telemetry Summary Grid
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RakLensRadii.Card,
             color = colors.surfaceSubtle,
             border = BorderStroke(1.dp, colors.borderHairline),
             modifier = Modifier.fillMaxWidth()
@@ -236,9 +242,132 @@ fun MlDiagnosticsContent(
             }
         }
 
+        // Step 1.5: Local Daily Quota Tracker per Model (strictly local device count, not Google server quota)
+        val todayKey = LocalRakLensRepository.todayDateKey()
+        val todayRows = telemetryRows.filter { LocalRakLensRepository.todayDateKey(it.timestampMillis) == todayKey }
+        val todayCallsByModel = todayRows
+            .filter { it.llmCallsMade > 0 }
+            .groupBy { it.modelUsed.ifBlank { "cloud-ai" } }
+            .mapValues { (_, list) -> list.sumOf { it.llmCallsMade } }
+            .entries
+            .sortedByDescending { it.value }
+        val todayZeroQuotaScans = todayRows.count { it.llmCallsMade == 0 }
+
+        Surface(
+            shape = RakLensRadii.Card,
+            color = colors.surfaceSubtle,
+            border = BorderStroke(1.dp, colors.borderHairline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("daily_quota_tracker_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Pelacak Panggilan AI Hari Ini ($todayKey)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.inkPrimary
+                )
+                if (todayRows.isEmpty()) {
+                    Text(
+                        text = "Belum ada scan hari ini. Setiap panggilan model AI akan tercatat di sini secara lokal.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary
+                    )
+                } else {
+                    EngineStatusRow(
+                        label = "Scan Tanpa Kuota Cloud (Lokal/Cache)",
+                        value = "$todayZeroQuotaScans scan"
+                    )
+                    todayCallsByModel.forEach { (model, calls) ->
+                        HorizontalDivider(color = colors.borderHairline)
+                        EngineStatusRow(label = model, value = "$calls panggilan")
+                    }
+                    Text(
+                        text = "Catatan: ini hitungan lokal perangkat, bukan angka kuota resmi server Google.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkSecondary
+                    )
+                }
+            }
+        }
+
+        // Per-Scan ML vs LLM Breakdown History (real recorded scans)
+        val totalMeasuredProducts = telemetryRows.sumOf { it.totalProducts }.coerceAtLeast(0)
+        val overallMlSharePct = if (totalMeasuredProducts > 0) {
+            ((totalOnDeviceProducts.toDouble() / totalMeasuredProducts.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        val timeFmt = SimpleDateFormat("dd/MM HH:mm", Locale.US)
+
+        Surface(
+            shape = RakLensRadii.Card,
+            color = colors.surfaceSubtle,
+            border = BorderStroke(1.dp, colors.borderHairline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("per_scan_ml_llm_history_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Rincian Per Scan: ML Lokal vs LLM",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.inkPrimary
+                )
+                if (telemetryRows.isEmpty()) {
+                    Text(
+                        text = "Belum ada riwayat scan tercatat. Setelah kamu scan rak, porsi ML Lokal vs LLM tiap scan akan muncul di sini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.inkSecondary
+                    )
+                } else {
+                    Text(
+                        text = "Akumulasi: $totalOnDeviceProducts dari $totalMeasuredProducts produk ($overallMlSharePct%) dikenali ML Lokal tanpa perlu kirim ulang penuh ke LLM.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.emeraldText
+                    )
+                    telemetryRows.take(8).forEachIndexed { idx, row ->
+                        if (idx > 0) HorizontalDivider(color = colors.borderHairline)
+                        val denom = row.totalProducts.coerceAtLeast(1)
+                        val rowMlPct = ((row.onDeviceMatchedCount.toDouble() / denom.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+                        val secText = "${((row.durationMs / 100.0).roundToInt() / 10.0)} dtk"
+                        val timeLabel = timeFmt.format(Date(row.timestampMillis))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "$timeLabel • ${row.modelUsed}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.inkPrimary
+                                )
+                                Text(
+                                    text = secText,
+                                    style = TabularSmallStyle,
+                                    color = colors.inkSecondary
+                                )
+                            }
+                            Text(
+                                text = "ML Lokal: ${row.onDeviceMatchedCount}/${row.totalProducts} SKU ($rowMlPct%) • LLM: ${row.llmCallsMade} panggilan • Detektor: ${row.detectorBoxesFound} kotak",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.inkSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Active On-Device Engines Card
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RakLensRadii.Card,
             color = colors.surfaceSubtle,
             border = BorderStroke(1.dp, colors.borderHairline),
             modifier = Modifier.fillMaxWidth()
@@ -252,9 +381,11 @@ fun MlDiagnosticsContent(
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.inkPrimary
                 )
-                EngineStatusRow(label = "Indeks Visual", value = "$embedderEngineLabel ($visualIndexCount entri)")
+                EngineStatusRow(label = "Indeks Visual", value = "$embedderEngineLabel ($visualIndexCount entri Int8)")
                 HorizontalDivider(color = colors.borderHairline)
                 EngineStatusRow(label = "Detektor Kemasan", value = detectorEngineLabel)
+                HorizontalDivider(color = colors.borderHairline)
+                EngineStatusRow(label = "Sinergi ML + LLM", value = "Router 4-Jalur + Audit Promo + Auto-Heal")
                 HorizontalDivider(color = colors.borderHairline)
                 EngineStatusRow(label = "Gemini Nano (Fase 4)", value = geminiNanoStatus.displayLabel)
             }
@@ -262,7 +393,7 @@ fun MlDiagnosticsContent(
 
         // Phase 5: Opt-in Community Anonymized Visual Index Sync
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RakLensRadii.Card,
             color = colors.surfaceSubtle,
             border = BorderStroke(1.dp, colors.borderHairline),
             modifier = Modifier.fillMaxWidth()
@@ -302,7 +433,7 @@ fun MlDiagnosticsContent(
                 Button(
                     onClick = onSyncCommunityIndex,
                     enabled = !isSyncing,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RakLensRadii.Pill,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.ctaContainer,
                         contentColor = colors.ctaContent
@@ -327,7 +458,7 @@ fun MlDiagnosticsContent(
                 OutlinedButton(
                     onClick = onClearVisualIndex,
                     enabled = visualIndexCount > 0 && !isSyncing,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RakLensRadii.Pill,
                     border = BorderStroke(1.dp, colors.borderStrong),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -360,7 +491,7 @@ private fun StatMetricTile(
 ) {
     val colors = RakLensThemeTokens.colors
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RakLensRadii.Input,
         color = colors.surfaceCard,
         border = BorderStroke(1.dp, colors.borderHairline),
         modifier = modifier

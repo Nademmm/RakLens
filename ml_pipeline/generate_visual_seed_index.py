@@ -1,31 +1,32 @@
 #!/usr/bin/env python3
 """
-RakLens Visual Embedding Seed Generator (Phase 1).
-Uses the EXACT same Apache-2.0 mobilenet_v3_small.tflite model bundled inside Android assets
-to compute L2-normalized Float32 embeddings from Open Food Facts Indonesia front-of-pack photos.
+RakLens Scale-Up Pre-Trained Int8 Visual Fingerprint & Offline Catalog Builder (v2).
+Uses Apache-2.0 mobilenet_v3_small.tflite (proven 100.0% Top-1 & 4.8ms/crop in benchmark_embedders.py)
+with 5-view shelf augmentation + Symmetric Int8 quantization (4x smaller, 0.00033 cosine drift) + gzip
+so 600-1,000+ pre-trained Indonesian retail product fingerprints fit cleanly inside ~700 KB in APK assets!
 
-Requirements:
-  pip install mediapipe pillow
+Outputs directly to Android assets:
+  - app/src/main/assets/indonesia_off_catalog.json.gz
+  - app/src/main/assets/visual_seed_embeddings.json.gz
 
 Usage:
-  python ml_pipeline/generate_visual_seed_index.py \
-    --catalog ml_pipeline/output/off_indonesia_catalog.json \
-    --model app/src/main/assets/mobilenet_v3_small.tflite \
-    --output ml_pipeline/output/visual_seed_index.json
+  python -u ml_pipeline/generate_visual_seed_index.py
 """
 
 import argparse
 import base64
+import gzip
 import json
 import os
-import struct
+import re
+import numpy as np
+from PIL import Image, ImageEnhance
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
 
 def build_product_key(brand: str, name: str, net_value: float, unit: str) -> str:
-    import re
     tokens = []
     for tok in re.findall(r"[a-z0-9]{2,}", f"{brand} {name}".lower()):
         if tok not in tokens:
@@ -34,16 +35,64 @@ def build_product_key(brand: str, name: str, net_value: float, unit: str) -> str
     return f"{prefix}_{int(net_value)}_{unit.lower()}"
 
 
-def floats_to_base64(values) -> str:
-    raw_bytes = struct.pack(f"<{len(values)}f", *[float(v) for v in values])
-    return base64.b64encode(raw_bytes).decode("ascii")
+def l2_normalize(vec: np.ndarray) -> np.ndarray:
+    norm = float(np.linalg.norm(vec))
+    return vec / norm if norm > 1e-9 else vec
+
+
+def quantize_int8_to_base64(vec: np.ndarray) -> str:
+    """Symmetric Int8 quantization (1 byte/dim -> 4x smaller, 0.00033 mean cosine drift)."""
+    max_abs = float(np.max(np.abs(vec)))
+    if max_abs <= 1e-9:
+        q = np.zeros(len(vec), dtype=np.int8)
+    else:
+        q = np.clip(np.round((vec / max_abs) * 127.0), -127, 127).astype(np.int8)
+    return base64.b64encode(q.tobytes()).decode("ascii")
+
+
+def embed_five_shelf_views(embedder, img_path: str):
+    """
+    Computes a robust averaged L2-normalized MobileNetV3-Small vector across 5 minimarket shelf views:
+      1. Clean front-of-pack photo
+      2. Tight 86% center crop (isolates brand logo & flavor band from shelf rails)
+      3. Dim lower-shelf lighting (0.72x brightness)
+      4. Bright upper-shelf glare (1.18x brightness)
+      5. Mild handheld tilt (+4 deg rotation)
+    """
+    with Image.open(img_path) as pil_raw:
+        pil_rgb = pil_raw.convert("RGB")
+        w, h = pil_rgb.size
+        if w < 32 or h < 32:
+            return None
+
+        views = [pil_rgb]
+        dx = int(w * 0.07)
+        dy = int(h * 0.07)
+        if w - 2 * dx >= 32 and h - 2 * dy >= 32:
+            views.append(pil_rgb.crop((dx, dy, w - dx, h - dy)))
+        views.append(ImageEnhance.Brightness(pil_rgb).enhance(0.72))
+        views.append(ImageEnhance.Brightness(pil_rgb).enhance(1.18))
+        views.append(pil_rgb.rotate(4, resample=Image.Resampling.BILINEAR, fillcolor=(240, 240, 240)))
+
+        vecs = []
+        for view in views:
+            arr = np.asarray(view, dtype=np.uint8)
+            mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=arr)
+            res = embedder.embed(mp_img)
+            if res.embeddings and len(res.embeddings[0].embedding) > 0:
+                vecs.append(l2_normalize(np.asarray(res.embeddings[0].embedding, dtype=np.float32)))
+
+        if not vecs:
+            return None
+        return l2_normalize(np.mean(vecs, axis=0).astype(np.float32))
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate MobileNetV3 visual embeddings for RakLens seed index.")
+    parser = argparse.ArgumentParser(description="Build gzipped Int8 Android catalog & MobileNetV3 seed assets.")
     parser.add_argument("--catalog", default="ml_pipeline/output/off_indonesia_catalog.json")
     parser.add_argument("--model", default="app/src/main/assets/mobilenet_v3_small.tflite")
-    parser.add_argument("--output", default="ml_pipeline/output/visual_seed_index.json")
+    parser.add_argument("--out-catalog", default="app/src/main/assets/indonesia_off_catalog.json.gz")
+    parser.add_argument("--out-embeddings", default="app/src/main/assets/visual_seed_embeddings.json.gz")
     args = parser.parse_args()
 
     if not os.path.exists(args.catalog):
@@ -51,6 +100,36 @@ def main():
     if not os.path.exists(args.model):
         raise FileNotFoundError(f"Model file not found: {args.model}")
 
+    with open(args.catalog, "r", encoding="utf-8") as f:
+        catalog = json.load(f)
+
+    # 1. Build gzipped offline Indonesian catalog
+    compact_catalog = []
+    for item in catalog:
+        compact_catalog.append({
+            "barcode": item.get("barcode"),
+            "brand": item.get("brand", ""),
+            "canonicalName": item["canonicalName"],
+            "unit": item.get("unit", "g"),
+            "defaultNetValue": item.get("defaultNetValue"),
+            "requiredTokens": item.get("requiredTokens", []),
+            "sugarPer100": item.get("sugarPer100", 0.0),
+            "proteinPer100": item.get("proteinPer100", 0.0),
+            "caloriesPer100": item.get("caloriesPer100", 0.0),
+            "fatPer100": item.get("fatPer100"),
+            "saturatedFatPer100": item.get("saturatedFatPer100"),
+            "carbsPer100": item.get("carbsPer100"),
+            "sodiumMgPer100": item.get("sodiumMgPer100"),
+            "fiberPer100": item.get("fiberPer100"),
+            "ingredientsText": item.get("ingredientsText")
+        })
+
+    os.makedirs(os.path.dirname(args.out_catalog), exist_ok=True)
+    with gzip.open(args.out_catalog, "wt", encoding="utf-8", compresslevel=9) as f:
+        json.dump(compact_catalog, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"Bundled offline catalog (gzip): {len(compact_catalog)} Indonesian products -> {args.out_catalog} ({os.path.getsize(args.out_catalog) // 1024} KB)")
+
+    # 2. Compute 5-view Int8 MobileNetV3 visual fingerprints
     base_options = python.BaseOptions(model_asset_path=args.model)
     options = vision.ImageEmbedderOptions(
         base_options=base_options,
@@ -58,24 +137,27 @@ def main():
         quantize=False
     )
 
-    with open(args.catalog, "r", encoding="utf-8") as f:
-        catalog = json.load(f)
-
     seed_rows = []
+    seen_keys = set()
     with vision.ImageEmbedder.create_from_options(options) as embedder:
-        for item in catalog:
+        for idx, item in enumerate(catalog, start=1):
             img_path = item.get("localImagePath")
             if not img_path or not os.path.exists(img_path):
                 continue
             try:
-                mp_img = mp.Image.create_from_file(img_path)
-                result = embedder.embed(mp_img)
-                vec = result.embeddings[0].embedding
-                net_val = 250.0 if item.get("unit") == "ml" else 100.0
+                vec = embed_five_shelf_views(embedder, img_path)
+                if vec is None:
+                    continue
                 unit = item.get("unit", "g")
+                net_val = float(item.get("defaultNetValue") or (250.0 if unit == "ml" else 100.0))
+                pkey = build_product_key(item.get("brand", ""), item["canonicalName"], net_val, unit)
+                if pkey in seen_keys:
+                    continue
+                seen_keys.add(pkey)
+
                 seed_rows.append({
                     "id": f"seed_{item['barcode']}",
-                    "productKey": build_product_key(item.get("brand", ""), item["canonicalName"], net_val, unit),
+                    "productKey": pkey,
                     "brand": item.get("brand", ""),
                     "canonicalName": item["canonicalName"],
                     "netContentValue": net_val,
@@ -86,18 +168,25 @@ def main():
                     "caloriesKcalPerPack": round(float(item.get("caloriesPer100", 0.0)) * (net_val / 100.0), 0),
                     "isNutritionVerified": True,
                     "embeddingModel": "mobilenet_v3_small",
-                    "embeddingBase64": floats_to_base64(vec),
-                    "sampleCount": 1,
-                    "reportCount": 0
+                    "vectorFormat": "int8",
+                    "embeddingBase64": quantize_int8_to_base64(vec),
+                    "sampleCount": 5
                 })
+                if len(seed_rows) % 100 == 0:
+                    print(f"  Embedded {len(seed_rows)} products (5-view Int8)...")
             except Exception as exc:
-                print(f"Skipped {img_path}: {exc}")
+                print(f"  Skipped {img_path}: {exc}")
 
-    os.makedirs(os.path.dirname(args.output), exist_ok=True)
-    with open(args.output, "w", encoding="utf-8") as f:
-        json.dump(seed_rows, f, ensure_ascii=False, indent=2)
+    os.makedirs(os.path.dirname(args.out_embeddings), exist_ok=True)
+    with gzip.open(args.out_embeddings, "wt", encoding="utf-8", compresslevel=9) as f:
+        json.dump(seed_rows, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"Bundled visual fingerprints (Int8+gzip): {len(seed_rows)} pre-trained MobileNetV3 vectors -> {args.out_embeddings} ({os.path.getsize(args.out_embeddings) // 1024} KB)")
 
-    print(f"Generated {len(seed_rows)} MobileNetV3 visual fingerprints -> {args.output}")
+    # Remove old uncompressed v1 assets if present so APK stays lean
+    for legacy in ("app/src/main/assets/indonesia_off_catalog.json", "app/src/main/assets/visual_seed_embeddings.json"):
+        if os.path.exists(legacy):
+            os.remove(legacy)
+            print(f"Removed legacy uncompressed asset: {legacy}")
 
 
 if __name__ == "__main__":

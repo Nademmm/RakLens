@@ -1,5 +1,7 @@
 package com.example.domain
 
+import com.example.model.AllergenDetector
+import com.example.model.DietPreferences
 import com.example.model.NetUnit
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
@@ -10,6 +12,20 @@ import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+data class PromoBundleAnalysis(
+    val effectivePackPriceIdr: Double,
+    val effectivePricePer100Unit: Double,
+    val requiredQuantity: Int,
+    val summaryLabel: String
+)
+
+data class HealthierSubstituteRecommendation(
+    val substitute: RankedProduct,
+    val sugarSavedPercent: Int,
+    val sugarSavedGramsPer100: Double,
+    val priceDiffPer100: Double
+)
 
 object ShelfMathEngine {
 
@@ -121,6 +137,160 @@ object ShelfMathEngine {
         }.trim()
     }
 
+    private val buyXGetYRegex = Regex(
+        """(?:beli|buy)\s*(\d)\s*(?:gratis|free|get)\s*(\d)|\bb(\d)g(\d)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val addAmountGetTwoRegex = Regex(
+        """tambah\s*(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{3,5})\s*(?:dapat|dpt|get)\s*2\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val buyNForTotalRegex = Regex(
+        """(?:beli\s*)?([2-6])\s*(?:pcs|buah|botol|pack|pak|bungkus)?\s*(?:lebih\s*hemat\s*)?(?:hanya\s*)?rp\.?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Step 3.1: Evaluates real Indonesian minimarket multi-buy promos (Beli X Gratis Y,
+     * Tambah Rp K Dapat 2, Beli N Rp Total) into effective per-pack and per-100ml/g prices.
+     * Returns null if no multi-buy bundle rule is present or if math is not genuinely cheaper.
+     */
+    fun analyzePromoBundle(product: RawShelfProduct): PromoBundleAnalysis? {
+        val text = listOfNotNull(product.promoLabelSeen, product.priceEvidence)
+            .joinToString(" ")
+            .trim()
+        if (text.isBlank() || product.priceIdr <= 0.0 || product.netContentValue <= 0.0) return null
+
+        val unitPrice = product.priceIdr
+        var effectivePack: Double? = null
+        var qty = 1
+
+        val bxgy = buyXGetYRegex.find(text)
+        if (bxgy != null) {
+            val buy = (bxgy.groupValues[1].ifBlank { bxgy.groupValues[3] }).toIntOrNull()
+            val free = (bxgy.groupValues[2].ifBlank { bxgy.groupValues[4] }).toIntOrNull()
+            if (buy != null && free != null && buy in 1..6 && free in 1..4) {
+                qty = buy + free
+                effectivePack = (unitPrice * buy) / qty.toDouble()
+            }
+        }
+
+        if (effectivePack == null) {
+            val tambah = addAmountGetTwoRegex.find(text)
+            if (tambah != null) {
+                val extra = tambah.groupValues[1].replace(".", "").replace(",", "").toDoubleOrNull()
+                if (extra != null && extra in 100.0..(unitPrice * 0.95)) {
+                    qty = 2
+                    effectivePack = (unitPrice + extra) / 2.0
+                }
+            }
+        }
+
+        if (effectivePack == null) {
+            val bundle = buyNForTotalRegex.find(text)
+            if (bundle != null) {
+                val n = bundle.groupValues[1].toIntOrNull()
+                val total = bundle.groupValues[2].replace(".", "").replace(",", "").toDoubleOrNull()
+                if (n != null && total != null && n in 2..6 && total > unitPrice * 1.05 && total < unitPrice * n * 0.98) {
+                    qty = n
+                    effectivePack = total / n.toDouble()
+                }
+            }
+        }
+
+        val resolvedPack = effectivePack ?: return null
+        if (!resolvedPack.isFinite() || resolvedPack <= 0.0 || resolvedPack >= unitPrice * 0.98) return null
+        val effPer100 = computeNormalizedUnitPrice(resolvedPack, product.netContentValue, product.netContentUnit)
+        val suffix = unitPriceShortSuffix(product.netContentUnit)
+        return PromoBundleAnalysis(
+            effectivePackPriceIdr = resolvedPack,
+            effectivePricePer100Unit = effPer100,
+            requiredQuantity = qty,
+            summaryLabel = "Promo paket ($qty pcs): jatuh ${formatIdr(resolvedPack)}/pcs (${formatIdr(effPer100)}$suffix)"
+        )
+    }
+
+    /**
+     * Step 3.3: Finds the best lower-sugar substitute on the SAME shelf for a high-sugar product
+     * (same unit, >= 25% less sugar per 100ml/g, no avoided allergens, reasonable price).
+     */
+    fun findHealthierSubstitute(
+        target: RankedProduct,
+        analysis: ShelfAnalysisResult,
+        dietPreferences: DietPreferences = DietPreferences()
+    ): HealthierSubstituteRecommendation? {
+        if (!target.product.category.supportsNutrition) return null
+        if (!target.isHighSugar && target.sugarPer100Unit <= 8.0) return null
+        if (target.sugarPer100Unit <= 1.0) return null
+
+        val candidates = analysis.rankedProducts.filter { candidate ->
+            candidate.product.id != target.product.id &&
+                candidate.product.category.supportsNutrition &&
+                candidate.product.netContentUnit == target.product.netContentUnit &&
+                !candidate.isHighSugar &&
+                candidate.sugarPer100Unit <= target.sugarPer100Unit * 0.75 &&
+                candidate.pricePer100Unit <= target.pricePer100Unit * 1.45 &&
+                AllergenDetector.findMatches(candidate.product, dietPreferences.avoidedAllergens).isEmpty()
+        }
+        val best = candidates.minWithOrNull(
+            compareBy<RankedProduct> { it.sugarPer100Unit }.thenBy { it.pricePer100Unit }
+        ) ?: return null
+
+        val savedGrams = (target.sugarPer100Unit - best.sugarPer100Unit).coerceAtLeast(0.0)
+        val savedPct = ((savedGrams / target.sugarPer100Unit) * 100.0).roundToInt().coerceIn(1, 100)
+        val priceDiff = best.pricePer100Unit - target.pricePer100Unit
+        return HealthierSubstituteRecommendation(
+            substitute = best,
+            sugarSavedPercent = savedPct,
+            sugarSavedGramsPer100 = savedGrams,
+            priceDiffPer100 = priceDiff
+        )
+    }
+
+    /**
+     * Step 3.4: Deterministic, strictly fact-based numeric bullets explaining WHY #1 won (never LLM prose).
+     */
+    fun buildWinnerFactReasons(
+        analysis: ShelfAnalysisResult,
+        dietPreferences: DietPreferences = DietPreferences()
+    ): List<String> {
+        val winner = analysis.winner ?: return emptyList()
+        val unit = winner.product.netContentUnit
+        val suffix = unitPriceShortSuffix(unit)
+        val sameUnitPeers = analysis.rankedProducts.filter { it.product.netContentUnit == unit }
+        val reasons = mutableListOf<String>()
+
+        if (sameUnitPeers.size >= 2) {
+            val avgPrice = sameUnitPeers.map { it.pricePer100Unit }.average()
+            if (avgPrice > 0.0 && winner.pricePer100Unit < avgPrice * 0.97) {
+                val cheaperPct = (((avgPrice - winner.pricePer100Unit) / avgPrice) * 100.0).roundToInt()
+                reasons.add("Harga ${formatIdr(winner.pricePer100Unit)}$suffix ($cheaperPct% lebih murah dari rata-rata rak)")
+            } else {
+                reasons.add("Harga satuan ${formatIdr(winner.pricePer100Unit)}$suffix dari ${sameUnitPeers.size} produk sejenis")
+            }
+        } else {
+            reasons.add("Harga satuan ${formatIdr(winner.pricePer100Unit)}$suffix")
+        }
+
+        if (winner.product.category.supportsNutrition) {
+            reasons.add(
+                "Gula ${formatDecimal(winner.sugarPer100Unit)}g$suffix • Protein ${formatDecimal(winner.product.proteinGPerPack)}g/kemasan"
+            )
+            if (dietPreferences.avoidedAllergens.isNotEmpty() &&
+                AllergenDetector.findMatches(winner.product, dietPreferences.avoidedAllergens).isEmpty()
+            ) {
+                reasons.add("Bebas dari alergen yang kamu hindari")
+            }
+        } else {
+            reasons.add("Produk non-makanan dinilai murni dari efisiensi harga $suffix")
+        }
+
+        analyzePromoBundle(winner.product)?.let { bundle ->
+            reasons.add(bundle.summaryLabel)
+        }
+        return reasons.take(3)
+    }
+
     fun evaluate(
         products: List<RawShelfProduct>,
         goal: ShoppingGoal,
@@ -129,7 +299,8 @@ object ShelfMathEngine {
         skippedObscuredCount: Int = 0,
         onDeviceMatchedCount: Int = 0,
         llmCallsMade: Int = 0,
-        modelUsed: String = ""
+        modelUsed: String = "",
+        dietPreferences: DietPreferences = DietPreferences()
     ): ShelfAnalysisResult {
         if (products.isEmpty()) {
             return ShelfAnalysisResult(
@@ -222,11 +393,23 @@ object ShelfMathEngine {
         val computed = metricsList.map { m ->
             val bounds = cohortBoundsByUnit.getValue(m.product.netContentUnit)
             val supportsNutrition = m.product.category.supportsNutrition
+            val promoBundle = analyzePromoBundle(m.product)
+            val effectivePriceForPromoCheck = promoBundle?.effectivePricePer100Unit ?: m.pricePer100
+            val matchedAllergens = AllergenDetector.findMatches(m.product, dietPreferences.avoidedAllergens)
+            val hasAvoidedAllergen = matchedAllergens.isNotEmpty()
+
             val valueScore = normalize(m.pricePer100, bounds.minPrice, bounds.maxPrice, invert = true)
-            val smartScore = if (supportsNutrition) {
+            val baseSmartScore = if (supportsNutrition) {
                 val sugarScore = normalize(m.sugarPer100, bounds.minSugar, bounds.maxSugar, invert = true)
                 val proteinScore = normalize(m.proteinPer10k, minProtein, maxProtein, invert = false)
-                (valueScore * 45.0) + (sugarScore * 35.0) + (proteinScore * 20.0)
+                var combined = (valueScore * 45.0) + (sugarScore * 35.0) + (proteinScore * 20.0)
+                if (dietPreferences.dailySugarLimitG <= 25 && m.product.sugarGPerPack > 25.0) {
+                    combined = (combined - 12.0).coerceAtLeast(0.0)
+                }
+                if (hasAvoidedAllergen) {
+                    combined = (combined - 45.0).coerceAtLeast(0.0)
+                }
+                combined
             } else {
                 // Non-food products have no sugar/protein; Smart Score is 100% unit-price efficiency.
                 valueScore * 100.0
@@ -234,7 +417,11 @@ object ShelfMathEngine {
 
             val isOverpriced = bounds.minPrice > 0.0 && m.pricePer100 > bounds.minPrice * 1.15
             val hasPromo = !m.product.promoLabelSeen.isNullOrBlank()
-            val isFakePromo = isOverpriced && hasPromo
+            // Step 3.1: Genuine multi-buy bundles (e.g. Beli 2 Gratis 1 / Tambah Rp 1.000 Dapat 2)
+            // whose effective per-100ml/g price is competitive are NEVER falsely accused as fake promos!
+            val isPromoCompetitivelyPriced = bounds.minPrice > 0.0 &&
+                effectivePriceForPromoCheck <= bounds.minPrice * 1.15
+            val isFakePromo = isOverpriced && hasPromo && !isPromoCompetitivelyPriced
 
             // Never flag non-food items as high sugar. For PCS food items, use per-pack threshold only.
             val isHighSugar = if (!supportsNutrition) {
@@ -255,13 +442,19 @@ object ShelfMathEngine {
             }
             val isBestValue = abs(m.pricePer100 - bounds.minPrice) < 0.01
 
+            val enrichedProduct = if (promoBundle != null && !m.product.shortInsight.contains("Promo paket", ignoreCase = true)) {
+                m.product.copy(shortInsight = promoBundle.summaryLabel)
+            } else {
+                m.product
+            }
+
             RankedProduct(
-                product = m.product,
+                product = enrichedProduct,
                 rank = 0,
                 pricePer100Unit = m.pricePer100,
                 sugarPer100Unit = m.sugarPer100,
                 proteinPer10kIdr = m.proteinPer10k,
-                smartScore = smartScore,
+                smartScore = baseSmartScore,
                 isWinnerForGoal = false,
                 isBestValueOverall = isBestValue,
                 isFakePromo = isFakePromo,
@@ -271,14 +464,17 @@ object ShelfMathEngine {
             )
         }
 
+        val hasAnyAllergenSafeEdible = dietPreferences.avoidedAllergens.isNotEmpty() &&
+            computed.any { it.product.category.supportsNutrition && AllergenDetector.findMatches(it.product, dietPreferences.avoidedAllergens).isEmpty() }
+
         val comparator: Comparator<RankedProduct> = when (goal) {
             ShoppingGoal.PALING_HEMAT -> compareBy<RankedProduct> { it.pricePer100Unit }
                 .thenBy { it.sugarPer100Unit }
             ShoppingGoal.RENDAH_GULA -> if (isAllNonFood) {
                 compareBy<RankedProduct> { it.pricePer100Unit }
             } else {
-                // Keep edible items ahead of non-food items so shampoo never wins "Rendah Gula"
                 compareBy<RankedProduct> { !it.product.category.supportsNutrition }
+                    .thenBy { hasAnyAllergenSafeEdible && AllergenDetector.findMatches(it.product, dietPreferences.avoidedAllergens).isNotEmpty() }
                     .thenBy { it.sugarPer100Unit }
                     .thenBy { it.pricePer100Unit }
             }
@@ -286,10 +482,13 @@ object ShelfMathEngine {
                 compareBy<RankedProduct> { it.pricePer100Unit }
             } else {
                 compareBy<RankedProduct> { !it.product.category.supportsNutrition }
+                    .thenBy { hasAnyAllergenSafeEdible && AllergenDetector.findMatches(it.product, dietPreferences.avoidedAllergens).isNotEmpty() }
                     .thenByDescending { it.proteinPer10kIdr }
                     .thenBy { it.pricePer100Unit }
             }
-            ShoppingGoal.PILIHAN_CERDAS -> compareByDescending<RankedProduct> { it.smartScore }
+            ShoppingGoal.PILIHAN_CERDAS -> compareBy<RankedProduct> {
+                hasAnyAllergenSafeEdible && AllergenDetector.findMatches(it.product, dietPreferences.avoidedAllergens).isNotEmpty()
+            }.thenByDescending { it.smartScore }
                 .thenBy { it.pricePer100Unit }
         }
 

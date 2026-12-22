@@ -18,6 +18,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.domain.ShelfProductPostProcessor
 import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
+import com.example.model.DietPreferences
 import com.example.model.NetUnit
 import com.example.model.NutritionDetails
 import com.example.model.NutritionSource
@@ -97,13 +98,24 @@ class RakLensViewModel(
     private var lastOnDeviceMatchedCount: Int = 0
     private var lastLlmCallsMade: Int = 0
     private var lastModelUsed: String = ""
+    private var activeDietPreferences: DietPreferences = DietPreferences()
     private var lastTelemetryScanId: String = ""
     private var lastBitmap: Bitmap? = null
     private var cachedCloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
+    private var bundledOffProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
     private var activeAnalysisJob: Job? = null
     private var labelScanJob: Job? = null
     private var offEnrichmentJob: Job? = null
     private var regionRescanJob: Job? = null
+
+    private fun allCatalogProfiles(): List<IndonesianProductCatalog.NutritionProfile> =
+        if (bundledOffProfiles.isEmpty()) cachedCloudProfiles else cachedCloudProfiles + bundledOffProfiles
+
+    fun setBundledOffProfiles(profiles: List<IndonesianProductCatalog.NutritionProfile>) {
+        if (profiles.isNotEmpty()) {
+            bundledOffProfiles = profiles
+        }
+    }
 
     init {
         if (catalogRepository != null) {
@@ -170,7 +182,7 @@ class RakLensViewModel(
         if (clean.isBlank()) return
         _uiState.update { it.copy(barcode = BarcodeUiState.Looking(clean)) }
         viewModelScope.launch {
-            val catalogMatch = IndonesianProductCatalog.findByBarcode(clean, cachedCloudProfiles)
+            val catalogMatch = IndonesianProductCatalog.findByBarcode(clean, allCatalogProfiles())
             if (catalogMatch != null) {
                 val draft = buildBarcodeDraftFromProfile(clean, catalogMatch)
                 _uiState.update { it.copy(barcode = BarcodeUiState.NeedsInput(draft)) }
@@ -186,12 +198,12 @@ class RakLensViewModel(
                             brand = info.brand,
                             name = info.name,
                             unit = guessedUnit,
-                            cloudEntries = cachedCloudProfiles
+                            cloudEntries = allCatalogProfiles()
                         ) ?: IndonesianProductCatalog.findMatch(
                             brand = info.brand,
                             name = info.name,
                             unit = if (guessedUnit == NetUnit.ML) NetUnit.G else NetUnit.ML,
-                            cloudEntries = cachedCloudProfiles
+                            cloudEntries = allCatalogProfiles()
                         )
                         bpomFallback?.let { profile ->
                             buildBarcodeDraftFromProfile(clean, profile).copy(
@@ -393,7 +405,7 @@ class RakLensViewModel(
             val startMs = System.currentTimeMillis()
             val response = repository.analyzeShelfImage(
                 bitmap = bitmap,
-                cloudProfiles = cachedCloudProfiles
+                cloudProfiles = allCatalogProfiles()
             ) { stage ->
                 val idx = when {
                     stage.contains("label harga", ignoreCase = true) || stage.contains("takaran", ignoreCase = true) -> 1
@@ -463,7 +475,8 @@ class RakLensViewModel(
                 skippedObscuredCount = lastSkippedObscuredCount,
                 onDeviceMatchedCount = lastOnDeviceMatchedCount,
                 llmCallsMade = lastLlmCallsMade,
-                modelUsed = lastModelUsed
+                modelUsed = lastModelUsed,
+                dietPreferences = activeDietPreferences
             )
 
             _uiState.update {
@@ -483,24 +496,23 @@ class RakLensViewModel(
             offEnrichmentJob = viewModelScope.launch {
                 val enriched = repository.enrichProductsWithOpenFoodFacts(rawProducts, bitmap) ?: return@launch
                 val enrichedById = enriched.associateBy { it.id }
+                val newlyVerified = mutableListOf<RawShelfProduct>()
                 rawProducts = rawProducts.map { current ->
                     val candidate = enrichedById[current.id]
                     if (candidate != null && !current.isUserEdited && !current.isNutritionVerified && candidate.isNutritionVerified) {
+                        newlyVerified.add(candidate)
                         candidate
                     } else {
                         current
                     }
                 }
+                newlyVerified.forEach { verifiedItem ->
+                    repository.persistVerifiedNutritionToMlIndex(verifiedItem)
+                }
                 _uiState.update { state ->
                     val currentScreen = state.screenState
                     if (currentScreen is ScanScreenState.Success && currentScreen.bitmap === bitmap) {
-                        val updated = ShelfMathEngine.evaluate(
-                            products = rawProducts,
-                            goal = state.selectedGoal,
-                            aiShelfSummary = aiSummary,
-                            duplicateMergedCount = lastDuplicateMergedCount,
-                            skippedObscuredCount = lastSkippedObscuredCount
-                        )
+                        val updated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
                         state.copy(screenState = currentScreen.copy(analysis = updated))
                     } else state
                 }
@@ -531,6 +543,21 @@ class RakLensViewModel(
         }
     }
 
+    private fun evaluateCurrentShelf(
+        products: List<RawShelfProduct>,
+        goal: ShoppingGoal
+    ): ShelfAnalysisResult = ShelfMathEngine.evaluate(
+        products = products,
+        goal = goal,
+        aiShelfSummary = aiSummary,
+        duplicateMergedCount = lastDuplicateMergedCount,
+        skippedObscuredCount = lastSkippedObscuredCount,
+        onDeviceMatchedCount = lastOnDeviceMatchedCount,
+        llmCallsMade = lastLlmCallsMade,
+        modelUsed = lastModelUsed,
+        dietPreferences = activeDietPreferences
+    )
+
     private fun mapFriendlyError(e: Exception): String {
         val raw = e.localizedMessage.orEmpty()
         val lower = raw.lowercase()
@@ -560,7 +587,8 @@ class RakLensViewModel(
                     skippedObscuredCount = lastSkippedObscuredCount,
                     onDeviceMatchedCount = lastOnDeviceMatchedCount,
                     llmCallsMade = lastLlmCallsMade,
-                    modelUsed = lastModelUsed
+                    modelUsed = lastModelUsed,
+                    dietPreferences = activeDietPreferences
                 )
                 state.copy(
                     selectedGoal = goal,
@@ -568,6 +596,30 @@ class RakLensViewModel(
                 )
             } else {
                 state.copy(selectedGoal = goal)
+            }
+        }
+    }
+
+    fun updateDietPreferences(preferences: DietPreferences) {
+        if (activeDietPreferences == preferences) return
+        activeDietPreferences = preferences
+        _uiState.update { state ->
+            val currentScreen = state.screenState
+            if (currentScreen is ScanScreenState.Success && rawProducts.isNotEmpty()) {
+                val reEvaluated = ShelfMathEngine.evaluate(
+                    products = rawProducts,
+                    goal = state.selectedGoal,
+                    aiShelfSummary = aiSummary,
+                    duplicateMergedCount = lastDuplicateMergedCount,
+                    skippedObscuredCount = lastSkippedObscuredCount,
+                    onDeviceMatchedCount = lastOnDeviceMatchedCount,
+                    llmCallsMade = lastLlmCallsMade,
+                    modelUsed = lastModelUsed,
+                    dietPreferences = activeDietPreferences
+                )
+                state.copy(screenState = currentScreen.copy(analysis = reEvaluated))
+            } else {
+                state
             }
         }
     }
@@ -663,13 +715,7 @@ class RakLensViewModel(
                 _uiState.update { state ->
                     val currentScreen = state.screenState
                     val nextScreen = if (currentScreen is ScanScreenState.Success) {
-                        val reEvaluated = ShelfMathEngine.evaluate(
-                            products = rawProducts,
-                            goal = state.selectedGoal,
-                            aiShelfSummary = aiSummary,
-                            duplicateMergedCount = lastDuplicateMergedCount,
-                            skippedObscuredCount = lastSkippedObscuredCount
-                        )
+                        val reEvaluated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
                         currentScreen.copy(analysis = reEvaluated)
                     } else {
                         currentScreen
@@ -681,7 +727,10 @@ class RakLensViewModel(
                     )
                 }
 
-                updatedProduct?.let(onVerified)
+                updatedProduct?.let { verified ->
+                    repository.persistVerifiedNutritionToMlIndex(verified)
+                    onVerified(verified)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -719,6 +768,7 @@ class RakLensViewModel(
                             netValue = previousItem.netContentValue,
                             unit = previousItem.netContentUnit.symbol
                         )
+                        repository.invalidateVisualIndexCache()
                     }
                 }
             }
@@ -762,7 +812,7 @@ class RakLensViewModel(
                         if (sizeChanged) scaleNutritionProportionally(edited, sizeRatio) else edited
                     }
                     else -> {
-                        val calibrated = IndonesianProductCatalog.calibrate(edited, cachedCloudProfiles)
+                        val calibrated = IndonesianProductCatalog.calibrate(edited, allCatalogProfiles())
                         if (calibrated.isNutritionVerified) {
                             calibrated
                         } else if (sizeChanged && item.category.supportsNutrition) {
@@ -803,7 +853,8 @@ class RakLensViewModel(
                     skippedObscuredCount = lastSkippedObscuredCount,
                     onDeviceMatchedCount = lastOnDeviceMatchedCount,
                     llmCallsMade = lastLlmCallsMade,
-                    modelUsed = lastModelUsed
+                    modelUsed = lastModelUsed,
+                    dietPreferences = activeDietPreferences
                 )
                 state.copy(
                     screenState = currentScreen.copy(analysis = updated),
@@ -833,6 +884,7 @@ class RakLensViewModel(
                         netValue = product.netContentValue,
                         unit = product.netContentUnit.symbol
                     )
+                    repository.invalidateVisualIndexCache()
                     localRepository.incrementScanUserCorrection(lastTelemetryScanId)
                 }
             }
@@ -860,13 +912,7 @@ class RakLensViewModel(
                     activeFilter = ProductFilter.SEMUA
                 )
             } else if (currentScreen is ScanScreenState.Success) {
-                val updated = ShelfMathEngine.evaluate(
-                    products = remaining,
-                    goal = state.selectedGoal,
-                    aiShelfSummary = aiSummary,
-                    duplicateMergedCount = lastDuplicateMergedCount,
-                    skippedObscuredCount = lastSkippedObscuredCount
-                )
+                val updated = evaluateCurrentShelf(remaining, state.selectedGoal)
                 state.copy(
                     screenState = currentScreen.copy(analysis = updated),
                     editingProduct = if (state.editingProduct?.id == productId) null else state.editingProduct,
@@ -941,20 +987,14 @@ class RakLensViewModel(
         )
         val processedItem = ShelfProductPostProcessor.calibrateAndValidateNutrition(
             ShelfProductPostProcessor.classifyCategory(draft),
-            cachedCloudProfiles
+            allCatalogProfiles()
         )
 
         rawProducts = rawProducts + processedItem
         _uiState.update { state ->
             val currentScreen = state.screenState
             if (currentScreen is ScanScreenState.Success) {
-                val updated = ShelfMathEngine.evaluate(
-                    products = rawProducts,
-                    goal = state.selectedGoal,
-                    aiShelfSummary = aiSummary,
-                    duplicateMergedCount = lastDuplicateMergedCount,
-                    skippedObscuredCount = lastSkippedObscuredCount
-                )
+                val updated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
                 state.copy(
                     screenState = currentScreen.copy(analysis = updated),
                     showManualAddSheet = false,
@@ -976,13 +1016,7 @@ class RakLensViewModel(
                 rawProducts = rawProducts.map { if (it.id == processedItem.id) updatedItem else it }
                 _uiState.update { state ->
                     val screen = state.screenState as? ScanScreenState.Success ?: return@update state
-                    val reEvaluated = ShelfMathEngine.evaluate(
-                        products = rawProducts,
-                        goal = state.selectedGoal,
-                        aiShelfSummary = aiSummary,
-                        duplicateMergedCount = lastDuplicateMergedCount,
-                        skippedObscuredCount = lastSkippedObscuredCount
-                    )
+                    val reEvaluated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
                     state.copy(screenState = screen.copy(analysis = reEvaluated))
                 }
             }
@@ -1002,7 +1036,7 @@ class RakLensViewModel(
                     fullBitmap = currentScreen.bitmap,
                     selectedRegion = region,
                     existingProducts = rawProducts,
-                    cloudProfiles = cachedCloudProfiles
+                    cloudProfiles = allCatalogProfiles()
                 )
                 if (addedProducts.isEmpty()) {
                     _uiState.update { it.copy(isRescanningRegion = false) }
@@ -1015,13 +1049,7 @@ class RakLensViewModel(
                 _uiState.update { state ->
                     val screen = state.screenState as? ScanScreenState.Success
                     if (screen != null && screen.bitmap === currentScreen.bitmap) {
-                        val updated = ShelfMathEngine.evaluate(
-                            products = rawProducts,
-                            goal = state.selectedGoal,
-                            aiShelfSummary = aiSummary,
-                            duplicateMergedCount = lastDuplicateMergedCount,
-                            skippedObscuredCount = lastSkippedObscuredCount
-                        )
+                        val updated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
                         state.copy(
                             screenState = screen.copy(analysis = updated),
                             isRescanningRegion = false,

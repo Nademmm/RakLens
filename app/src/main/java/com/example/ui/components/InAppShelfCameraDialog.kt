@@ -55,10 +55,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.ImageUtils
+import com.example.ui.theme.RakLensRadii
 import kotlinx.coroutines.delay
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -88,6 +92,7 @@ fun InAppShelfCameraDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
@@ -229,26 +234,39 @@ fun InAppShelfCameraDialog(
                         }
                     }
             ) {
-                val guideColor = Color.White.copy(alpha = 0.32f)
-                val stroke = 1.5.dp.toPx()
-                val marginX = size.width * 0.05f
+                // Apple/Google Lens-style Corner Viewfinder Brackets + Subtle Shelf Horizon Guide
+                val marginX = size.width * 0.06f
                 val topY = size.height * 0.16f
-                val bottomY = size.height * 0.78f
-                val midY1 = topY + (bottomY - topY) * 0.33f
-                val midY2 = topY + (bottomY - topY) * 0.66f
+                val bottomY = size.height * 0.76f
+                val arm = 26.dp.toPx()
+                val bracketStroke = 3.dp.toPx()
+                val bracketColor = Color.White.copy(alpha = 0.86f)
 
-                listOf(topY, midY1, midY2, bottomY).forEach { y ->
-                    drawLine(
-                        color = guideColor,
-                        start = Offset(marginX, y),
-                        end = Offset(size.width - marginX, y),
-                        strokeWidth = stroke
-                    )
-                }
+                // Top-Left
+                drawLine(bracketColor, Offset(marginX, topY), Offset(marginX + arm, topY), bracketStroke, StrokeCap.Round)
+                drawLine(bracketColor, Offset(marginX, topY), Offset(marginX, topY + arm), bracketStroke, StrokeCap.Round)
+                // Top-Right
+                drawLine(bracketColor, Offset(size.width - marginX, topY), Offset(size.width - marginX - arm, topY), bracketStroke, StrokeCap.Round)
+                drawLine(bracketColor, Offset(size.width - marginX, topY), Offset(size.width - marginX, topY + arm), bracketStroke, StrokeCap.Round)
+                // Bottom-Left
+                drawLine(bracketColor, Offset(marginX, bottomY), Offset(marginX + arm, bottomY), bracketStroke, StrokeCap.Round)
+                drawLine(bracketColor, Offset(marginX, bottomY), Offset(marginX, bottomY - arm), bracketStroke, StrokeCap.Round)
+                // Bottom-Right
+                drawLine(bracketColor, Offset(size.width - marginX, bottomY), Offset(size.width - marginX - arm, bottomY), bracketStroke, StrokeCap.Round)
+                drawLine(bracketColor, Offset(size.width - marginX, bottomY), Offset(size.width - marginX, bottomY - arm), bracketStroke, StrokeCap.Round)
+
+                // Subtle single shelf-row horizon line at center
+                val midY = (topY + bottomY) * 0.5f
+                drawLine(
+                    color = Color.White.copy(alpha = 0.20f),
+                    start = Offset(marginX + arm, midY),
+                    end = Offset(size.width - marginX - arm, midY),
+                    strokeWidth = 1.dp.toPx()
+                )
 
                 focusPoint?.let { fp ->
                     drawCircle(
-                        color = Color(0xFF10B981),
+                        color = Color(0xFF00880D),
                         radius = 34.dp.toPx(),
                         center = fp,
                         style = Stroke(width = 2.5.dp.toPx())
@@ -269,7 +287,7 @@ fun InAppShelfCameraDialog(
                 Surface(
                     onClick = onDismiss,
                     shape = CircleShape,
-                    color = Color(0xAA0F172A),
+                    color = Color(0xCC101820),
                     modifier = Modifier.size(44.dp).testTag("close_in_app_camera_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -278,8 +296,8 @@ fun InAppShelfCameraDialog(
                 }
 
                 Surface(
-                    color = Color(0xAA0F172A),
-                    shape = RoundedCornerShape(8.dp)
+                    color = Color(0xCC101820),
+                    shape = RakLensRadii.Pill
                 ) {
                     Text(
                         text = if (zoomRatio > 1.05f) {
@@ -289,7 +307,7 @@ fun InAppShelfCameraDialog(
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
 
@@ -300,7 +318,7 @@ fun InAppShelfCameraDialog(
                         runCatching { camera?.cameraControl?.enableTorch(next) }
                     },
                     shape = CircleShape,
-                    color = if (torchEnabled) Color(0xFF059669) else Color(0xAA0F172A),
+                    color = if (torchEnabled) Color(0xFF00880D) else Color(0xCC101820),
                     modifier = Modifier.size(44.dp).testTag("toggle_camera_torch_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -352,6 +370,36 @@ fun InAppShelfCameraDialog(
                     )
                 }
 
+                // 1-Tap Zoom Preset Pills (1x / 2x) for quick shelf & price-tag framing
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(1f to "1x", 2f to "2x").forEach { (targetZoom, label) ->
+                        val active = kotlin.math.abs(zoomRatio - targetZoom) < 0.35f
+                        Surface(
+                            onClick = {
+                                val cam = camera ?: return@Surface
+                                val zoomState = cam.cameraInfo.zoomState.value ?: return@Surface
+                                val clamped = targetZoom.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio.coerceAtMost(5f))
+                                zoomRatio = clamped
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                runCatching { cam.cameraControl.setZoomRatio(clamped) }
+                            },
+                            shape = RakLensRadii.Pill,
+                            color = if (active) Color(0xFF00880D) else Color(0xCC101820),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = if (active) 0.35f else 0.16f))
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -367,11 +415,12 @@ fun InAppShelfCameraDialog(
                         Text("Kamera HP", color = Color(0xFFCBD5E1))
                     }
 
-                    // Shutter Button
+                    // Shutter Button with Haptic Feedback
                     Surface(
                         onClick = {
                             val capture = imageCapture ?: return@Surface
                             if (isCapturing) return@Surface
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             isCapturing = true
                             val file = ImageUtils.createCameraOutputFile(context)
                             val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
@@ -399,7 +448,7 @@ fun InAppShelfCameraDialog(
                         },
                         shape = CircleShape,
                         color = Color.White,
-                        border = BorderStroke(4.dp, Color(0xFF10B981)),
+                        border = BorderStroke(4.dp, Color(0xFF00880D)),
                         modifier = Modifier.size(72.dp).testTag("camera_shutter_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -407,13 +456,13 @@ fun InAppShelfCameraDialog(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(28.dp),
                                     strokeWidth = 3.dp,
-                                    color = Color(0xFF047857)
+                                    color = Color(0xFF00880D)
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.CameraAlt,
                                     contentDescription = "Ambil foto rak",
-                                    tint = Color(0xFF0F172A),
+                                    tint = Color(0xFF101820),
                                     modifier = Modifier.size(30.dp)
                                 )
                             }

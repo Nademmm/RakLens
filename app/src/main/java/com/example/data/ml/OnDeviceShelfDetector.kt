@@ -105,12 +105,12 @@ class OnDeviceShelfDetector(
             }
         }
 
-        val tiledMlKitBoxes = runTiledMlKitDetection(bitmap)
+        val tiledMlKitBoxes = runTiledMlKitDetection(bitmap, denseShelf = ocrHints.productHints.size >= 8 || ocrHints.priceHints.size >= 6)
         val nmsBoxes = applyNms(tiledMlKitBoxes)
         val combined = mergeWithOcrProposals(nmsBoxes, ocrHints)
-        Log.d(TAG, "On-device detector ($ENGINE_MLKIT_TILED): raw=${tiledMlKitBoxes.size}, nms=${nmsBoxes.size}, final=${combined.size}")
+        Log.i(TAG, "On-device detector ($ENGINE_MLKIT_TILED): raw=${tiledMlKitBoxes.size}, nms=${nmsBoxes.size}, final=${combined.size}")
         ShelfDetectionOutput(
-            regions = combined.take(40),
+            regions = combined.take(50),
             engineName = ENGINE_MLKIT_TILED
         )
     }
@@ -146,24 +146,36 @@ class OnDeviceShelfDetector(
     }
 
     /**
-     * Runs ML Kit Multiple Object Detection on overlapping 2x2 tiles + full frame so dense shelves
-     * exceed ML Kit's 5-objects-per-frame cap and cover upper, middle, and lower rows reliably.
+     * Runs ML Kit Multiple Object Detection on overlapping 2x2 tiles + full frame (plus extra
+     * horizontal middle/bottom row bands on dense multi-row shelves) so on-device detection exceeds
+     * ML Kit's 5-objects-per-frame cap and covers upper, middle, and lower rows reliably.
      */
-    private suspend fun runTiledMlKitDetection(bitmap: Bitmap): List<DetectedShelfRegion> {
-        val tiles = listOf(
-            BoundingBox(0, 0, 1000, 1000),
-            BoundingBox(0, 0, 560, 560),
-            BoundingBox(0, 440, 560, 1000),
-            BoundingBox(440, 0, 1000, 560),
-            BoundingBox(440, 440, 1000, 1000)
-        )
+    private suspend fun runTiledMlKitDetection(
+        bitmap: Bitmap,
+        denseShelf: Boolean = false
+    ): List<DetectedShelfRegion> {
+        val tiles = buildList {
+            add(BoundingBox(0, 0, 1000, 1000))
+            add(BoundingBox(0, 0, 560, 560))
+            add(BoundingBox(0, 440, 560, 1000))
+            add(BoundingBox(440, 0, 1000, 560))
+            add(BoundingBox(440, 440, 1000, 1000))
+            if (denseShelf) {
+                // Overlapping middle horizontal bands + center column tiles so crowded multi-row
+                // shelves exceed ML Kit's 5-object-per-tile limit without missing edge/center packs
+                add(BoundingBox(240, 0, 740, 560))
+                add(BoundingBox(240, 440, 740, 1000))
+                add(BoundingBox(0, 260, 560, 760))
+                add(BoundingBox(440, 260, 1000, 760))
+            }
+        }
 
         val options = ObjectDetectorOptions.Builder()
             .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
             .enableMultipleObjects()
             .build()
 
-        return withTimeoutOrNull(2_200L) {
+        return withTimeoutOrNull(3_400L) {
             try {
                 val client = ObjectDetection.getClient(options)
                 val collected = mutableListOf<DetectedShelfRegion>()
@@ -275,34 +287,49 @@ class OnDeviceShelfDetector(
             return kept.sortedWith(compareBy({ it.box2d.safeYmin / 120 }, { it.box2d.safeXmin }))
         }
 
+        private val realIdrPriceRegex = Regex("""(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,6})""", RegexOption.IGNORE_CASE)
+
+        internal fun hasValidIdrPriceText(text: String): Boolean {
+            val cleaned = text.replace(Regex("""\d+(?:[.,]\d+)?\s*%"""), " ")
+            return realIdrPriceRegex.findAll(cleaned).any { m ->
+                val v = m.groupValues[1].replace(".", "").replace(",", "").toDoubleOrNull()
+                v != null && v in 500.0..2_000_000.0
+            }
+        }
+
         /**
-         * Supplements object detector regions with spatially clustered ML Kit OCR packaging hints
-         * that sit outside all visual detector boxes (useful on flat sachets or tight side-by-side cartons).
+         * Supplements object detector regions with:
+         * 1. Spatially clustered ML Kit OCR packaging hints outside compact detector boxes, AND
+         * 2. Price-Tag-Anchored Product Proposals directly above every real shelf `Rp` price tag
+         *    that has no detected product box sitting above it (catches stylized/curved logos!).
          */
         internal fun mergeWithOcrProposals(
             detectorBoxes: List<DetectedShelfRegion>,
             ocrHints: ShelfOcrHints
         ): List<DetectedShelfRegion> {
-            if (ocrHints.productHints.isEmpty()) return detectorBoxes
+            if (ocrHints.productHints.isEmpty() && ocrHints.priceHints.isEmpty()) return detectorBoxes
             val result = detectorBoxes.toMutableList()
 
-            // Group nearby OCR product lines into approximate package boxes
+            // Group nearby OCR product lines into approximate package boxes.
+            // Do NOT let an overly wide merged detector box (> 320 wide) swallow distinct adjacent labels!
             val clusters = mutableListOf<MutableList<BoundingBox>>()
             for (hint in ocrHints.productHints) {
                 val b = hint.box2d
                 val cy = (b.safeYmin + b.safeYmax) / 2
                 val cx = (b.safeXmin + b.safeXmax) / 2
-                val alreadyInDetector = detectorBoxes.any { det ->
-                    cy in (det.box2d.safeYmin - 15)..(det.box2d.safeYmax + 15) &&
+                val alreadyInCompactDetector = detectorBoxes.any { det ->
+                    val dw = det.box2d.safeXmax - det.box2d.safeXmin
+                    dw <= 320 &&
+                        cy in (det.box2d.safeYmin - 15)..(det.box2d.safeYmax + 15) &&
                         cx in (det.box2d.safeXmin - 15)..(det.box2d.safeXmax + 15)
                 }
-                if (alreadyInDetector) continue
+                if (alreadyInCompactDetector) continue
 
                 val matchingCluster = clusters.firstOrNull { cluster ->
                     cluster.any { existing ->
                         val eCy = (existing.safeYmin + existing.safeYmax) / 2
                         val eCx = (existing.safeXmin + existing.safeXmax) / 2
-                        abs(cx - eCx) <= 95 && abs(cy - eCy) <= 110
+                        abs(cx - eCx) <= 90 && abs(cy - eCy) <= 105
                     }
                 }
                 if (matchingCluster != null) {
@@ -315,7 +342,7 @@ class OnDeviceShelfDetector(
             for (cluster in clusters) {
                 val minY = (cluster.minOf { it.safeYmin } - 35).coerceAtLeast(0)
                 val minX = (cluster.minOf { it.safeXmin } - 25).coerceAtLeast(0)
-                val maxY = (cluster.maxOf { it.safeYmax } + 55).coerceAtMost(1000)
+                val maxY = (cluster.maxOf { it.safeYmax } + 110).coerceAtMost(1000)
                 val maxX = (cluster.maxOf { it.safeXmax } + 25).coerceAtMost(1000)
                 val proposal = BoundingBox(minY, minX, maxY, maxX)
                 if (isReasonableProductBox(proposal) && result.none { computeIoU(it.box2d, proposal) >= 0.45 }) {
@@ -328,6 +355,40 @@ class OnDeviceShelfDetector(
                     )
                 }
             }
+
+            // Price-Tag-Anchored Product Proposals: every real Rp shelf tag sits directly beneath a product!
+            for (priceHint in ocrHints.priceHints) {
+                if (!hasValidIdrPriceText(priceHint.text)) continue
+                val pb = priceHint.box2d
+                val pCx = (pb.safeXmin + pb.safeXmax) / 2
+                val pW = (pb.safeXmax - pb.safeXmin).coerceAtLeast(45)
+                val hasBoxAboveTag = result.any { reg ->
+                    val rb = reg.box2d
+                    val rCx = (rb.safeXmin + rb.safeXmax) / 2
+                    val rW = (rb.safeXmax - rb.safeXmin).coerceAtLeast(40)
+                    val dy = pb.safeYmin - rb.safeYmax
+                    dy in -40..175 && abs(rCx - pCx) <= max(rW * 0.85, pW * 1.1)
+                }
+                if (!hasBoxAboveTag && pb.safeYmin >= 75) {
+                    val halfW = max(pW, 85).coerceAtMost(140)
+                    val propBox = BoundingBox(
+                        ymin = (pb.safeYmin - 220).coerceAtLeast(0),
+                        xmin = (pCx - halfW).coerceAtLeast(0),
+                        ymax = (pb.safeYmin - 6).coerceAtLeast(46),
+                        xmax = (pCx + halfW).coerceAtMost(1000)
+                    )
+                    if (isReasonableProductBox(propBox) && result.none { computeIoU(it.box2d, propBox) >= 0.40 }) {
+                        result.add(
+                            DetectedShelfRegion(
+                                box2d = propBox,
+                                score = 0.50f,
+                                source = "price_tag_proposal"
+                            )
+                        )
+                    }
+                }
+            }
+
             return result.sortedWith(compareBy({ it.box2d.safeYmin / 120 }, { it.box2d.safeXmin }))
         }
     }

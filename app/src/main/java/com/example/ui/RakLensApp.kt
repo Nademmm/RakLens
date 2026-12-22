@@ -14,6 +14,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +42,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CenterFocusWeak
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +71,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -87,6 +100,7 @@ import com.example.data.ShelfCloudRepository
 import com.example.data.ShelfScannerRepository
 import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.RakLensDatabase
+import com.example.data.ml.BundledMlSeedLoader
 import com.example.data.ml.CommunityVisualIndexSyncRepository
 import com.example.data.ml.GeminiNanoAvailability
 import com.example.data.ml.OnDeviceGeminiNanoClient
@@ -222,6 +236,7 @@ private fun RakLensMainShell(
     onRequestSignIn: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
+    val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -306,6 +321,16 @@ private fun RakLensMainShell(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val visualIndexCount by remember(localRepository) { localRepository.observeActiveEmbeddingCount() }
         .collectAsStateWithLifecycle(initialValue = 0)
+
+    LaunchedEffect(context, localRepository, scannerViewModel) {
+        val bundledProfiles = BundledMlSeedLoader.loadBundledOffCatalogProfiles(context)
+        scannerViewModel.setBundledOffProfiles(bundledProfiles)
+        BundledMlSeedLoader.ensureBundledVisualEmbeddingsSeeded(context, localRepository)
+    }
+
+    LaunchedEffect(dietPreferences) {
+        scannerViewModel.updateDietPreferences(dietPreferences)
+    }
 
     LaunchedEffect(geminiNanoClient, communityVisualSync, localRepository, shareVisualEmbeddingsOptIn, user?.uid) {
         geminiNanoStatus = geminiNanoClient.checkAvailability()
@@ -632,9 +657,10 @@ private fun RakLensMainShell(
             TopControlBar(
                 selectedGoal = uiState.selectedGoal,
                 onSelectGoal = scannerViewModel::selectGoal,
-                showGoalBar = selectedTab == RakLensTab.SCAN,
+                showGoalBar = selectedTab == RakLensTab.SCAN && uiState.screenState is ScanScreenState.Success,
                 showRescanButton = selectedTab == RakLensTab.SCAN && uiState.screenState !is ScanScreenState.Idle,
                 onRescanClick = scannerViewModel::resetToCapture,
+                onQuickBarcodeClick = if (selectedTab == RakLensTab.SCAN && uiState.screenState is ScanScreenState.Idle) ::handleScanBarcode else null,
                 isSignedIn = user != null,
                 userDisplayName = user?.displayName,
                 userEmail = user?.email,
@@ -656,22 +682,31 @@ private fun RakLensMainShell(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
                 NavigationBar(
-                    containerColor = colors.surfaceCard
+                    containerColor = colors.surfaceCard,
+                    tonalElevation = 0.dp
                 ) {
                     val navColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = colors.cobaltText,
-                        selectedTextColor = colors.cobaltText,
-                        indicatorColor = colors.cobaltBg,
-                        unselectedIconColor = colors.inkSecondary,
-                        unselectedTextColor = colors.inkSecondary
+                        selectedIconColor = colors.emeraldText,
+                        selectedTextColor = colors.emeraldText,
+                        indicatorColor = Color.Transparent,
+                        unselectedIconColor = colors.inkMuted,
+                        unselectedTextColor = colors.inkMuted
                     )
+                    val unpurchasedFavoritesCount = remember(favoritesState) {
+                        (favoritesState as? CloudUiState.Success)?.data?.count { !it.purchased } ?: 0
+                    }
 
                     NavigationBarItem(
                         selected = selectedTab == RakLensTab.SCAN,
-                        onClick = { selectedTab = RakLensTab.SCAN },
+                        onClick = {
+                            if (selectedTab != RakLensTab.SCAN) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedTab = RakLensTab.SCAN
+                            }
+                        },
                         icon = {
                             Icon(
-                                imageVector = Icons.Filled.CenterFocusStrong,
+                                imageVector = if (selectedTab == RakLensTab.SCAN) Icons.Filled.CenterFocusStrong else Icons.Outlined.CenterFocusWeak,
                                 contentDescription = "Tab Scan Rak"
                             )
                         },
@@ -687,10 +722,15 @@ private fun RakLensMainShell(
 
                     NavigationBarItem(
                         selected = selectedTab == RakLensTab.HISTORY,
-                        onClick = { selectedTab = RakLensTab.HISTORY },
+                        onClick = {
+                            if (selectedTab != RakLensTab.HISTORY) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedTab = RakLensTab.HISTORY
+                            }
+                        },
                         icon = {
                             Icon(
-                                imageVector = Icons.Filled.History,
+                                imageVector = if (selectedTab == RakLensTab.HISTORY) Icons.Filled.History else Icons.Outlined.History,
                                 contentDescription = "Tab Riwayat Scan"
                             )
                         },
@@ -706,12 +746,33 @@ private fun RakLensMainShell(
 
                     NavigationBarItem(
                         selected = selectedTab == RakLensTab.FAVORITES,
-                        onClick = { selectedTab = RakLensTab.FAVORITES },
+                        onClick = {
+                            if (selectedTab != RakLensTab.FAVORITES) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedTab = RakLensTab.FAVORITES
+                            }
+                        },
                         icon = {
-                            Icon(
-                                imageVector = Icons.Filled.Bookmark,
-                                contentDescription = "Tab Daftar Favorit"
-                            )
+                            BadgedBox(
+                                badge = {
+                                    if (unpurchasedFavoritesCount > 0) {
+                                        Badge(
+                                            containerColor = colors.ctaContainer,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(
+                                                text = if (unpurchasedFavoritesCount > 99) "99+" else "$unpurchasedFavoritesCount",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (selectedTab == RakLensTab.FAVORITES) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    contentDescription = "Tab Daftar Favorit"
+                                )
+                            }
                         },
                         label = {
                             Text(
@@ -733,7 +794,14 @@ private fun RakLensMainShell(
         ) {
             val isExpandedLayout = maxWidth >= 840.dp
 
-            when (selectedTab) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(150))
+                },
+                label = "main_tab_transition"
+            ) { activeTab ->
+            when (activeTab) {
                 RakLensTab.HISTORY -> {
                     HistoryTabScreen(
                         state = historyState,
@@ -768,14 +836,21 @@ private fun RakLensMainShell(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(16.dp),
+                                    .verticalScroll(rememberScrollState()),
                                 contentAlignment = Alignment.TopCenter
                             ) {
+                                val todaySugarTotal = remember(todaySugarLogs) { todaySugarLogs.sumOf { it.sugarGrams } }
                                 CaptureHomeView(
                                     onOpenCamera = ::handleOpenCamera,
                                     onUploadPhoto = ::handleUploadPhoto,
                                     onScanBarcode = ::handleScanBarcode,
+                                    onOpenSugarDiary = { showSugarDiarySheet = true },
+                                    onOpenPriceHistory = { showPriceHistorySheet = true },
+                                    onOpenDietPreferences = { showDietPrefsSheet = true },
+                                    todaySugarGrams = todaySugarTotal,
+                                    dailySugarLimitG = dietPreferences.dailySugarLimitG,
+                                    priceHistoryCount = priceHistory.size,
+                                    activeAllergenCount = dietPreferences.avoidedAllergens.size,
                                     offlineQueue = offlineQueue,
                                     onProcessOfflineItem = { queued ->
                                         val file = File(queued.imageFilePath)
@@ -919,6 +994,7 @@ private fun RakLensMainShell(
 
                                         HeroVerdictCard(
                                             analysis = analysis,
+                                            dietPreferences = dietPreferences,
                                             isSavingHistory = isSavingScan,
                                             isSavedHistory = isSavedHistory,
                                             onSaveHistoryClick = {
@@ -1017,12 +1093,11 @@ private fun RakLensMainShell(
                                     modifier = Modifier.fillMaxSize(),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                     contentPadding = PaddingValues(
-                                        start = 16.dp,
-                                        end = 16.dp,
                                         top = 12.dp,
                                         bottom = 24.dp
                                     )
                                 ) {
+                                    // Photo-First Mobile Hierarchy: Shelf photo with interactive bounding boxes first, then #1 verdict
                                     item(key = "spatial_viewer") {
                                         SpatialShelfViewer(
                                             bitmap = screen.bitmap,
@@ -1042,35 +1117,30 @@ private fun RakLensMainShell(
                                                 }
                                             },
                                             onAddManualClick = scannerViewModel::openManualAddSheet,
+                                            onOpenSelectedDetail = { id ->
+                                                scannerViewModel.openProductDetail(id)
+                                            },
                                             onSelectProduct = { id ->
                                                 scannerViewModel.selectProduct(id)
                                                 if (uiState.activeFilter != ProductFilter.SEMUA) {
                                                     scannerViewModel.setFilter(ProductFilter.SEMUA)
                                                 }
-                                                val idx = analysis.rankedProducts.indexOfFirst { it.product.id == id }
-                                                if (idx >= 0) {
-                                                    scope.launch {
-                                                        val targetIndex = if (uiState.viewMode == ComparisonViewMode.CARDS) {
-                                                            4 + idx
-                                                        } else {
-                                                            4
-                                                        }
-                                                        listState.animateScrollToItem(targetIndex)
-                                                    }
-                                                }
-                                            }
+                                            },
+                                            modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
 
                                     item(key = "hero_verdict") {
                                         HeroVerdictCard(
                                             analysis = analysis,
+                                            dietPreferences = dietPreferences,
                                             isSavingHistory = isSavingScan,
                                             isSavedHistory = isSavedHistory,
                                             onSaveHistoryClick = {
                                                 pendingSaveAnalysis = analysis
                                             },
-                                            onShareClick = { shareAnalysisVerdict(screen.bitmap, analysis) }
+                                            onShareClick = { shareAnalysisVerdict(screen.bitmap, analysis) },
+                                            modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
 
@@ -1081,7 +1151,8 @@ private fun RakLensMainShell(
                                             onChangeViewMode = scannerViewModel::setViewMode,
                                             isCompareMode = uiState.isCompareMode,
                                             selectedCompareCount = uiState.compareProductIds.size,
-                                            onToggleCompareMode = scannerViewModel::toggleCompareMode
+                                            onToggleCompareMode = scannerViewModel::toggleCompareMode,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
 
@@ -1097,7 +1168,8 @@ private fun RakLensMainShell(
                                         item(key = "shelf_search_mobile") {
                                             ShelfProductSearchBar(
                                                 query = uiState.shelfSearchQuery,
-                                                onQueryChange = scannerViewModel::updateShelfSearchQuery
+                                                onQueryChange = scannerViewModel::updateShelfSearchQuery,
+                                                modifier = Modifier.padding(horizontal = 16.dp)
                                             )
                                         }
                                     }
@@ -1116,13 +1188,12 @@ private fun RakLensMainShell(
                                                 analysis = analysis,
                                                 isSelected = item.product.id == uiState.selectedProductId,
                                                 onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     if (uiState.isCompareMode) {
                                                         scannerViewModel.toggleCompareProduct(item.product.id)
                                                     } else {
                                                         scannerViewModel.selectProduct(item.product.id)
-                                                        scope.launch {
-                                                            listState.animateScrollToItem(0)
-                                                        }
+                                                        scannerViewModel.openProductDetail(item.product.id)
                                                     }
                                                 },
                                                 onEditClick = scannerViewModel::openEditor,
@@ -1134,7 +1205,8 @@ private fun RakLensMainShell(
                                                 onToggleFavorite = cloudViewModel::toggleFavoriteProduct,
                                                 isCompareMode = uiState.isCompareMode,
                                                 isSelectedForCompare = item.product.id in uiState.compareProductIds,
-                                                priceTrendNote = trendNote
+                                                priceTrendNote = trendNote,
+                                                modifier = Modifier.padding(horizontal = 16.dp)
                                             )
                                         }
                                     } else {
@@ -1146,7 +1218,8 @@ private fun RakLensMainShell(
                                                 onEditClick = scannerViewModel::openEditor,
                                                 onDetailClick = { product ->
                                                     scannerViewModel.openProductDetail(product.id)
-                                                }
+                                                },
+                                                modifier = Modifier.padding(horizontal = 16.dp)
                                             )
                                         }
                                     }
@@ -1159,6 +1232,7 @@ private fun RakLensMainShell(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1219,6 +1293,9 @@ private fun RakLensMainShell(
                 scannerViewModel.reportWrongRecognition(p) { msg ->
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
+            },
+            onSelectSubstitute = { substituteId ->
+                scannerViewModel.openProductDetail(substituteId)
             }
         )
     }

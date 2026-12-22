@@ -25,66 +25,77 @@ object RakLensThemeTokens {
         get() = LocalRakLensColors.current
 }
 
+// Named radii directly matching DESIGN.md scale (cards 24dp, locale/section pills 32dp, buttons 96dp full pill)
+object RakLensRadii {
+    val Tag = RoundedCornerShape(12.dp)
+    val Input = RoundedCornerShape(16.dp)
+    val Card = RoundedCornerShape(24.dp)
+    val Section = RoundedCornerShape(32.dp)
+    val SheetTop = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    val HeroBottom = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)
+    val Pill = RoundedCornerShape(96.dp)
+}
+
 private val LightColorScheme = lightColorScheme(
-    primary = InkPrimary,
+    primary = BrandGreen,
     onPrimary = Color.White,
-    primaryContainer = Cobalt50,
-    onPrimaryContainer = Cobalt700,
-    secondary = Cobalt600,
+    primaryContainer = BrandGreenWash,
+    onPrimaryContainer = BrandGreenActive,
+    secondary = InfoTeal,
     onSecondary = Color.White,
-    secondaryContainer = SurfaceMuted,
-    onSecondaryContainer = InkPrimary,
-    tertiary = Emerald500,
+    secondaryContainer = InfoTealWash,
+    onSecondaryContainer = InfoTealText,
+    tertiary = ServicePaymentsPurple,
     onTertiary = Color.White,
-    tertiaryContainer = Emerald50,
-    onTertiaryContainer = Emerald700,
+    tertiaryContainer = SurfaceSubtle,
+    onTertiaryContainer = InkPrimary,
     background = SurfaceCanvas,
     onBackground = InkPrimary,
     surface = SurfaceCard,
     onSurface = InkPrimary,
-    surfaceVariant = SurfaceMuted,
+    surfaceVariant = SurfaceSubtle,
     onSurfaceVariant = InkSecondary,
     outline = BorderHairline,
     outlineVariant = BorderStrong,
-    error = Red500,
+    error = DangerRed,
     onError = Color.White,
-    errorContainer = Red50,
-    onErrorContainer = Red700
+    errorContainer = DangerRedWash,
+    onErrorContainer = DangerRedText
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = DarkInk,
-    onPrimary = InkPrimary,
-    primaryContainer = Color(0xFF172554),
-    onPrimaryContainer = Color(0xFF93C5FD),
-    secondary = Color(0xFF60A5FA),
-    onSecondary = InkPrimary,
-    secondaryContainer = DarkMuted,
-    onSecondaryContainer = DarkInk,
-    tertiary = Color(0xFF34D399),
-    onTertiary = InkPrimary,
-    tertiaryContainer = Color(0xFF064E3B),
-    onTertiaryContainer = Color(0xFF6EE7B7),
-    background = DarkCanvas,
-    onBackground = DarkInk,
-    surface = DarkCard,
-    onSurface = DarkInk,
-    surfaceVariant = DarkMuted,
-    onSurfaceVariant = DarkInkSecondary,
-    outline = DarkBorder,
-    outlineVariant = DarkBorderStrong,
-    error = Color(0xFFF87171),
-    onError = InkPrimary,
-    errorContainer = Color(0xFF450A0A),
-    onErrorContainer = Color(0xFFFCA5A5)
+    primary = BrandGreen,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF0D2B15),
+    onPrimaryContainer = Color(0xFF4ADE80),
+    secondary = Color(0xFF38BDF8),
+    onSecondary = NightInk,
+    secondaryContainer = Color(0xFF0C2D3D),
+    onSecondaryContainer = Color(0xFF7DD3FC),
+    tertiary = Color(0xFF22C55E),
+    onTertiary = NightInk,
+    tertiaryContainer = Color(0xFF0D2B15),
+    onTertiaryContainer = Color(0xFF4ADE80),
+    background = NightInk,
+    onBackground = Color.White,
+    surface = NightRaised,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF233242),
+    onSurfaceVariant = Color(0xFFCBD5E1),
+    outline = NightBorder,
+    outlineVariant = Color(0xFF3E5266),
+    error = Color(0xFFFF5A6E),
+    onError = NightInk,
+    errorContainer = Color(0xFF3D0C14),
+    onErrorContainer = Color(0xFFFF9AA7)
 )
 
 val RakLensShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(20.dp)
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(32.dp),
+    extraLarge = RoundedCornerShape(40.dp)
 )
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -106,6 +117,7 @@ fun RakLensTheme(
         SideEffect {
             val window = view.context.findActivity()?.window ?: return@SideEffect
             val controller = WindowCompat.getInsetsController(window, view)
+            // Match status bar icons to the adaptive light/dark top header
             controller.isAppearanceLightStatusBars = !darkTheme
             controller.isAppearanceLightNavigationBars = !darkTheme
         }

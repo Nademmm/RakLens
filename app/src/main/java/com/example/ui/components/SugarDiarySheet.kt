@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DailySugarLogRow
 import com.example.domain.ShelfMathEngine
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
 import com.example.ui.theme.TabularSmallStyle
@@ -67,6 +68,7 @@ fun SugarDiarySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RakLensRadii.SheetTop,
         containerColor = colors.surfaceCard
     ) {
         Column(
@@ -91,7 +93,7 @@ fun SugarDiarySheet(
             )
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RakLensRadii.Card,
                 color = if (isOver) colors.redBg else colors.surfaceSubtle,
                 border = BorderStroke(1.dp, if (isOver) colors.redAccent.copy(alpha = 0.5f) else colors.borderHairline),
                 modifier = Modifier.fillMaxWidth()
@@ -141,7 +143,7 @@ fun SugarDiarySheet(
 
             if (logs.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RakLensRadii.Card,
                     color = colors.surfaceMuted,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -170,7 +172,7 @@ fun SugarDiarySheet(
                 }
             } else {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RakLensRadii.Card,
                     color = colors.surfaceCard,
                     border = BorderStroke(1.dp, colors.borderHairline),
                     modifier = Modifier.fillMaxWidth()

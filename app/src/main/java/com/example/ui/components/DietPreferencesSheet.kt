@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AllergenOption
 import com.example.model.DietPreferences
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
 
@@ -72,6 +73,7 @@ fun DietPreferencesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RakLensRadii.SheetTop,
         containerColor = colors.surfaceCard
     ) {
         Column(
@@ -111,20 +113,20 @@ fun DietPreferencesSheet(
                     sugarPresets.forEach { (grams, title, subtitle) ->
                         val active = sugarLimitG == grams
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (active) colors.cobaltBg else colors.surfaceSubtle,
+                            shape = RakLensRadii.Input,
+                            color = if (active) colors.emeraldBg else colors.surfaceSubtle,
                             border = BorderStroke(
                                 if (active) 1.5.dp else 1.dp,
-                                if (active) colors.cobaltAccent else colors.borderHairline
+                                if (active) colors.brandGreen else colors.borderHairline
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RakLensRadii.Input)
                                 .clickable { sugarLimitG = grams }
                                 .testTag("sugar_limit_$grams")
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
@@ -132,12 +134,12 @@ fun DietPreferencesSheet(
                                     style = TabularMetricStyle.copy(
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
                                     ),
-                                    color = if (active) colors.cobaltText else colors.inkPrimary
+                                    color = if (active) colors.emeraldText else colors.inkPrimary
                                 )
                                 Text(
                                     text = subtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) colors.cobaltText else colors.inkSecondary
+                                    color = if (active) colors.emeraldText else colors.inkSecondary
                                 )
                             }
                         }
@@ -158,7 +160,7 @@ fun DietPreferencesSheet(
                     AllergenOption.entries.forEach { option ->
                         val selected = option in avoidedAllergens
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RakLensRadii.Pill,
                             color = if (selected) colors.redBg else colors.surfaceSubtle,
                             border = BorderStroke(
                                 if (selected) 1.5.dp else 1.dp,
@@ -166,7 +168,7 @@ fun DietPreferencesSheet(
                             ),
                             modifier = Modifier
                                 .height(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RakLensRadii.Pill)
                                 .clickable {
                                     avoidedAllergens = if (selected) {
                                         avoidedAllergens - option
@@ -224,7 +226,7 @@ fun DietPreferencesSheet(
                             )
                         )
                     },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RakLensRadii.Pill,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.ctaContainer,
                         contentColor = colors.ctaContent

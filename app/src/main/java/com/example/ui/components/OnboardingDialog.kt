@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
 private data class OnboardingPage(
@@ -69,6 +71,7 @@ fun OnboardingDialog(
 
     AlertDialog(
         onDismissRequest = onFinish,
+        shape = RakLensRadii.Card,
         modifier = Modifier.testTag("onboarding_dialog"),
         containerColor = colors.surfaceCard,
         title = {
@@ -77,10 +80,9 @@ fun OnboardingDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = CircleShape,
                     color = colors.emeraldBg,
-                    border = BorderStroke(1.dp, colors.emeraldAccent.copy(alpha = 0.4f)),
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Icon(
                         imageVector = page.icon,
@@ -120,6 +122,7 @@ fun OnboardingDialog(
                         onFinish()
                     }
                 },
+                shape = RakLensRadii.Pill,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.ctaContainer,
                     contentColor = colors.ctaContent

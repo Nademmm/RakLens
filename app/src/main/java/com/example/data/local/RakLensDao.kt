@@ -109,7 +109,7 @@ interface RakLensDao {
     suspend fun clearScanTelemetry()
 
     // === Phase 1 & 5: On-Device Visual Product Embeddings ===
-    @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 AND embeddingModel = :model ORDER BY updatedAtMillis DESC LIMIT 600")
+    @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 AND embeddingModel = :model ORDER BY updatedAtMillis DESC LIMIT 2500")
     suspend fun getActiveEmbeddingsForModel(model: String): List<VisualProductEmbeddingRow>
 
     @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 ORDER BY updatedAtMillis DESC")

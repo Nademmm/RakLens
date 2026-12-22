@@ -1,37 +1,65 @@
 #!/usr/bin/env python3
 """
-RakLens Legal Open Food Facts Indonesia Data Fetcher (ODbL / CC-BY-SA).
-Uses Python standard library only (zero external pip installs required).
-
-Fetches Indonesian retail food & beverage products with complete nutrition per 100g/100ml
-and front-of-pack product photos for:
-  1. Expanding Firestore /product_catalog (off_indonesia_catalog.json)
-  2. Pre-seeding the MediaPipe MobileNetV3 visual embedding index (off_images/)
+RakLens Scale-Up Legal Open Food Facts Indonesia Harvester (ODbL / CC-BY-SA).
+Targets 800-1,200+ pure Indonesian retail products (strictly GS1 Indonesia `899...` barcodes
+or Indonesia country tags) across 90+ popular Indomaret/Alfamart brands + 35 broad `code:899*` pages,
+plus up to 900 CC-BY-SA front-of-pack product photos for pre-training on-device MobileNetV3 vectors.
 
 Usage:
-  python ml_pipeline/fetch_openfoodfacts_indonesia.py --pages 5 --download-images
+  python -u ml_pipeline/fetch_openfoodfacts_indonesia.py --download-images --max-images 900 --id-pages 35
 """
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 
-OFF_SEARCH_URL = "https://world.openfoodfacts.org/api/v2/search"
-USER_AGENT = "RakLens-MLPipeline/1.0 (https://github.com/Nademmm/RakLens)"
+SEARCHALICIOUS_URL = "https://search.openfoodfacts.org/search"
+USER_AGENT = "RakLens-MLPipeline/2.0 (https://github.com/Nademmm/RakLens)"
 SIZE_REGEX = re.compile(r"(\d+(?:[.,]\d+)?)\s*(ml|l|liter|g|gr|gram|kg)\b", re.IGNORECASE)
 TOKEN_REGEX = re.compile(r"[a-z0-9]{3,}")
 NOISE_TOKENS = {
     "dan", "yang", "rasa", "isi", "netto", "pack", "botol", "kotak", "kaleng",
-    "minuman", "makanan", "snack", "original", "indonesia", "pt", "tbk"
+    "minuman", "makanan", "snack", "indonesia", "pt", "tbk", "produk", "kemasan"
 }
 
+INDONESIAN_RETAIL_QUERIES = [
+    # Dairy, Milk, Yogurt, Nutrition Drinks
+    "ultra milk", "indomilk", "frisian flag", "bear brand", "cimory", "milo", "yakult",
+    "dancow", "hilo", "ovaltine", "anlene", "entrasol", "energen", "quaker", "koko krunch",
+    "greenfields", "diamond milk", "bendera", "sgm", "bebelac", "morinaga", "v-soy", "oatside",
+    # Ready-to-Drink Tea, Coffee, Juice, Water, Isotonic, Soda
+    "teh pucuk", "teh botol sosro", "frestea", "nu green tea", "ichitan", "floridina",
+    "pocari sweat", "hydro coco", "buavita", "good day", "golda coffee", "nescafe",
+    "le minerale", "aqua", "coca cola", "sprite", "fanta", "mizone", "isoplus",
+    "minute maid", "pulpy", "you c1000", "adem sari", "larutan", "teh gelas", "javana",
+    "kapal api", "luwak", "torabika", "indocafe", "kopiko", "sariwangi", "tong tji",
+    # Instant Noodles & Staples
+    "indomie", "mie sedaap", "pop mie", "sarimi", "supermi", "lemonilo", "samyang",
+    "kecap bango", "sambal abc", "indofood", "sarden", "kornet", "kraft", "prochiz",
+    "blue band", "bimoli", "marjan", "sirup abc", "ceres", "morin",
+    # Chips, Snacks, Nuts, Biscuits, Wafers, Chocolate, Bread
+    "chitato", "potabee", "kusuka", "qtela", "taro", "lays", "pringles", "cheetos",
+    "piattos", "happytos", "krisbee", "chiki", "jetz", "tictac", "sukro", "garuda", "dua kelinci",
+    "oreo", "beng beng", "silverqueen", "nabati", "tango", "pocky", "roma", "better",
+    "malkist", "slai olai", "good time", "nextar", "regal", "biskuat", "nissin", "khong guan",
+    "sari roti", "choki choki", "chocolatos", "gery", "fullo", "astor", "kalpa", "superstar",
+    "kitkat", "cadbury", "delfi", "yupi", "mentos", "relaxa", "fitbar", "soyjoy", "richeese",
+    # Cooking Essentials, Condiments, Drinks, Powdered Beverages, Frozen & Sausage
+    "tropicana slim", "nutrisari", "pop ice", "tebs", "nipis madu", "hemaviton", "kratingdaeng",
+    "milku", "real good", "kin yogurt", "heavenly blush", "biokul", "oatbits", "belvita",
+    "hatari", "monde", "so nice", "kanzler", "fiesta", "champ", "sun kara", "sasa", "gulaku",
+    "rose brand", "segitiga biru", "filma", "sania", "tropical", "fortune", "sunco", "saori",
+    "sajiku", "kobe", "royco", "masako", "delmonte", "jawara", "indofood racik", "bumbu bamboe",
+    "milo aktiv", "good day", "kopi kenangan", "tujuh kurma", "collagena", "l-men", "wrp"
+]
 
-def fetch_json(url: str, timeout: int = 25, retries: int = 3) -> dict:
+
+def fetch_json(url: str, timeout: int = 18, retries: int = 2) -> dict:
     last_exc = None
     for attempt in range(retries):
         try:
@@ -41,18 +69,25 @@ def fetch_json(url: str, timeout: int = 25, retries: int = 3) -> dict:
         except Exception as exc:
             last_exc = exc
             if attempt + 1 < retries:
-                time.sleep(2.0 * (attempt + 1))
+                time.sleep(0.8 * (attempt + 1))
     raise last_exc
 
 
-def parse_net_unit(quantity_text: str) -> str:
+def parse_net_content(quantity_text: str):
     m = SIZE_REGEX.search(quantity_text or "")
     if not m:
-        return "g"
+        return None, "g"
+    raw_val = safe_float(m.group(1).replace(",", "."))
     raw_unit = m.group(2).lower()
-    if raw_unit in ("ml", "l", "liter"):
-        return "ml"
-    return "g"
+    if raw_val is None or raw_val <= 0:
+        return None, "g"
+    if raw_unit in ("l", "liter"):
+        return (raw_val * 1000.0 if raw_val < 25.0 else raw_val), "ml"
+    if raw_unit == "ml":
+        return raw_val, "ml"
+    if raw_unit == "kg":
+        return (raw_val * 1000.0 if raw_val < 25.0 else raw_val), "g"
+    return raw_val, "g"
 
 
 def extract_required_tokens(brand: str, name: str) -> list:
@@ -75,12 +110,47 @@ def safe_float(val):
         return None
 
 
+def clean_brand(raw_brands) -> str:
+    if isinstance(raw_brands, list):
+        parts = [str(x).split(":")[-1].strip() for x in raw_brands if str(x).strip()]
+        return parts[0] if parts else ""
+    text = str(raw_brands or "").split(",")[0].strip()
+    if ":" in text:
+        text = text.split(":")[-1].strip()
+    return text
+
+
+def build_front_image_url(prod: dict) -> str:
+    for key in ("image_front_small_url", "image_front_url", "image_small_url", "image_url"):
+        val = str(prod.get(key) or "").strip()
+        if val.startswith("http"):
+            return val
+    return ""
+
+
+def download_one_image(task):
+    barcode, url, dest_path = task
+    if os.path.exists(dest_path) and os.path.getsize(dest_path) > 1024:
+        return barcode, dest_path
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = resp.read()
+        if len(data) < 1024:
+            return barcode, None
+        with open(dest_path, "wb") as f_out:
+            f_out.write(data)
+        return barcode, dest_path
+    except Exception:
+        return barcode, None
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Fetch Open Food Facts Indonesia products legally (ODbL/CC-BY-SA).")
-    parser.add_argument("--pages", type=int, default=3, help="Number of 50-item pages to fetch (default: 3)")
+    parser = argparse.ArgumentParser(description="Scale-up legal Open Food Facts Indonesia harvester (ODbL/CC-BY-SA).")
     parser.add_argument("--output-dir", default="ml_pipeline/output", help="Output directory")
     parser.add_argument("--download-images", action="store_true", help="Download front-of-pack CC-BY-SA images")
-    parser.add_argument("--max-images", type=int, default=120, help="Max front images to download")
+    parser.add_argument("--max-images", type=int, default=900, help="Max front images to download")
+    parser.add_argument("--id-pages", type=int, default=35, help="Pages of 50-item GS1 Indonesia (code:899*) queries")
     args = parser.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)
@@ -88,84 +158,77 @@ def main():
     if args.download_images:
         os.makedirs(img_dir, exist_ok=True)
 
-    fields = ",".join([
-        "code", "product_name", "brands", "quantity", "nutriments",
-        "ingredients_text_id", "ingredients_text", "image_front_small_url", "image_front_url"
-    ])
-
     catalog_entries = []
     seen_barcodes = set()
-    downloaded_images = 0
+    seen_canonical = set()
+    image_tasks = []
 
-    for page in range(1, args.pages + 1):
+    query_plan = [(f"code:899* {q}", 1, 20) for q in INDONESIAN_RETAIL_QUERIES]
+    for p in range(1, args.id_pages + 1):
+        query_plan.append(("code:899*", p, 50))
+
+    for q_idx, (query, page_num, page_size) in enumerate(query_plan, start=1):
         params = urllib.parse.urlencode({
-            "countries_tags_en": "indonesia",
-            "fields": fields,
-            "sort_by": "unique_scans_n",
-            "page_size": 50,
-            "page": page
+            "q": query,
+            "page_size": page_size,
+            "page": page_num
         })
-        url = f"{OFF_SEARCH_URL}?{params}"
-        print(f"[Page {page}/{args.pages}] Fetching Open Food Facts Indonesia...")
+        url = f"{SEARCHALICIOUS_URL}?{params}"
         try:
             payload = fetch_json(url)
         except Exception as exc:
-            print(f"  Skipped page {page} due to network error: {exc}")
-            time.sleep(1.5)
+            print(f"  [{q_idx}/{len(query_plan)}] Skipped '{query}' p{page_num}: {exc}")
             continue
 
-        products = payload.get("products") or []
-        if not products:
-            break
-
+        products = payload.get("hits") or []
+        added_here = 0
         for prod in products:
             barcode = str(prod.get("code") or "").strip()
             name = str(prod.get("product_name") or "").strip()
-            brand = str(prod.get("brands") or "").split(",")[0].strip()
+            brand = clean_brand(prod.get("brands"))
             if not barcode or barcode in seen_barcodes or len(name) < 3:
+                continue
+
+            countries = [str(c).lower() for c in (prod.get("countries") or [])]
+            is_valid_id_barcode = barcode.isdigit() and 12 <= len(barcode) <= 14 and barcode.startswith("899")
+            is_id_country = any("indonesia" in c for c in countries)
+            if not (is_valid_id_barcode or is_id_country):
                 continue
 
             nutr = prod.get("nutriments") or {}
             kcal = safe_float(nutr.get("energy-kcal_100g"))
+            if kcal is None:
+                kcal = safe_float(nutr.get("energy-kcal_value"))
             sugar = safe_float(nutr.get("sugars_100g"))
             protein = safe_float(nutr.get("proteins_100g"))
             if kcal is None or (sugar is None and protein is None):
                 continue
+            if kcal > 950.0 or (sugar is not None and sugar > 100.0) or (protein is not None and protein > 100.0):
+                continue
 
-            seen_barcodes.add(barcode)
             quantity = str(prod.get("quantity") or "").strip()
-            unit = parse_net_unit(quantity)
+            net_val, unit = parse_net_content(quantity if quantity else name)
             req_tokens = extract_required_tokens(brand, name)
             if len(req_tokens) < 2:
                 continue
 
-            canonical = name if brand.lower() in name.lower() or not brand else f"{brand} {name}"
-            doc_id = f"off_{barcode}"
-            image_url = prod.get("image_front_small_url") or prod.get("image_front_url") or ""
-            local_image_path = None
+            canonical = name if (not brand or brand.lower() in name.lower()) else f"{brand} {name}"
+            norm_canon = re.sub(r"[^a-z0-9]", "", canonical.lower())
+            if norm_canon in seen_canonical:
+                continue
 
-            if args.download_images and image_url and downloaded_images < args.max_images:
-                dest_img = os.path.join(img_dir, f"{barcode}.jpg")
-                if not os.path.exists(dest_img):
-                    try:
-                        img_req = urllib.request.Request(image_url, headers={"User-Agent": USER_AGENT})
-                        with urllib.request.urlopen(img_req, timeout=15) as img_resp:
-                            with open(dest_img, "wb") as f_out:
-                                f_out.write(img_resp.read())
-                        downloaded_images += 1
-                        local_image_path = dest_img
-                    except Exception:
-                        pass
-                else:
-                    local_image_path = dest_img
+            seen_barcodes.add(barcode)
+            seen_canonical.add(norm_canon)
+            image_url = build_front_image_url(prod)
 
             sodium_g = safe_float(nutr.get("sodium_100g"))
             entry = {
-                "id": doc_id,
+                "id": f"off_{barcode}",
                 "barcode": barcode,
                 "brand": brand,
                 "canonicalName": canonical[:120],
                 "unit": unit,
+                "defaultNetValue": net_val if net_val is not None else (250.0 if unit == "ml" else 100.0),
                 "requiredTokens": req_tokens,
                 "anyOfTokens": [],
                 "forbiddenTokens": [],
@@ -177,23 +240,38 @@ def main():
                 "carbsPer100": safe_float(nutr.get("carbohydrates_100g")),
                 "sodiumMgPer100": round(sodium_g * 1000.0, 1) if sodium_g is not None else None,
                 "fiberPer100": safe_float(nutr.get("fiber_100g")),
-                "ingredientsText": (prod.get("ingredients_text_id") or prod.get("ingredients_text") or "").strip()[:800] or None,
+                "ingredientsText": (prod.get("ingredients_text_id") or prod.get("ingredients_text") or "").strip()[:450] or None,
                 "imageUrl": image_url or None,
-                "localImagePath": local_image_path,
-                "sourceNote": "Open Food Facts (ODbL / CC-BY-SA, world.openfoodfacts.org)"
+                "localImagePath": None,
+                "sourceNote": "Open Food Facts Indonesia (ODbL / CC-BY-SA, world.openfoodfacts.org)"
             }
             catalog_entries.append(entry)
+            added_here += 1
 
-        # Polite rate-limit for Open Food Facts public API
-        time.sleep(1.0)
+            if args.download_images and image_url and len(image_tasks) < args.max_images:
+                dest_img = os.path.join(img_dir, f"{barcode}.jpg")
+                image_tasks.append((barcode, image_url, dest_img))
+
+        if q_idx % 10 == 0 or added_here >= 5 or q_idx == len(query_plan):
+            print(f"  [{q_idx}/{len(query_plan)}] '{query}' p{page_num} -> +{added_here} SKUs (total={len(catalog_entries)}, img_queue={len(image_tasks)})")
+        time.sleep(0.10)
+
+    if args.download_images and image_tasks:
+        print(f"Downloading {len(image_tasks)} CC-BY-SA front-of-pack images (10 polite workers)...")
+        by_barcode = {e["barcode"]: e for e in catalog_entries}
+        downloaded = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+            for barcode, saved_path in pool.map(download_one_image, image_tasks):
+                if saved_path:
+                    by_barcode[barcode]["localImagePath"] = saved_path
+                    downloaded += 1
+        print(f"Downloaded {downloaded}/{len(image_tasks)} front-of-pack images.")
 
     out_path = os.path.join(args.output_dir, "off_indonesia_catalog.json")
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog_entries, f, ensure_ascii=False, indent=2)
 
-    print(f"Done! Saved {len(catalog_entries)} verified Indonesian products to {out_path}")
-    if args.download_images:
-        print(f"Downloaded {downloaded_images} front-of-pack images to {img_dir}")
+    print(f"Done! Saved {len(catalog_entries)} verified pure-Indonesian products to {out_path}")
 
 
 if __name__ == "__main__":

@@ -43,6 +43,7 @@ import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.PriceHistoryRow
 import com.example.domain.ShelfMathEngine
 import com.example.model.RawShelfProduct
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularSmallStyle
 import java.text.SimpleDateFormat
@@ -94,6 +95,7 @@ fun PriceHistorySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RakLensRadii.SheetTop,
         containerColor = colors.surfaceCard
     ) {
         Column(
@@ -119,7 +121,7 @@ fun PriceHistorySheet(
 
             if (grouped.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RakLensRadii.Card,
                     color = colors.surfaceMuted,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -151,7 +153,7 @@ fun PriceHistorySheet(
                     val latest = entries.first()
                     val lowest = entries.minBy { it.priceIdr }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RakLensRadii.Card,
                         color = colors.surfaceSubtle,
                         border = BorderStroke(1.dp, colors.borderHairline),
                         modifier = Modifier.fillMaxWidth()
@@ -230,6 +232,8 @@ fun SaveWithStoreDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RakLensRadii.Card,
+        containerColor = colors.surfaceCard,
         modifier = Modifier.testTag("save_store_dialog"),
         title = { Text("Simpan Riwayat & Catat Toko", color = colors.inkPrimary) },
         text = {
@@ -247,6 +251,7 @@ fun SaveWithStoreDialog(
                         FilterChip(
                             selected = storeText.equals(store, ignoreCase = true),
                             onClick = { storeText = store },
+                            shape = RakLensRadii.Pill,
                             label = { Text(store) }
                         )
                     }
@@ -259,6 +264,7 @@ fun SaveWithStoreDialog(
                         FilterChip(
                             selected = storeText.equals(store, ignoreCase = true),
                             onClick = { storeText = store },
+                            shape = RakLensRadii.Pill,
                             label = { Text(store) }
                         )
                     }
@@ -268,6 +274,7 @@ fun SaveWithStoreDialog(
                     onValueChange = { storeText = it.take(40) },
                     label = { Text("Nama toko (opsional)") },
                     singleLine = true,
+                    shape = RakLensRadii.Input,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

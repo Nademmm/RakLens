@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,6 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.NetUnit
 import com.example.ui.BarcodeDraft
+import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
 private fun formatInitialNet(value: Double?): String = when {
@@ -47,6 +49,8 @@ fun BarcodeInputDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RakLensRadii.Card,
+        containerColor = colors.surfaceCard,
         modifier = Modifier.testTag("barcode_input_dialog"),
         title = { Text(text = draft.name, style = MaterialTheme.typography.titleMedium, color = colors.inkPrimary) },
         text = {
@@ -61,6 +65,7 @@ fun BarcodeInputDialog(
                     onValueChange = { priceText = it.filter(Char::isDigit).take(9) },
                     label = { Text("Harga di rak (Rp)") },
                     singleLine = true,
+                    shape = RakLensRadii.Input,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("barcode_price_input")
                 )
@@ -69,6 +74,7 @@ fun BarcodeInputDialog(
                     onValueChange = { netText = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(8) },
                     label = { Text("Isi bersih") },
                     singleLine = true,
+                    shape = RakLensRadii.Input,
                     suffix = if (draft.allowedUnits.size == 1) {
                         { Text(draft.allowedUnits.first().symbol) }
                     } else null,
@@ -81,6 +87,7 @@ fun BarcodeInputDialog(
                             FilterChip(
                                 selected = unit == option,
                                 onClick = { unit = option },
+                                shape = RakLensRadii.Pill,
                                 label = { Text(option.symbol) },
                                 modifier = Modifier.testTag("barcode_unit_${option.symbol}")
                             )
@@ -118,28 +125,34 @@ fun BarcodeInputDialog(
 
 @Composable
 fun BarcodeLookingDialog(code: String, onDismiss: () -> Unit) {
+    val colors = RakLensThemeTokens.colors
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RakLensRadii.Card,
+        containerColor = colors.surfaceCard,
         modifier = Modifier.testTag("barcode_looking_dialog"),
-        title = { Text("Mencari produk...") },
+        title = { Text("Mencari produk...", color = colors.inkPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularProgressIndicator()
-                Text("Barcode $code", style = MaterialTheme.typography.bodySmall)
+                CircularProgressIndicator(color = colors.brandGreen)
+                Text("Barcode $code", style = MaterialTheme.typography.bodySmall, color = colors.inkSecondary)
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = colors.inkSecondary) } }
     )
 }
 
 @Composable
 fun BarcodeMessageDialog(title: String, body: String, onDismiss: () -> Unit) {
+    val colors = RakLensThemeTokens.colors
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RakLensRadii.Card,
+        containerColor = colors.surfaceCard,
         modifier = Modifier.testTag("barcode_message_dialog"),
-        title = { Text(title) },
-        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Mengerti") } }
+        title = { Text(title, color = colors.inkPrimary) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Mengerti", color = colors.emeraldText) } }
     )
 }
