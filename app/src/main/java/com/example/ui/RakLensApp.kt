@@ -136,7 +136,6 @@ import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.ProductDetailSheet
 import com.example.ui.components.ProductFilterBar
 import com.example.ui.components.RankedProductCard
-import com.example.ui.components.SaveWithStoreDialog
 import com.example.ui.components.ScanErrorView
 import com.example.ui.components.ShelfProductSearchBar
 import com.example.ui.components.SpatialShelfViewer
@@ -158,6 +157,10 @@ import java.io.File
 
 // Set true when ready to require Google Sign-In before entering the app.
 private const val REQUIRE_LOGIN_GATE = false
+
+private fun logFlow(event: String) {
+    runCatching { Log.i("RakLensFlow", event) }
+}
 
 private enum class RakLensTab(val label: String) {
     SCAN("Scan Rak"),
@@ -300,8 +303,6 @@ private fun RakLensMainShell(
     val offlineQueue by cloudViewModel.offlineQueue.collectAsStateWithLifecycle()
     val todaySugarLogs by cloudViewModel.todaySugarLogs.collectAsStateWithLifecycle()
     val priceHistory by cloudViewModel.priceHistory.collectAsStateWithLifecycle()
-    val isSavingScan by cloudViewModel.isSavingScan.collectAsStateWithLifecycle()
-    val savedSignatures by cloudViewModel.savedSignatures.collectAsStateWithLifecycle()
     val actionMessage by cloudViewModel.actionMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -339,8 +340,26 @@ private fun RakLensMainShell(
             allowOptInUpload = shareVisualEmbeddingsOptIn && user != null
         )
     }
-    var pendingSaveAnalysis by remember { mutableStateOf<ShelfAnalysisResult?>(null) }
     var shortcutHandled by rememberSaveable { mutableStateOf(false) }
+
+    // Automatically record every completed scan directly into Riwayat without manual Save button
+    val autoSaveSuccess = uiState.screenState as? ScanScreenState.Success
+    LaunchedEffect(autoSaveSuccess?.scanSessionId) {
+        val currentSuccess = autoSaveSuccess ?: return@LaunchedEffect
+        val total = currentSuccess.analysis.rankedProducts.size
+        val topName = currentSuccess.analysis.winner?.product?.name ?: "-"
+        logFlow("SCAN_SUCCESS session=${currentSuccess.scanSessionId.take(8)} items=$total winner=\"$topName\" goal=${currentSuccess.analysis.goal.name}")
+        cloudViewModel.autoSaveScanHistory(
+            scanSessionId = currentSuccess.scanSessionId,
+            analysis = currentSuccess.analysis
+        )
+    }
+
+    val errorScreenState = uiState.screenState as? ScanScreenState.Error
+    LaunchedEffect(errorScreenState?.message) {
+        val err = errorScreenState ?: return@LaunchedEffect
+        logFlow("SCAN_ERROR empty=${err.isEmptyDetection} msg=\"${err.message.take(90)}\"")
+    }
 
     fun shareAnalysisVerdict(bitmap: Bitmap?, analysis: ShelfAnalysisResult) {
         val summaryText = ShelfMathEngine.buildShareSummaryText(analysis)
@@ -400,11 +419,13 @@ private fun RakLensMainShell(
         pendingNutritionProductId = null
         permissionWarning = null
         if (targetNutritionProductId != null) {
+            logFlow("SCAN_NUTRITION_LABEL_START productId=$targetNutritionProductId")
             scannerViewModel.scanNutritionLabelUri(
                 context = context,
                 productId = targetNutritionProductId,
                 uri = capturedUri
             ) { verifiedProduct ->
+                logFlow("SCAN_NUTRITION_LABEL_VERIFIED product=\"${verifiedProduct.name}\"")
                 scope.launch {
                     if (user != null) {
                         cloudRepository.saveNutritionSubmission(verifiedProduct)
@@ -413,6 +434,7 @@ private fun RakLensMainShell(
                 }
             }
         } else {
+            logFlow("SCAN_SHELF_IMAGE_START source=camera_or_gallery")
             selectedTab = RakLensTab.SCAN
             scannerViewModel.analyzeImageUri(context, capturedUri)
         }
@@ -556,6 +578,7 @@ private fun RakLensMainShell(
     }
 
     fun handleOpenCamera() {
+        logFlow("ACTION_OPEN_CAMERA")
         pendingNutritionProductId = null
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
@@ -569,6 +592,7 @@ private fun RakLensMainShell(
     }
 
     fun handleUploadPhoto() {
+        logFlow("ACTION_OPEN_GALLERY")
         pendingNutritionProductId = null
         photoPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -576,6 +600,7 @@ private fun RakLensMainShell(
     }
 
     fun handleScanBarcode() {
+        logFlow("ACTION_OPEN_BARCODE_SCANNER")
         permissionWarning = null
         val options = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(
@@ -606,6 +631,20 @@ private fun RakLensMainShell(
                     )
                 }
             }
+    }
+
+    fun sharePlainText(text: String, chooserTitle: String) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        }.onFailure {
+            scope.launch {
+                snackbarHostState.showSnackbar("Tidak ada aplikasi untuk membagikan teks.")
+            }
+        }
     }
 
     fun handleScanNutritionCamera(productId: String) {
@@ -656,26 +695,57 @@ private fun RakLensMainShell(
         topBar = {
             TopControlBar(
                 selectedGoal = uiState.selectedGoal,
-                onSelectGoal = scannerViewModel::selectGoal,
+                onSelectGoal = { goal ->
+                    logFlow("GOAL_SELECT goal=${goal.name}")
+                    scannerViewModel.selectGoal(goal)
+                },
                 showGoalBar = selectedTab == RakLensTab.SCAN && uiState.screenState is ScanScreenState.Success,
                 showRescanButton = selectedTab == RakLensTab.SCAN && uiState.screenState !is ScanScreenState.Idle,
-                onRescanClick = scannerViewModel::resetToCapture,
+                onRescanClick = {
+                    logFlow("ACTION_RESCAN")
+                    scannerViewModel.resetToCapture()
+                },
                 onQuickBarcodeClick = if (selectedTab == RakLensTab.SCAN && uiState.screenState is ScanScreenState.Idle) ::handleScanBarcode else null,
                 isSignedIn = user != null,
                 userDisplayName = user?.displayName,
                 userEmail = user?.email,
                 darkTheme = darkTheme,
-                onToggleDarkTheme = onToggleDarkTheme,
-                onSignInClick = onRequestSignIn,
+                onToggleDarkTheme = { enabled ->
+                    logFlow("THEME_TOGGLE dark=$enabled")
+                    onToggleDarkTheme(enabled)
+                },
+                onSignInClick = {
+                    logFlow("AUTH_SIGN_IN_CLICK")
+                    onRequestSignIn()
+                },
                 onSignOutClick = {
+                    logFlow("AUTH_SIGN_OUT")
                     signOut(credentialManager = credentialManager, scope = scope)
                 },
-                onOpenDietPreferences = { showDietPrefsSheet = true },
-                onOpenSugarDiary = { showSugarDiarySheet = true },
-                onOpenPriceHistory = { showPriceHistorySheet = true },
-                onOpenMlDiagnostics = { showMlDiagnosticsSheet = true },
-                onOpenPrivacyPolicy = { showPrivacyPolicyDialog = true },
-                onOpenDeleteAccountOrData = { showDeleteAccountDialog = true }
+                onOpenDietPreferences = {
+                    logFlow("OPEN_DIET_PREFERENCES")
+                    showDietPrefsSheet = true
+                },
+                onOpenSugarDiary = {
+                    logFlow("OPEN_SUGAR_DIARY")
+                    showSugarDiarySheet = true
+                },
+                onOpenPriceHistory = {
+                    logFlow("OPEN_PRICE_HISTORY")
+                    showPriceHistorySheet = true
+                },
+                onOpenMlDiagnostics = {
+                    logFlow("OPEN_ML_DIAGNOSTICS")
+                    showMlDiagnosticsSheet = true
+                },
+                onOpenPrivacyPolicy = {
+                    logFlow("OPEN_PRIVACY_POLICY")
+                    showPrivacyPolicyDialog = true
+                },
+                onOpenDeleteAccountOrData = {
+                    logFlow("OPEN_DELETE_DATA_DIALOG")
+                    showDeleteAccountDialog = true
+                }
             )
         },
         bottomBar = {
@@ -701,6 +771,7 @@ private fun RakLensMainShell(
                         onClick = {
                             if (selectedTab != RakLensTab.SCAN) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                logFlow("TAB_SELECT tab=SCAN")
                                 selectedTab = RakLensTab.SCAN
                             }
                         },
@@ -725,6 +796,7 @@ private fun RakLensMainShell(
                         onClick = {
                             if (selectedTab != RakLensTab.HISTORY) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                logFlow("TAB_SELECT tab=HISTORY")
                                 selectedTab = RakLensTab.HISTORY
                             }
                         },
@@ -749,6 +821,7 @@ private fun RakLensMainShell(
                         onClick = {
                             if (selectedTab != RakLensTab.FAVORITES) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                logFlow("TAB_SELECT tab=FAVORITES")
                                 selectedTab = RakLensTab.FAVORITES
                             }
                         },
@@ -810,7 +883,26 @@ private fun RakLensMainShell(
                         onDeleteHistory = cloudViewModel::deleteHistory,
                         onRetry = cloudViewModel::retryHistory,
                         onGoToScan = { selectedTab = RakLensTab.SCAN },
-                        onOpenPriceHistory = { showPriceHistorySheet = true }
+                        onOpenPriceHistory = { showPriceHistorySheet = true },
+                        dietPreferences = dietPreferences,
+                        favoriteNames = favoriteNames,
+                        onToggleFavorite = cloudViewModel::toggleFavoriteProduct,
+                        onUpdateHistory = cloudViewModel::updateScanHistoryEntry,
+                        onLogConsumed = { p ->
+                            cloudViewModel.logConsumedItem(
+                                productName = p.name,
+                                sugarG = p.sugarGPerPack,
+                                proteinG = p.proteinGPerPack,
+                                caloriesKcal = p.caloriesKcalPerPack
+                            )
+                        },
+                        onShareAnalysis = { analysis ->
+                            sharePlainText(
+                                text = ShelfMathEngine.buildShareSummaryText(analysis),
+                                chooserTitle = "Bagikan Hasil Riwayat RakLens"
+                            )
+                        },
+                        onLogEvent = ::logFlow
                     )
                 }
 
@@ -826,7 +918,24 @@ private fun RakLensMainShell(
                         onGoToScan = { selectedTab = RakLensTab.SCAN },
                         budgetIdr = shoppingBudgetIdr,
                         onUpdateBudget = onUpdateShoppingBudget,
-                        onUpdateQuantity = cloudViewModel::updateFavoriteQuantity
+                        onUpdateQuantity = cloudViewModel::updateFavoriteQuantity,
+                        dietPreferences = dietPreferences,
+                        onUpdateFavorite = cloudViewModel::updateFavoriteItem,
+                        onLogConsumed = { p ->
+                            cloudViewModel.logConsumedItem(
+                                productName = p.name,
+                                sugarG = p.sugarGPerPack,
+                                proteinG = p.proteinGPerPack,
+                                caloriesKcal = p.caloriesKcalPerPack
+                            )
+                        },
+                        onShareFavorites = { text ->
+                            sharePlainText(
+                                text = text,
+                                chooserTitle = "Bagikan Daftar Belanja RakLens"
+                            )
+                        },
+                        onLogEvent = ::logFlow
                     )
                 }
 
@@ -871,6 +980,7 @@ private fun RakLensMainShell(
                                     },
                                     onRemoveOfflineItem = cloudViewModel::removeOfflineQueueItem,
                                     onSelectSample = { resId ->
+                                        logFlow("SCAN_SAMPLE_START drawable=$resId")
                                         permissionWarning = null
                                         scannerViewModel.analyzeSampleDrawable(context, resId)
                                     },
@@ -943,7 +1053,6 @@ private fun RakLensMainShell(
                                     searchQuery = uiState.shelfSearchQuery
                                 )
                             }
-                            val isSavedHistory = cloudViewModel.buildScanSignature(analysis) in savedSignatures
 
                             if (isExpandedLayout) {
                                 Row(
@@ -992,13 +1101,14 @@ private fun RakLensMainShell(
                                             }
                                         )
 
+                                        val winnerFavName = analysis.winner?.product?.name?.trim()?.lowercase()
+                                        val isWinnerFav = winnerFavName != null && winnerFavName in favoriteNames
                                         HeroVerdictCard(
                                             analysis = analysis,
                                             dietPreferences = dietPreferences,
-                                            isSavingHistory = isSavingScan,
-                                            isSavedHistory = isSavedHistory,
-                                            onSaveHistoryClick = {
-                                                pendingSaveAnalysis = analysis
+                                            isWinnerFavorite = isWinnerFav,
+                                            onToggleWinnerFavorite = {
+                                                analysis.winner?.let(cloudViewModel::toggleFavoriteProduct)
                                             },
                                             onShareClick = { shareAnalysisVerdict(screen.bitmap, analysis) }
                                         )
@@ -1131,15 +1241,22 @@ private fun RakLensMainShell(
                                     }
 
                                     item(key = "hero_verdict") {
+                                        val winnerFavName = analysis.winner?.product?.name?.trim()?.lowercase()
+                                        val isWinnerFav = winnerFavName != null && winnerFavName in favoriteNames
                                         HeroVerdictCard(
                                             analysis = analysis,
                                             dietPreferences = dietPreferences,
-                                            isSavingHistory = isSavingScan,
-                                            isSavedHistory = isSavedHistory,
-                                            onSaveHistoryClick = {
-                                                pendingSaveAnalysis = analysis
+                                            isWinnerFavorite = isWinnerFav,
+                                            onToggleWinnerFavorite = {
+                                                analysis.winner?.let { win ->
+                                                    logFlow("FAVORITE_TOGGLE source=hero product=\"${win.product.name}\"")
+                                                    cloudViewModel.toggleFavoriteProduct(win)
+                                                }
                                             },
-                                            onShareClick = { shareAnalysisVerdict(screen.bitmap, analysis) },
+                                            onShareClick = {
+                                                logFlow("SHARE_VERDICT")
+                                                shareAnalysisVerdict(screen.bitmap, analysis)
+                                            },
                                             modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
@@ -1190,19 +1307,28 @@ private fun RakLensMainShell(
                                                 onClick = {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     if (uiState.isCompareMode) {
+                                                        logFlow("COMPARE_PICK product=\"${item.product.name}\"")
                                                         scannerViewModel.toggleCompareProduct(item.product.id)
                                                     } else {
+                                                        logFlow("PRODUCT_DETAIL_OPEN product=\"${item.product.name}\"")
                                                         scannerViewModel.selectProduct(item.product.id)
                                                         scannerViewModel.openProductDetail(item.product.id)
                                                     }
                                                 },
-                                                onEditClick = scannerViewModel::openEditor,
+                                                onEditClick = { product ->
+                                                    logFlow("PRODUCT_EDIT_OPEN product=\"${product.name}\"")
+                                                    scannerViewModel.openEditor(product)
+                                                },
                                                 onDetailClick = { product ->
+                                                    logFlow("PRODUCT_DETAIL_OPEN product=\"${product.name}\"")
                                                     scannerViewModel.openProductDetail(product.id)
                                                 },
                                                 avoidedAllergens = dietPreferences.avoidedAllergens,
                                                 isFavorite = isFav,
-                                                onToggleFavorite = cloudViewModel::toggleFavoriteProduct,
+                                                onToggleFavorite = { favItem ->
+                                                    logFlow("FAVORITE_TOGGLE product=\"${favItem.product.name}\"")
+                                                    cloudViewModel.toggleFavoriteProduct(favItem)
+                                                },
                                                 isCompareMode = uiState.isCompareMode,
                                                 isSelectedForCompare = item.product.id in uiState.compareProductIds,
                                                 priceTrendNote = trendNote,
@@ -1429,17 +1555,6 @@ private fun RakLensMainShell(
                         isDeletingAccount = false
                     }
                 }
-            }
-        )
-    }
-
-    val saveTarget = pendingSaveAnalysis
-    if (saveTarget != null) {
-        SaveWithStoreDialog(
-            onDismiss = { pendingSaveAnalysis = null },
-            onConfirm = { storeName ->
-                pendingSaveAnalysis = null
-                cloudViewModel.saveCurrentScan(saveTarget, storeName)
             }
         )
     }

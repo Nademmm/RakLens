@@ -1,6 +1,8 @@
 package com.example.data.local
 
+import com.example.domain.ShelfMathEngine
 import com.example.model.FavoriteProductEntity
+import com.example.model.NetUnit
 import com.example.model.ProductCategory
 import com.example.model.RankedProduct
 import com.example.model.ScanHistoryEntity
@@ -69,6 +71,44 @@ class LocalRakLensRepository(
 
     suspend fun deleteScanHistory(scanId: String) = dao.deleteScanHistory(scanId)
 
+    suspend fun updateScanHistory(
+        existing: ScanHistoryEntity,
+        updatedAnalysis: ShelfAnalysisResult
+    ) {
+        val winner = updatedAnalysis.winner
+        val summaryItems = updatedAnalysis.rankedProducts.take(20).map { r ->
+            ScanHistoryItem(
+                name = r.product.name,
+                priceIdr = r.product.priceIdr,
+                netContentValue = r.product.netContentValue,
+                netContentUnit = r.product.netContentUnit.symbol,
+                pricePer100Unit = r.pricePer100Unit,
+                sugarGPerPack = r.product.sugarGPerPack,
+                proteinGPerPack = r.product.proteinGPerPack,
+                caloriesKcalPerPack = r.product.caloriesKcalPerPack,
+                shortInsight = r.product.shortInsight,
+                category = r.product.category.name
+            )
+        }
+        val preservedMillis = existing.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        val row = LocalScanHistoryRow(
+            id = existing.id,
+            goalName = updatedAnalysis.goal.name,
+            shelfSummary = updatedAnalysis.aiShelfSummary.ifBlank { existing.shelfSummary },
+            winnerName = winner?.product?.name.orEmpty(),
+            winnerPricePer100 = winner?.pricePer100Unit ?: 0.0,
+            winnerUnit = winner?.product?.netContentUnit?.symbol ?: existing.winnerUnit,
+            heroSavingsBadge = updatedAnalysis.heroSavingsBadge,
+            itemCount = updatedAnalysis.rankedProducts.size,
+            fakePromoCount = updatedAnalysis.fakePromoCount,
+            highSugarCount = updatedAnalysis.highSugarCount,
+            summaryItemsJson = encodeSummaryItems(summaryItems),
+            storeName = existing.storeName,
+            createdAtMillis = preservedMillis
+        )
+        dao.insertScanHistory(row)
+    }
+
     suspend fun getRawScanHistoryOnce(): List<LocalScanHistoryRow> = dao.getScanHistoryOnce()
 
     suspend fun clearAllScanHistory() = dao.clearAllScanHistory()
@@ -110,6 +150,33 @@ class LocalRakLensRepository(
 
     suspend fun updateFavoriteQuantity(favoriteId: String, quantity: Int) =
         dao.setFavoriteQuantity(favoriteId, quantity.coerceIn(1, 99))
+
+    suspend fun updateFavorite(
+        favoriteId: String,
+        productName: String,
+        priceIdr: Double,
+        netContentValue: Double,
+        netContentUnit: NetUnit,
+        category: ProductCategory,
+        note: String,
+        quantity: Int
+    ) {
+        val safePrice = priceIdr.coerceAtLeast(100.0)
+        val safeNet = netContentValue.coerceAtLeast(1.0)
+        val unitPrice = ShelfMathEngine.computeNormalizedUnitPrice(safePrice, safeNet, netContentUnit)
+        dao.updateFavoriteDetails(
+            favoriteId = favoriteId,
+            productName = productName.trim().ifBlank { "Produk" }.take(140),
+            priceIdr = safePrice,
+            netContentValue = safeNet,
+            netContentUnit = netContentUnit.symbol,
+            pricePer100Unit = unitPrice,
+            priceEstimated = false,
+            category = category.name,
+            note = note.trim().take(240),
+            quantity = quantity.coerceIn(1, 99)
+        )
+    }
 
     suspend fun deleteFavorite(favoriteId: String) = dao.deleteFavorite(favoriteId)
 

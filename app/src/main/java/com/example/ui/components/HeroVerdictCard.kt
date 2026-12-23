@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdded
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ExpandLess
@@ -63,6 +65,8 @@ fun HeroVerdictCard(
     isSavingHistory: Boolean = false,
     isSavedHistory: Boolean = false,
     onSaveHistoryClick: (() -> Unit)? = null,
+    isWinnerFavorite: Boolean = false,
+    onToggleWinnerFavorite: (() -> Unit)? = null,
     onShareClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -359,13 +363,39 @@ fun HeroVerdictCard(
                     }
                 }
 
-                // Action Row: Full-pill Gojek Green Save + Crisp Share Pill
-                if (onSaveHistoryClick != null || onShareClick != null) {
+                // Action Row: Save Winner to Favorites + Share Pill (history auto-saves)
+                val showPrimarySave = onToggleWinnerFavorite != null || onSaveHistoryClick != null
+                if (showPrimarySave || onShareClick != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (onSaveHistoryClick != null) {
+                        if (onToggleWinnerFavorite != null) {
+                            Button(
+                                onClick = onToggleWinnerFavorite,
+                                shape = RakLensRadii.Pill,
+                                contentPadding = PaddingValues(horizontal = 18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isWinnerFavorite) colors.emeraldBg else colors.ctaContainer,
+                                    contentColor = if (isWinnerFavorite) colors.emeraldText else Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("hero_favorite_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isWinnerFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text(
+                                    text = if (isWinnerFavorite) "Di Favorit" else "Simpan ke Favorit",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        } else if (onSaveHistoryClick != null) {
                             Button(
                                 onClick = onSaveHistoryClick,
                                 enabled = !isSavingHistory && !isSavedHistory,

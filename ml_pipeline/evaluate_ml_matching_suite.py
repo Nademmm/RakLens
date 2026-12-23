@@ -86,8 +86,10 @@ def main():
     margins = []
     accepted_072 = 0
     correct_072 = 0
-    accepted_pure_082 = 0
-    correct_pure_082 = 0
+    accepted_pure_v4 = 0
+    correct_pure_v4 = 0
+    accepted_tta_v4 = 0
+    correct_tta_v4 = 0
 
     t0 = time.perf_counter()
     with vision.ImageEmbedder.create_from_options(options) as embedder:
@@ -121,10 +123,35 @@ def main():
                 accepted_072 += 1
                 if is_top1:
                     correct_072 += 1
-            if best_sim >= 0.82 and margin >= 0.06:
-                accepted_pure_082 += 1
+            pure_hit = (best_sim >= 0.78 and margin >= 0.10) or (best_sim >= 0.74 and margin >= 0.14)
+            if pure_hit:
+                accepted_pure_v4 += 1
                 if is_top1:
-                    correct_pure_082 += 1
+                    correct_pure_v4 += 1
+                accepted_tta_v4 += 1
+                if is_top1:
+                    correct_tta_v4 += 1
+            else:
+                # Simulate Android 2-View Center-Crop TTA rescue
+                qw, qh = q_img.size
+                qdx, qdy = max(1, int(qw * 0.09)), max(1, int(qh * 0.09))
+                if qw - 2 * qdx >= 24 and qh - 2 * qdy >= 24:
+                    inner_img = q_img.crop((qdx, qdy, qw - qdx, qh - qdy))
+                    mp_in = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.asarray(inner_img, dtype=np.uint8))
+                    res_in = embedder.embed(mp_in)
+                    if res_in.embeddings:
+                        in_vec = l2_norm(np.asarray(res_in.embeddings[0].embedding, dtype=np.float32))
+                        tta_vec = l2_norm((q_vec + in_vec) * 0.5)
+                        tta_sims = gallery @ tta_vec
+                        tta_order = np.argsort(-tta_sims)
+                        t_best = int(tta_order[0])
+                        t_sec = int(tta_order[1]) if len(tta_order) > 1 else t_best
+                        t_sim = float(tta_sims[t_best])
+                        t_margin = t_sim - float(tta_sims[t_sec])
+                        if (t_sim >= 0.78 and t_margin >= 0.10) or (t_sim >= 0.74 and t_margin >= 0.14):
+                            accepted_tta_v4 += 1
+                            if t_best == idx:
+                                correct_tta_v4 += 1
 
     elapsed = time.perf_counter() - t0
     tested = len(true_sims)
@@ -136,8 +163,10 @@ def main():
     print(f"Mean Lowe's Margin:     {np.mean(margins):.4f} (median={np.median(margins):.4f})")
     if accepted_072 > 0:
         print(f"Gate (sim>=0.72, m>=0.035): Recall={100.0 * correct_072 / tested:.1f}%, Precision={100.0 * correct_072 / accepted_072:.2f}% ({correct_072}/{accepted_072})")
-    if accepted_pure_082 > 0:
-        print(f"Pure-Visual Gate (0.82/0.06): Recall={100.0 * correct_pure_082 / tested:.1f}%, Precision={100.0 * correct_pure_082 / accepted_pure_082:.2f}% ({correct_pure_082}/{accepted_pure_082})")
+    if accepted_pure_v4 > 0:
+        print(f"Pure-Visual v4 Gate (0.78/0.10 or 0.74/0.14): Recall={100.0 * correct_pure_v4 / tested:.1f}%, Precision={100.0 * correct_pure_v4 / accepted_pure_v4:.2f}% ({correct_pure_v4}/{accepted_pure_v4})")
+    if accepted_tta_v4 > 0:
+        print(f"Pure-Visual v4 + 2-View TTA Rescue:           Recall={100.0 * correct_tta_v4 / tested:.1f}%, Precision={100.0 * correct_tta_v4 / accepted_tta_v4:.2f}% ({correct_tta_v4}/{accepted_tta_v4})")
 
 
 if __name__ == "__main__":

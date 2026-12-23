@@ -1023,4 +1023,69 @@ class OnDeviceMlFirstPipelineTest {
         assertEquals("1000ml hallucination must auto-align to crisp OCR 250ml", 250.0, autoFixed.netContentValue, 0.01)
         assertEquals("Recalibrated BPOM sugar for 250ml Ultra Milk Full Cream must be 12g", 12.0, autoFixed.sugarGPerPack, 0.2)
     }
+
+    @Test
+    fun pureVisualHighMarginGate_matchesDespiteGenericOcrNoise_andStillBlocksConflictingFlavor() {
+        val embedder = OnDeviceVisualEmbedder(context = null)
+        val detector = OnDeviceShelfDetector(context = null)
+        val recognizer = OnDeviceHybridShelfRecognizer(embedder = embedder, detector = detector)
+
+        val vecTarget = FloatArray(16) { if (it == 0) 1f else 0f }
+        val vecOther = FloatArray(16) { if (it == 1) 1f else 0f }
+        // Query has cosine ~0.85 with target and ~0.52 with other (margin ~0.33)
+        val queryVec = FloatArray(16) {
+            when (it) {
+                0 -> 0.85f
+                1 -> 0.52f
+                else -> 0f
+            }
+        }
+        val rowTarget = VisualProductEmbeddingRow(
+            id = "seed_1", productKey = "pocari_sweat_500_ml", brand = "Pocari Sweat",
+            canonicalName = "Pocari Sweat 500ml", netContentValue = 500.0, netContentUnit = "ml",
+            category = "FOOD_BEVERAGE", sugarGPerPack = 30.0, proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 120.0, isNutritionVerified = true, nutritionSource = "OPEN_FOOD_FACTS",
+            embeddingModel = OnDeviceVisualEmbedder.MODEL_MOBILENET_V3_SMALL,
+            embeddingBytes = ByteArray(64), updatedAtMillis = 1L
+        )
+        val rowOther = VisualProductEmbeddingRow(
+            id = "seed_2", productKey = "teh_pucuk_350_ml", brand = "Teh Pucuk",
+            canonicalName = "Teh Pucuk Harum 350ml", netContentValue = 350.0, netContentUnit = "ml",
+            category = "FOOD_BEVERAGE", sugarGPerPack = 24.0, proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 100.0, isNutritionVerified = true, nutritionSource = "OPEN_FOOD_FACTS",
+            embeddingModel = OnDeviceVisualEmbedder.MODEL_MOBILENET_V3_SMALL,
+            embeddingBytes = ByteArray(64), updatedAtMillis = 1L
+        )
+        val index = listOf(rowTarget to vecTarget, rowOther to vecOther)
+        val box = BoundingBox(100, 100, 500, 350)
+
+        // Generic packaging noise ("netto halal baru") must NOT block high-margin pure visual match!
+        val noisyOcr = ShelfOcrHints(
+            productHints = listOf(OcrTextHint("NETTO HALAL BARU", BoundingBox(180, 140, 260, 300), isPriceOrPromo = false))
+        )
+        val matched = recognizer.findVerifiedLocalMatch(
+            queryVec = queryVec,
+            box2d = box,
+            ocrHints = noisyOcr,
+            decodedIndex = index,
+            brandSiblingCounts = mapOf("pocari sweat" to 1, "teh pucuk" to 1),
+            relaxedOfflineMode = false
+        )
+        assertNotNull("High-margin visual match must succeed even when OCR reads non-brand packaging noise", matched)
+        assertEquals("pocari_sweat_500_ml", matched!!.first.productKey)
+
+        // Explicit conflicting flavor ("stroberi") must STILL be strictly rejected!
+        val conflictingFlavorOcr = ShelfOcrHints(
+            productHints = listOf(OcrTextHint("STROBERI BARU", BoundingBox(180, 140, 260, 300), isPriceOrPromo = false))
+        )
+        val blocked = recognizer.findVerifiedLocalMatch(
+            queryVec = queryVec,
+            box2d = box,
+            ocrHints = conflictingFlavorOcr,
+            decodedIndex = index,
+            brandSiblingCounts = mapOf("pocari sweat" to 1, "teh pucuk" to 1),
+            relaxedOfflineMode = false
+        )
+        assertNull("Conflicting flavor token in OCR must still reject pure visual match", blocked)
+    }
 }

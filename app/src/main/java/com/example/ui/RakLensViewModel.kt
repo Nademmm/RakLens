@@ -51,7 +51,8 @@ sealed interface ScanScreenState {
 
     data class Success(
         val bitmap: Bitmap,
-        val analysis: ShelfAnalysisResult
+        val analysis: ShelfAnalysisResult,
+        val scanSessionId: String = java.util.UUID.randomUUID().toString()
     ) : ScanScreenState
 
     data class Error(

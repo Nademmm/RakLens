@@ -8,7 +8,10 @@ import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.OfflineScanQueueRow
 import com.example.data.local.PriceHistoryRow
 import com.example.data.mapFriendlyFirestoreMessage
+import com.example.domain.ShelfMathEngine
 import com.example.model.FavoriteProductEntity
+import com.example.model.NetUnit
+import com.example.model.ProductCategory
 import com.example.model.RankedProduct
 import com.example.model.ScanHistoryEntity
 import com.example.model.ShelfAnalysisResult
@@ -37,21 +40,22 @@ sealed interface CloudUiState<out T> {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudHistoryViewModel(
-    private val repository: ShelfCloudRepository,
+    private val repository: ShelfCloudRepository? = null,
     private val currentUserId: String,
     private val localRepository: LocalRakLensRepository? = null
 ) : ViewModel() {
 
-    private val isSignedIn: Boolean = currentUserId.isNotBlank()
+    private val isSignedIn: Boolean = currentUserId.isNotBlank() && repository != null
     private val historyRetryTrigger = MutableStateFlow(0)
     private val favoritesRetryTrigger = MutableStateFlow(0)
     private val pendingFavoriteKeys = mutableSetOf<String>()
+    private val autoSavedSessionIds = mutableSetOf<String>()
     private val localQuantityOverrides = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     val historyState: StateFlow<CloudUiState<List<ScanHistoryEntity>>> =
         historyRetryTrigger
             .flatMapLatest {
-                if (isSignedIn) {
+                if (isSignedIn && repository != null) {
                     repository.observeScanHistory(currentUserId)
                         .map<List<ScanHistoryEntity>, CloudUiState<List<ScanHistoryEntity>>> {
                             CloudUiState.Success(it)
@@ -90,7 +94,7 @@ class CloudHistoryViewModel(
     val favoritesState: StateFlow<CloudUiState<List<FavoriteProductEntity>>> =
         favoritesRetryTrigger
             .flatMapLatest {
-                if (isSignedIn) {
+                if (isSignedIn && repository != null) {
                     combine(
                         repository.observeFavorites(currentUserId),
                         localQuantityOverrides
@@ -188,6 +192,26 @@ class CloudHistoryViewModel(
         favoritesRetryTrigger.update { it + 1 }
     }
 
+    fun autoSaveScanHistory(scanSessionId: String, analysis: ShelfAnalysisResult) {
+        if (scanSessionId.isBlank() || !autoSavedSessionIds.add(scanSessionId)) return
+        val signature = buildScanSignature(analysis)
+        if (signature in _savedSignatures.value) return
+
+        viewModelScope.launch {
+            runCatching {
+                localRepository?.recordVerifiedPrices(analysis.rankedProducts, "Hasil Scan")
+                if (isSignedIn && repository != null) {
+                    repository.saveScanHistory(analysis).onSuccess {
+                        _savedSignatures.value = _savedSignatures.value + signature
+                    }
+                } else if (localRepository != null) {
+                    localRepository.saveScanHistory(analysis, "")
+                    _savedSignatures.value = _savedSignatures.value + signature
+                }
+            }
+        }
+    }
+
     fun buildScanSignature(analysis: ShelfAnalysisResult): String {
         val ids = analysis.rankedProducts.joinToString(",") {
             "${it.product.name}:${it.product.priceIdr.toInt()}:${it.product.netContentValue.toInt()}"
@@ -204,7 +228,7 @@ class CloudHistoryViewModel(
             // Always record verified prices into local Price History tracker
             localRepository?.recordVerifiedPrices(analysis.rankedProducts, storeName)
 
-            if (isSignedIn) {
+            if (isSignedIn && repository != null) {
                 val result = repository.saveScanHistory(analysis)
                 _isSavingScan.value = false
                 result.fold(
@@ -258,7 +282,7 @@ class CloudHistoryViewModel(
 
         viewModelScope.launch {
             try {
-                if (isSignedIn) {
+                if (isSignedIn && repository != null) {
                     if (existing != null) {
                         val result = repository.deleteFavorite(existing.id)
                         result.fold(
@@ -306,7 +330,7 @@ class CloudHistoryViewModel(
 
     fun toggleFavoritePurchased(favoriteId: String, purchased: Boolean) {
         viewModelScope.launch {
-            if (isSignedIn) {
+            if (isSignedIn && repository != null) {
                 val result = repository.toggleFavoritePurchased(favoriteId, purchased)
                 result.onFailure { error ->
                     _actionMessage.value = mapFriendlyFirestoreMessage(
@@ -340,7 +364,7 @@ class CloudHistoryViewModel(
         if (purchasedIds.isEmpty()) return
 
         viewModelScope.launch {
-            if (isSignedIn) {
+            if (isSignedIn && repository != null) {
                 val result = repository.deleteFavorites(purchasedIds)
                 result.fold(
                     onSuccess = {
@@ -362,7 +386,7 @@ class CloudHistoryViewModel(
 
     fun deleteHistory(scanId: String) {
         viewModelScope.launch {
-            if (isSignedIn) {
+            if (isSignedIn && repository != null) {
                 val result = repository.deleteScanHistory(scanId)
                 result.fold(
                     onSuccess = {
@@ -382,9 +406,87 @@ class CloudHistoryViewModel(
         }
     }
 
+    fun updateScanHistoryEntry(
+        existing: ScanHistoryEntity,
+        updatedAnalysis: ShelfAnalysisResult
+    ) {
+        viewModelScope.launch {
+            if (isSignedIn && repository != null) {
+                val result = repository.updateScanHistorySummary(existing.id, updatedAnalysis)
+                result.fold(
+                    onSuccess = {
+                        _actionMessage.value = "Perubahan riwayat diperbarui."
+                    },
+                    onFailure = { error ->
+                        _actionMessage.value = mapFriendlyFirestoreMessage(
+                            error = error,
+                            fallback = "Gagal memperbarui riwayat di cloud."
+                        )
+                    }
+                )
+            } else {
+                localRepository?.updateScanHistory(existing, updatedAnalysis)
+                _actionMessage.value = "Perubahan riwayat tersimpan."
+            }
+        }
+    }
+
+    fun updateFavoriteItem(
+        existing: FavoriteProductEntity,
+        newName: String,
+        newPriceIdr: Double,
+        newNetValue: Double,
+        newUnit: NetUnit,
+        newCategory: ProductCategory,
+        newNote: String,
+        newQuantity: Int
+    ) {
+        val safeQty = newQuantity.coerceIn(1, 99)
+        val safePrice = newPriceIdr.coerceAtLeast(100.0)
+        val safeNet = newNetValue.coerceAtLeast(1.0)
+        val unitPrice = ShelfMathEngine.computeNormalizedUnitPrice(safePrice, safeNet, newUnit)
+
+        viewModelScope.launch {
+            if (isSignedIn && repository != null) {
+                localQuantityOverrides.update { it + (existing.id to safeQty) }
+                val result = repository.updateFavoriteDetails(
+                    favoriteId = existing.id,
+                    priceIdr = safePrice,
+                    netContentValue = safeNet,
+                    netContentUnitSymbol = newUnit.symbol,
+                    pricePer100Unit = unitPrice,
+                    note = newNote
+                )
+                result.fold(
+                    onSuccess = {
+                        _actionMessage.value = "${existing.productName} diperbarui."
+                    },
+                    onFailure = { error ->
+                        _actionMessage.value = mapFriendlyFirestoreMessage(
+                            error = error,
+                            fallback = "Gagal memperbarui item Favorit."
+                        )
+                    }
+                )
+            } else {
+                localRepository?.updateFavorite(
+                    favoriteId = existing.id,
+                    productName = newName,
+                    priceIdr = safePrice,
+                    netContentValue = safeNet,
+                    netContentUnit = newUnit,
+                    category = newCategory,
+                    note = newNote,
+                    quantity = safeQty
+                )
+                _actionMessage.value = "${newName.trim().ifBlank { existing.productName }} diperbarui."
+            }
+        }
+    }
+
     fun deleteFavorite(favoriteId: String) {
         viewModelScope.launch {
-            if (isSignedIn) {
+            if (isSignedIn && repository != null) {
                 val result = repository.deleteFavorite(favoriteId)
                 result.fold(
                     onSuccess = {

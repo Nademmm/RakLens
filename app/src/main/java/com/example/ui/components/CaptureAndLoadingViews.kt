@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -9,6 +10,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -27,6 +33,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,8 +62,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +92,14 @@ import com.example.ui.theme.NightInk
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularSmallStyle
+
+private val HERO_HEADLINE_ROTATION = listOf(
+    "Mau cek rak apa\nhari ini?",
+    "Biar belanja lebih\npasti dan hemat",
+    "Cek harga asli dan\nkandungan sekaligus",
+    "Bandingin isi rak\ndalam hitungan detik",
+    "Pilih yang paling pas,\ntanpa nebak-nebak"
+)
 
 @Composable
 fun CaptureHomeView(
@@ -120,11 +139,45 @@ fun CaptureHomeView(
                     .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Text(
-                    text = "Mau cek rak apa\nhari ini?",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = colors.onHeaderPrimary
-                )
+                val headlineInteraction = remember { MutableInteractionSource() }
+                var headlineIndex by remember { mutableIntStateOf(0) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        delay(4500L)
+                        headlineIndex = (headlineIndex + 1) % HERO_HEADLINE_ROTATION.size
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 72.dp)
+                        .clickable(
+                            interactionSource = headlineInteraction,
+                            indication = null
+                        ) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            headlineIndex = (headlineIndex + 1) % HERO_HEADLINE_ROTATION.size
+                        }
+                        .testTag("hero_rotating_headline"),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    AnimatedContent(
+                        targetState = HERO_HEADLINE_ROTATION[headlineIndex],
+                        transitionSpec = {
+                            (fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 5 }) togetherWith
+                                (fadeOut(tween(240)) + slideOutVertically(tween(240)) { -it / 5 })
+                        },
+                        label = "hero_headline_rotation"
+                    ) { headline ->
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.displaySmall,
+                            color = colors.onHeaderPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
 
                 // Tactile Dual-Action Embedded Pill Dock
                 Surface(

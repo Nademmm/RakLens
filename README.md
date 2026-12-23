@@ -108,7 +108,7 @@ flowchart TB
 | Database & Auth | Cloud Firestore + Firebase Auth + Credential Manager | Firebase BOM `35.1.0`, Named DB `ai-studio-android-...` |
 | HTTP Client | OkHttp (`4.10.0`) | Lookup Open Food Facts Indonesia (`id.openfoodfacts.org`) |
 | Tipografi | Static TTF Fonts (`tnum`) | `Plus Jakarta Sans`, `Inter`, `JetBrains Mono` |
-| Pengujian | JUnit 4 + Robolectric (`4.16.1`) + Compose UI Test | **53/53 unit & UI test aktif** + `firestore.test.js` |
+| Pengujian | JUnit 4 + Robolectric (`4.16.1`) + Compose UI Test | **70/70 unit & UI test aktif** + `firestore.test.js` |
 
 ---
 
@@ -119,17 +119,17 @@ Untuk panduan lengkap langkah demi langkah (konek HP via USB/Wi-Fi, `scrcpy`, em
 Perintah inti di PowerShell Windows:
 
 ```powershell
-$env:JAVA_HOME = "D:\AndroidStudio\jbr"
+# 1. Build cepat (arm64-v8a offline) + install + buka RakLens di HP
+powershell -ExecutionPolicy Bypass -File scripts\fast_deploy.ps1
 
-# 1. Jalankan seluruh 53 unit & Compose UI test + build APK debug
-& "D:\Android\gradle-9.3.1\bin\gradle.bat" :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+# 2. Pantau live log aktivitas user, AI & crash
+powershell -ExecutionPolicy Bypass -File scripts\watch_logs.ps1 -Clear
 
-# 2. Cek perangkat/emulator yang terhubung
-& "D:\Android\Sdk\platform-tools\adb.exe" devices -l
+# 3. Mirroring layar HP ke laptop
+scrcpy --max-size 1280 --stay-awake --no-audio
 
-# 3. Pasang APK ke HP/Emulator dan jalankan aplikasi
-& "D:\Android\Sdk\platform-tools\adb.exe" -s <DEVICE_ID> install -r "app\build\outputs\apk\debug\app-debug.apk"
-& "D:\Android\Sdk\platform-tools\adb.exe" -s <DEVICE_ID> shell am start -n com.aistudio.raklens.xqvmkp/com.example.MainActivity
+# 4. Jalankan seluruh 70 unit & Compose UI test
+gradle :app:testDebugUnitTest --offline
 ```
 
 ---

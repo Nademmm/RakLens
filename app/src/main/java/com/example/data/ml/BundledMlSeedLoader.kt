@@ -14,7 +14,7 @@ import java.util.zip.GZIPInputStream
 private const val TAG = "BundledMlSeedLoader"
 private const val PREFS_NAME = "raklens_ml_seed_prefs"
 private const val KEY_SEED_VERSION = "bundled_visual_seed_version"
-private const val CURRENT_SEED_VERSION = 3
+private const val CURRENT_SEED_VERSION = 4
 
 /**
  * Loads pre-trained MobileNetV3 Int8 visual fingerprints and the expanded offline Open Food Facts

@@ -1,16 +1,19 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,13 +23,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.Add
@@ -38,12 +44,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,8 +85,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
+import com.example.model.DietPreferences
 import com.example.model.FavoriteProductEntity
+import com.example.model.NetUnit
+import com.example.model.ProductCategory
+import com.example.model.RankedProduct
+import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
+import com.example.model.ShelfAnalysisResult
 import com.example.ui.CloudUiState
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
@@ -105,6 +117,14 @@ private fun formatTimestampId(timestamp: Timestamp?): String {
     return idDateFormat.get()!!.format(date)
 }
 
+enum class FavoriteSortMode(val label: String) {
+    DEFAULT("Terbaru"),
+    PALING_HEMAT("Paling Hemat"),
+    RENDAH_GULA("Rendah Gula"),
+    TINGGI_PROTEIN("Tinggi Protein"),
+    TERMURAH("Harga Termurah")
+}
+
 @Composable
 fun HistoryTabScreen(
     state: CloudUiState<List<ScanHistoryEntity>>,
@@ -114,17 +134,33 @@ fun HistoryTabScreen(
     isSignedIn: Boolean = true,
     onSignInClick: () -> Unit = {},
     onOpenPriceHistory: (() -> Unit)? = null,
+    dietPreferences: DietPreferences = DietPreferences(),
+    favoriteNames: Set<String> = emptySet(),
+    onToggleFavorite: ((RankedProduct) -> Unit)? = null,
+    onUpdateHistory: ((ScanHistoryEntity, ShelfAnalysisResult) -> Unit)? = null,
+    onLogConsumed: ((RawShelfProduct) -> Unit)? = null,
+    onShareAnalysis: ((ShelfAnalysisResult) -> Unit)? = null,
+    onLogEvent: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
     var pendingDeleteEntry by remember { mutableStateOf<ScanHistoryEntity?>(null) }
+    var selectedHistoryId by remember { mutableStateOf<String?>(null) }
 
     val loadedItems = (state as? CloudUiState.Success)?.data
+    val selectedEntry = remember(loadedItems, selectedHistoryId) {
+        selectedHistoryId?.let { id -> loadedItems?.firstOrNull { it.id == id } }
+    }
+
+    BackHandler(enabled = selectedEntry != null) {
+        selectedHistoryId = null
+    }
+
     if (!isSignedIn && loadedItems.isNullOrEmpty()) {
         CloudGuestBox(
             icon = Icons.Filled.History,
             title = "Riwayat Scan",
-            description = "Simpan hasil scan secara lokal, atau masuk Google untuk sinkronisasi cloud.",
+            description = "Setiap hasil scan rak otomatis tersimpan di HP ini, atau masuk Google untuk sinkronisasi cloud.",
             onSignInClick = onSignInClick,
             onGoToScan = onGoToScan,
             testTag = "history_guest_state",
@@ -145,131 +181,159 @@ fun HistoryTabScreen(
                 CloudErrorBox(message = state.message, onRetry = onRetry)
             }
             is CloudUiState.Success -> {
-                val items = state.data
-                var historyQuery by remember { mutableStateOf("") }
-                val visibleHistory = remember(items, historyQuery) {
-                    val q = historyQuery.trim().lowercase()
-                    if (q.isBlank()) items else items.filter { entry ->
-                        entry.winnerName.lowercase().contains(q) ||
-                            entry.storeName.lowercase().contains(q) ||
-                            entry.shelfSummary.lowercase().contains(q) ||
-                            entry.summaryItems.any { it.name.lowercase().contains(q) }
-                    }
-                }
-                if (items.isEmpty()) {
-                    CloudEmptyBox(
-                        icon = Icons.Filled.History,
-                        title = "Belum Ada Riwayat",
-                        description = "Ketuk Simpan setelah scan rak untuk menyimpan perbandingan di sini.",
-                        actionLabel = "Scan Rak",
-                        onAction = onGoToScan,
-                        testTag = "history_empty_state"
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .widthIn(max = 720.dp)
-                            .fillMaxSize()
-                            .testTag("history_list"),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        item(key = "history_header") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Riwayat Scan Rak (${visibleHistory.size})",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = colors.inkPrimary
-                                        )
-                                        Text(
-                                            text = if (isSignedIn) "Tersinkronisasi ke Cloud Firestore" else "Tersimpan lokal di perangkat (Mode Tamu)",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.inkSecondary
-                                        )
-                                    }
-                                    if (onOpenPriceHistory != null) {
-                                        OutlinedButton(
-                                            onClick = onOpenPriceHistory,
-                                            shape = RakLensRadii.Pill,
-                                            border = BorderStroke(1.dp, colors.brandGreen.copy(alpha = 0.45f)),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = colors.emeraldBg,
-                                                contentColor = colors.emeraldText
-                                            ),
-                                            modifier = Modifier
-                                                .height(44.dp)
-                                                .testTag("open_price_history_button")
+                AnimatedContent(
+                    targetState = selectedEntry,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                    },
+                    label = "history_list_or_detail"
+                ) { activeEntry ->
+                    if (activeEntry != null) {
+                        HistoryDetailView(
+                            entry = activeEntry,
+                            timestampLabel = formatTimestampId(activeEntry.createdAt),
+                            dietPreferences = dietPreferences,
+                            favoriteNames = favoriteNames,
+                            onBack = { selectedHistoryId = null },
+                            onDeleteEntry = { pendingDeleteEntry = activeEntry },
+                            onToggleFavorite = onToggleFavorite,
+                            onPersistUpdatedHistory = onUpdateHistory,
+                            onLogConsumed = onLogConsumed,
+                            onShareAnalysis = onShareAnalysis,
+                            onLogEvent = onLogEvent
+                        )
+                    } else {
+                        val items = state.data
+                        var historyQuery by remember { mutableStateOf("") }
+                        val visibleHistory = remember(items, historyQuery) {
+                            val q = historyQuery.trim().lowercase()
+                            if (q.isBlank()) items else items.filter { entry ->
+                                entry.winnerName.lowercase().contains(q) ||
+                                    entry.storeName.lowercase().contains(q) ||
+                                    entry.shelfSummary.lowercase().contains(q) ||
+                                    entry.summaryItems.any { it.name.lowercase().contains(q) }
+                            }
+                        }
+                        if (items.isEmpty()) {
+                            CloudEmptyBox(
+                                icon = Icons.Filled.History,
+                                title = "Belum Ada Riwayat",
+                                description = "Setiap hasil scan rak otomatis tercatat dan tampil di sini.",
+                                actionLabel = "Scan Rak",
+                                onAction = onGoToScan,
+                                testTag = "history_empty_state"
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxSize()
+                                    .testTag("history_list"),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item(key = "history_header") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.TrendingDown,
-                                                contentDescription = null,
-                                                tint = colors.emeraldText,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.size(4.dp))
-                                            Text("Harga Toko", style = MaterialTheme.typography.labelMedium, color = colors.emeraldText)
-                                        }
-                                    }
-                                }
-                                if (items.size >= 4) {
-                                    OutlinedTextField(
-                                        value = historyQuery,
-                                        onValueChange = { historyQuery = it.take(60) },
-                                        singleLine = true,
-                                        shape = RakLensRadii.Pill,
-                                        placeholder = {
-                                            Text(
-                                                text = "Cari riwayat produk atau nama toko...",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colors.inkSecondary
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Filled.Search,
-                                                contentDescription = "Cari riwayat",
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        },
-                                        trailingIcon = if (historyQuery.isNotBlank()) {
-                                            {
-                                                IconButton(onClick = { historyQuery = "" }) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Riwayat Scan Rak (${visibleHistory.size})",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = colors.inkPrimary
+                                                )
+                                                Text(
+                                                    text = if (isSignedIn) "Ketuk kartu untuk ganti tujuan, detail gizi & edit" else "Tersimpan lokal • Ketuk kartu untuk cek ulang",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.inkSecondary
+                                                )
+                                            }
+                                            if (onOpenPriceHistory != null) {
+                                                OutlinedButton(
+                                                    onClick = onOpenPriceHistory,
+                                                    shape = RakLensRadii.Pill,
+                                                    border = BorderStroke(1.dp, colors.brandGreen.copy(alpha = 0.45f)),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = colors.emeraldBg,
+                                                        contentColor = colors.emeraldText
+                                                    ),
+                                                    modifier = Modifier
+                                                        .height(44.dp)
+                                                        .testTag("open_price_history_button")
+                                                ) {
                                                     Icon(
-                                                        imageVector = Icons.Filled.Close,
-                                                        contentDescription = "Hapus pencarian",
+                                                        imageVector = Icons.AutoMirrored.Filled.TrendingDown,
+                                                        contentDescription = null,
+                                                        tint = colors.emeraldText,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.size(4.dp))
+                                                    Text("Harga Toko", style = MaterialTheme.typography.labelMedium, color = colors.emeraldText)
+                                                }
+                                            }
+                                        }
+                                        if (items.size >= 4) {
+                                            OutlinedTextField(
+                                                value = historyQuery,
+                                                onValueChange = { historyQuery = it.take(60) },
+                                                singleLine = true,
+                                                shape = RakLensRadii.Pill,
+                                                placeholder = {
+                                                    Text(
+                                                        text = "Cari riwayat produk atau nama toko...",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.inkSecondary
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Search,
+                                                        contentDescription = "Cari riwayat",
                                                         tint = colors.inkSecondary,
                                                         modifier = Modifier.size(18.dp)
                                                     )
-                                                }
-                                            }
-                                        } else null,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("history_search_input")
+                                                },
+                                                trailingIcon = if (historyQuery.isNotBlank()) {
+                                                    {
+                                                        IconButton(onClick = { historyQuery = "" }) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Close,
+                                                                contentDescription = "Hapus pencarian",
+                                                                tint = colors.inkSecondary,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                } else null,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("history_search_input")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                items(
+                                    items = visibleHistory,
+                                    key = { it.id }
+                                ) { entry ->
+                                    ScanHistoryCard(
+                                        entry = entry,
+                                        onOpen = {
+                                            onLogEvent?.invoke("HISTORY_OPEN id=${entry.id} items=${entry.itemCount}")
+                                            selectedHistoryId = entry.id
+                                        },
+                                        onDelete = { pendingDeleteEntry = entry }
                                     )
                                 }
+
+                                item(key = "history_spacer") {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                }
                             }
-                        }
-
-                        items(
-                            items = visibleHistory,
-                            key = { it.id }
-                        ) { entry ->
-                            ScanHistoryCard(
-                                entry = entry,
-                                onDelete = { pendingDeleteEntry = entry }
-                            )
-                        }
-
-                        item(key = "history_spacer") {
-                            Spacer(modifier = Modifier.height(12.dp))
                         }
                     }
                 }
@@ -286,6 +350,9 @@ fun HistoryTabScreen(
             confirmLabel = "Hapus",
             onDismiss = { pendingDeleteEntry = null },
             onConfirm = {
+                if (selectedHistoryId == entryToDelete.id) {
+                    selectedHistoryId = null
+                }
                 onDeleteHistory(entryToDelete.id)
                 pendingDeleteEntry = null
             }
@@ -293,14 +360,14 @@ fun HistoryTabScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScanHistoryCard(
     entry: ScanHistoryEntity,
+    onOpen: () -> Unit,
     onDelete: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
-    var expanded by remember(entry.id) { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
     val goal = entry.safeGoal()
 
     Surface(
@@ -309,6 +376,11 @@ private fun ScanHistoryCard(
         border = BorderStroke(1.dp, colors.borderHairline),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RakLensRadii.Card)
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpen()
+            }
             .testTag("history_card_${entry.id}")
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -322,7 +394,6 @@ private fun ScanHistoryCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Dribbble Profile-style soft-wash circular icon badge
                     Surface(
                         shape = CircleShape,
                         color = colors.emeraldBg,
@@ -411,105 +482,41 @@ private fun ScanHistoryCard(
                 }
             }
 
-            if (entry.summaryItems.isNotEmpty() || entry.shelfSummary.isNotBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    color = colors.surfaceSubtle,
-                    shape = RakLensRadii.Pill,
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                color = colors.surfaceSubtle,
+                shape = RakLensRadii.Pill,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RakLensRadii.Pill)
-                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (expanded) "Tutup rincian" else "Rincian (${entry.summaryItems.size} produk)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.inkPrimary
-                        )
-                        Icon(
-                            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = null,
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = expanded) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (entry.shelfSummary.isNotBlank()) {
-                            Text(
-                                text = entry.shelfSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary
-                            )
-                        }
-                        entry.summaryItems.forEachIndexed { index, item ->
-                            Surface(
-                                color = colors.surfaceSubtle,
-                                shape = RakLensRadii.Input,
-                                border = BorderStroke(1.dp, colors.borderHairline),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Text(
-                                            text = "#${index + 1} ${item.name}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.inkPrimary,
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                        )
-                                        Text(
-                                            text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(item.netContentUnit)}",
-                                            style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
-                                            color = if (index == 0) colors.emeraldText else colors.inkPrimary
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    val detailLine = if (item.isNonFood()) {
-                                        "${ShelfMathEngine.formatIdr(item.priceIdr)} • ${
-                                            ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)
-                                        } • Non-Makanan (gizi tidak berlaku)"
-                                    } else {
-                                        "${ShelfMathEngine.formatIdr(item.priceIdr)} • ${
-                                            ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)
-                                        } • Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Prot ${
-                                            ShelfMathEngine.formatDecimal(item.proteinGPerPack)
-                                        }g • ${item.caloriesKcalPerPack.toInt()} kkal"
-                                    }
-                                    Text(
-                                        text = detailLine,
-                                        style = TabularSmallStyle,
-                                        color = colors.inkSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = "Buka hasil (${entry.summaryItems.size.coerceAtLeast(entry.itemCount)} produk) • Ganti tujuan & edit",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = colors.emeraldText,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FavoritesTabScreen(
     state: CloudUiState<List<FavoriteProductEntity>>,
@@ -523,13 +530,22 @@ fun FavoritesTabScreen(
     budgetIdr: Double = 0.0,
     onUpdateBudget: ((Double) -> Unit)? = null,
     onUpdateQuantity: ((String, Int) -> Unit)? = null,
+    dietPreferences: DietPreferences = DietPreferences(),
+    onUpdateFavorite: ((FavoriteProductEntity, String, Double, Double, NetUnit, ProductCategory, String, Int) -> Unit)? = null,
+    onLogConsumed: ((RawShelfProduct) -> Unit)? = null,
+    onShareFavorites: ((String) -> Unit)? = null,
+    onLogEvent: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
     var pendingDeleteFav by remember { mutableStateOf<FavoriteProductEntity?>(null) }
+    var detailFavorite by remember { mutableStateOf<FavoriteProductEntity?>(null) }
+    var editingFavorite by remember { mutableStateOf<FavoriteProductEntity?>(null) }
     var showClearPurchasedDialog by remember { mutableStateOf(false) }
     var showBudgetDialog by remember { mutableStateOf(false) }
     var categoryFilter by remember { mutableStateOf("ALL") }
+    var sortMode by remember { mutableStateOf(FavoriteSortMode.DEFAULT) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val loadedFavs = (state as? CloudUiState.Success)?.data
     if (!isSignedIn && loadedFavs.isNullOrEmpty()) {
@@ -572,10 +588,39 @@ fun FavoritesTabScreen(
                     val remainingTotal = remainingItems.sumOf { it.priceIdr * it.quantity.coerceAtLeast(1) }
                     val grandTotal = items.sumOf { it.priceIdr * it.quantity.coerceAtLeast(1) }
                     val purchasedCount = items.count { it.purchased }
-                    val visibleItems = when (categoryFilter) {
-                        "FOOD" -> items.filter { !it.isNonFood() }
-                        "NON_FOOD" -> items.filter { it.isNonFood() }
-                        else -> items
+
+                    val visibleItems = remember(items, categoryFilter, sortMode, searchQuery) {
+                        val filtered = when (categoryFilter) {
+                            "REMAINING" -> items.filter { !it.purchased }
+                            "FOOD" -> items.filter { !it.isNonFood() }
+                            "NON_FOOD" -> items.filter { it.isNonFood() }
+                            else -> items
+                        }
+                        val q = searchQuery.trim().lowercase()
+                        val searched = if (q.isBlank()) filtered else filtered.filter {
+                            it.productName.lowercase().contains(q) || it.note.lowercase().contains(q)
+                        }
+                        when (sortMode) {
+                            FavoriteSortMode.DEFAULT -> searched
+                            FavoriteSortMode.PALING_HEMAT -> searched.sortedWith(
+                                compareBy<FavoriteProductEntity> { it.purchased }
+                                    .thenBy { if (it.pricePer100Unit > 0.0) it.pricePer100Unit else Double.MAX_VALUE }
+                            )
+                            FavoriteSortMode.RENDAH_GULA -> searched.sortedWith(
+                                compareBy<FavoriteProductEntity> { it.purchased }
+                                    .thenBy { it.isNonFood() }
+                                    .thenBy { it.sugarGPerPack / it.netContentValue.coerceAtLeast(1.0) }
+                            )
+                            FavoriteSortMode.TINGGI_PROTEIN -> searched.sortedWith(
+                                compareBy<FavoriteProductEntity> { it.purchased }
+                                    .thenBy { it.isNonFood() }
+                                    .thenByDescending { it.proteinGPerPack / (it.priceIdr.coerceAtLeast(100.0) / 10_000.0) }
+                            )
+                            FavoriteSortMode.TERMURAH -> searched.sortedWith(
+                                compareBy<FavoriteProductEntity> { it.purchased }
+                                    .thenBy { it.priceIdr }
+                            )
+                        }
                     }
 
                     LazyColumn(
@@ -583,7 +628,7 @@ fun FavoritesTabScreen(
                             .widthIn(max = 720.dp)
                             .fillMaxSize()
                             .testTag("favorites_list"),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item(key = "favorites_summary") {
@@ -591,10 +636,11 @@ fun FavoritesTabScreen(
                                 shape = RakLensRadii.Card,
                                 color = colors.surfaceCard,
                                 border = BorderStroke(1.dp, colors.borderHairline),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    // Adaptive Summary Header Band
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -650,7 +696,7 @@ fun FavoritesTabScreen(
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Row(
@@ -707,30 +753,59 @@ fun FavoritesTabScreen(
                                         }
                                     }
 
-                                    if (purchasedCount > 0) {
+                                    // Quick Share & Clear Purchased Action Bar
+                                    if (onShareFavorites != null || purchasedCount > 0) {
                                         HorizontalDivider(color = colors.borderHairline)
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.End
+                                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            TextButton(
-                                                onClick = { showClearPurchasedDialog = true },
-                                                modifier = Modifier.testTag("clear_purchased_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.DeleteSweep,
-                                                    contentDescription = null,
-                                                    tint = colors.redText,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.size(6.dp))
-                                                Text(
-                                                    text = "Hapus $purchasedCount yang Sudah Dibeli",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = colors.redText
-                                                )
+                                            if (onShareFavorites != null) {
+                                                TextButton(
+                                                    onClick = {
+                                                        onLogEvent?.invoke("FAVORITES_SHARE count=${items.size}")
+                                                        onShareFavorites(buildFavoritesShareText(items, budgetIdr))
+                                                    },
+                                                    modifier = Modifier.testTag("share_favorites_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Share,
+                                                        contentDescription = null,
+                                                        tint = colors.emeraldText,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.size(6.dp))
+                                                    Text(
+                                                        text = "Bagikan Daftar",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = colors.emeraldText
+                                                    )
+                                                }
+                                            } else {
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                            }
+
+                                            if (purchasedCount > 0) {
+                                                TextButton(
+                                                    onClick = { showClearPurchasedDialog = true },
+                                                    modifier = Modifier.testTag("clear_purchased_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.DeleteSweep,
+                                                        contentDescription = null,
+                                                        tint = colors.redText,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.size(6.dp))
+                                                    Text(
+                                                        text = "Hapus $purchasedCount Dibeli",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = colors.redText
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -738,16 +813,69 @@ fun FavoritesTabScreen(
                             }
                         }
 
+                        if (items.size >= 4) {
+                            item(key = "favorites_search") {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it.take(60) },
+                                    singleLine = true,
+                                    shape = RakLensRadii.Pill,
+                                    placeholder = {
+                                        Text(
+                                            text = "Cari produk atau catatan favorit...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.inkSecondary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = "Cari favorit",
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = if (searchQuery.isNotBlank()) {
+                                        {
+                                            IconButton(onClick = { searchQuery = "" }) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "Hapus pencarian",
+                                                    tint = colors.inkSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    } else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .testTag("favorites_search_input")
+                                )
+                            }
+                        }
+
+                        // Edge-to-Edge Category Filter Strip
                         item(key = "favorites_category_filter") {
-                            FlowRow(
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 FilterChip(
                                     selected = categoryFilter == "ALL",
                                     onClick = { categoryFilter = "ALL" },
                                     shape = RakLensRadii.Pill,
                                     label = { Text("Semua (${items.size})") }
+                                )
+                                FilterChip(
+                                    selected = categoryFilter == "REMAINING",
+                                    onClick = { categoryFilter = "REMAINING" },
+                                    shape = RakLensRadii.Pill,
+                                    label = { Text("Belum Dibeli (${remainingItems.size})") }
                                 )
                                 FilterChip(
                                     selected = categoryFilter == "FOOD",
@@ -761,6 +889,59 @@ fun FavoritesTabScreen(
                                     shape = RakLensRadii.Pill,
                                     label = { Text("Non-Makanan (${items.count { it.isNonFood() }})") }
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                        }
+
+                        // Edge-to-Edge Sort Strip (Paling Hemat, Rendah Gula, Tinggi Protein, dll.)
+                        item(key = "favorites_sort_strip") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Urutkan:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.inkMuted
+                                )
+                                FavoriteSortMode.entries.forEach { mode ->
+                                    val active = mode == sortMode
+                                    Surface(
+                                        onClick = {
+                                            if (sortMode != mode) {
+                                                sortMode = mode
+                                                onLogEvent?.invoke("FAVORITES_SORT mode=${mode.name}")
+                                            }
+                                        },
+                                        shape = RakLensRadii.Pill,
+                                        color = if (active) colors.emeraldBg else colors.surfaceCard,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (active) colors.emeraldAccent else colors.borderHairline
+                                        ),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("favorites_sort_${mode.name}")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = mode.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (active) colors.emeraldText else colors.inkSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                             }
                         }
 
@@ -769,7 +950,9 @@ fun FavoritesTabScreen(
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = colors.surfaceMuted,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -779,11 +962,14 @@ fun FavoritesTabScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Belum ada produk pada kategori ini.",
+                                            text = "Belum ada produk pada filter ini.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.inkSecondary
                                         )
-                                        TextButton(onClick = { categoryFilter = "ALL" }) {
+                                        TextButton(onClick = {
+                                            categoryFilter = "ALL"
+                                            searchQuery = ""
+                                        }) {
                                             Text("Tampilkan Semua", color = colors.cobaltText)
                                         }
                                     }
@@ -799,8 +985,19 @@ fun FavoritesTabScreen(
                                     onTogglePurchased = {
                                         onTogglePurchased(fav.id, !fav.purchased)
                                     },
+                                    onOpenDetail = {
+                                        onLogEvent?.invoke("FAVORITE_OPEN_DETAIL product=\"${fav.productName}\"")
+                                        detailFavorite = fav
+                                    },
+                                    onEdit = onUpdateFavorite?.let {
+                                        {
+                                            onLogEvent?.invoke("FAVORITE_OPEN_EDIT product=\"${fav.productName}\"")
+                                            editingFavorite = fav
+                                        }
+                                    },
                                     onUpdateQuantity = onUpdateQuantity?.let { cb -> { qty -> cb(fav.id, qty) } },
-                                    onDelete = { pendingDeleteFav = fav }
+                                    onDelete = { pendingDeleteFav = fav },
+                                    modifier = Modifier.padding(horizontal = 16.dp)
                                 )
                             }
                         }
@@ -812,6 +1009,55 @@ fun FavoritesTabScreen(
                 }
             }
         }
+    }
+
+    // Full ProductDetailSheet for tapped Favorite item
+    val activeDetailFav = detailFavorite
+    if (activeDetailFav != null) {
+        val (rankedFav, singleAnalysis) = remember(activeDetailFav, dietPreferences) {
+            hydrateFavoriteToDetail(activeDetailFav, dietPreferences)
+        }
+        ProductDetailSheet(
+            item = rankedFav,
+            analysis = singleAnalysis,
+            isFavorite = true,
+            isScanningNutritionLabel = false,
+            nutritionScanError = null,
+            dietPreferences = dietPreferences,
+            onDismiss = { detailFavorite = null },
+            onEditClick = {
+                detailFavorite = null
+                if (onUpdateFavorite != null) {
+                    editingFavorite = activeDetailFav
+                }
+            },
+            onToggleFavorite = {
+                detailFavorite = null
+                pendingDeleteFav = activeDetailFav
+            },
+            onScanNutritionCamera = {},
+            onScanNutritionGallery = {},
+            isStandalone = true,
+            onLogConsumed = onLogConsumed
+        )
+    }
+
+    // EditFavoriteSheet for editing price, net content, unit, category, quantity, and note
+    val activeEditFav = editingFavorite
+    if (activeEditFav != null && onUpdateFavorite != null) {
+        EditFavoriteSheet(
+            item = activeEditFav,
+            onDismiss = { editingFavorite = null },
+            onSave = { name, price, net, unit, category, note, qty ->
+                onLogEvent?.invoke("FAVORITE_EDIT_SAVE product=\"$name\"")
+                onUpdateFavorite(activeEditFav, name, price, net, unit, category, note, qty)
+                editingFavorite = null
+            },
+            onDelete = {
+                editingFavorite = null
+                onDeleteFavorite(activeEditFav.id)
+            }
+        )
     }
 
     val favToDelete = pendingDeleteFav
@@ -880,8 +1126,11 @@ fun FavoritesTabScreen(
 private fun FavoriteChecklistCard(
     item: FavoriteProductEntity,
     onTogglePurchased: () -> Unit,
+    onOpenDetail: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     onUpdateQuantity: ((Int) -> Unit)? = null,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
     val haptics = LocalHapticFeedback.current
@@ -900,73 +1149,128 @@ private fun FavoriteChecklistCard(
         shape = RakLensRadii.Card,
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RakLensRadii.Card)
             .clickable {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onTogglePurchased()
+                onOpenDetail()
             }
             .testTag("favorite_card_${item.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            IconButton(
-                onClick = onTogglePurchased,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("toggle_favorite_${item.id}")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = if (item.purchased) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                    contentDescription = if (item.purchased) "Tandai belum dibeli" else "Tandai sudah dibeli",
-                    tint = if (item.purchased) colors.emeraldText else colors.inkSecondary
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = item.productName,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        textDecoration = if (item.purchased) TextDecoration.LineThrough else TextDecoration.None
-                    ),
-                    color = if (item.purchased) colors.inkSecondary else colors.inkPrimary
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePurchased()
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("toggle_favorite_${item.id}")
                 ) {
-                    val qty = item.quantity.coerceAtLeast(1)
-                    Text(
-                        text = if (qty > 1) {
-                            "${ShelfMathEngine.formatIdr(item.priceIdr * qty)} (${qty}x)"
-                        } else {
-                            ShelfMathEngine.formatIdr(item.priceIdr)
-                        },
-                        style = TabularMetricStyle,
-                        color = colors.inkPrimary
-                    )
-                    Text(
-                        text = "• ${ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)} (${
-                            ShelfMathEngine.formatIdr(item.pricePer100Unit)
-                        }${ShelfMathEngine.unitPriceShortSuffix(item.netContentUnit)})",
-                        style = TabularSmallStyle,
-                        color = colors.emeraldText
+                    Icon(
+                        imageVector = if (item.purchased) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                        contentDescription = if (item.purchased) "Tandai belum dibeli" else "Tandai sudah dibeli",
+                        tint = if (item.purchased) colors.emeraldText else colors.inkSecondary
                     )
                 }
 
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = item.productName,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            textDecoration = if (item.purchased) TextDecoration.LineThrough else TextDecoration.None
+                        ),
+                        color = if (item.purchased) colors.inkSecondary else colors.inkPrimary
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val qty = item.quantity.coerceAtLeast(1)
+                        Text(
+                            text = if (qty > 1) {
+                                "${ShelfMathEngine.formatIdr(item.priceIdr * qty)} (${qty}x)"
+                            } else {
+                                ShelfMathEngine.formatIdr(item.priceIdr)
+                            },
+                            style = TabularMetricStyle,
+                            color = colors.inkPrimary
+                        )
+                        Text(
+                            text = "• ${ShelfMathEngine.formatNetContent(item.netContentValue, item.netContentUnit)} (${
+                                ShelfMathEngine.formatIdr(item.pricePer100Unit)
+                            }${ShelfMathEngine.unitPriceShortSuffix(item.netContentUnit)})",
+                            style = TabularSmallStyle,
+                            color = colors.emeraldText
+                        )
+                    }
+
+                    Text(
+                        text = if (item.isNonFood()) {
+                            "Non-Makanan • Komposisi gizi tidak berlaku"
+                        } else {
+                            "Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Protein ${
+                                ShelfMathEngine.formatDecimal(item.proteinGPerPack)
+                            }g • ${item.caloriesKcalPerPack.toInt()} kkal"
+                        },
+                        style = TabularSmallStyle,
+                        color = colors.inkMuted
+                    )
+
+                    if (item.note.isNotBlank()) {
+                        Text(
+                            text = item.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkSecondary
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (item.purchased) {
+                            SmallTagPill(
+                                text = "SUDAH DIBELI",
+                                bg = colors.emeraldBg,
+                                textColor = colors.emeraldText,
+                                border = colors.emeraldAccent.copy(alpha = 0.45f)
+                            )
+                        }
+                        if (item.priceEstimated) {
+                            SmallTagPill(
+                                text = "Estimasi harga",
+                                bg = colors.surfaceMuted,
+                                textColor = colors.inkSecondary,
+                                border = colors.borderHairline
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom Action Row: Quantity Stepper + Edit + Delete
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 46.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (onUpdateQuantity != null) {
                     val qty = item.quantity.coerceAtLeast(1)
-                    // Dribbble Chart-inspired bordered pill stepper (- 2 +)
                     Surface(
                         shape = RakLensRadii.Pill,
                         color = colors.surfaceSubtle,
@@ -1013,59 +1317,44 @@ private fun FavoriteChecklistCard(
                             }
                         }
                     }
+                } else {
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
 
-                Text(
-                    text = if (item.isNonFood()) {
-                        "Non-Makanan • Komposisi gizi tidak berlaku"
-                    } else {
-                        "Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Protein ${
-                            ShelfMathEngine.formatDecimal(item.proteinGPerPack)
-                        }g • ${item.caloriesKcalPerPack.toInt()} kkal"
-                    },
-                    style = TabularSmallStyle,
-                    color = colors.inkMuted
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onEdit != null) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("edit_favorite_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit ${item.productName}",
+                                tint = colors.inkSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
 
-                if (item.note.isNotBlank()) {
-                    Text(
-                        text = item.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkSecondary
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (item.purchased) {
-                        SmallTagPill(
-                            text = "SUDAH DIBELI",
-                            bg = colors.emeraldBg,
-                            textColor = colors.emeraldText,
-                            border = colors.emeraldAccent.copy(alpha = 0.45f)
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("delete_favorite_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Hapus ${item.productName}",
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    if (item.priceEstimated) {
-                        SmallTagPill(
-                            text = "Estimasi harga",
-                            bg = colors.surfaceMuted,
-                            textColor = colors.inkSecondary,
-                            border = colors.borderHairline
-                        )
-                    }
                 }
-            }
-
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("delete_favorite_${item.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.DeleteOutline,
-                    contentDescription = "Hapus ${item.productName}",
-                    tint = colors.inkSecondary
-                )
             }
         }
     }

@@ -55,6 +55,13 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      // Optional -PdevAbi=arm64-v8a speeds up incremental local device deploys without affecting CI builds.
+      val devAbi = (project.findProperty("devAbi") as? String)?.trim()
+      if (!devAbi.isNullOrEmpty()) {
+        ndk {
+          abiFilters.add(devAbi)
+        }
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")

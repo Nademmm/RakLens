@@ -55,7 +55,23 @@ INDONESIAN_RETAIL_QUERIES = [
     "hatari", "monde", "so nice", "kanzler", "fiesta", "champ", "sun kara", "sasa", "gulaku",
     "rose brand", "segitiga biru", "filma", "sania", "tropical", "fortune", "sunco", "saori",
     "sajiku", "kobe", "royco", "masako", "delmonte", "jawara", "indofood racik", "bumbu bamboe",
-    "milo aktiv", "good day", "kopi kenangan", "tujuh kurma", "collagena", "l-men", "wrp"
+    "milo aktiv", "kopi kenangan", "tujuh kurma", "collagena", "l-men", "wrp",
+    # Expanded Indonesian Minimarket Brands (Wave 2: Drinks, Snacks, Staples, Bakery, Dairy)
+    "teh kotak", "teh rio", "mountea", "ale-ale", "okky", "cleo", "pristine", "club", "vit",
+    "nestle pure life", "kiranti", "tolak angin", "antangin", "fayrouz", "schweppes", "a&w",
+    "kopi abc", "pikopi", "neo coffee", "top coffee", "caffeino", "tuku", "starbucks",
+    "toblerone", "snickers", "hello panda", "yan yan", "roma kelapa", "sari gandum", "serena",
+    "danisa", "ritz", "chips ahoy", "doritos", "chuba", "pilus garuda", "mayasi", "tong garden",
+    "intermie", "gaga", "nongshim", "shin ramyun", "gekikara", "burung dara", "la fonte",
+    "pronash", "maya sarden", "sedaap kecap", "lee kum kee", "kikkoman", "heinz", "ajinomoto",
+    "knorr", "totole", "mamasuka", "boncabe", "forvita", "palmia", "anchor", "meg cheese",
+    "emina cheese", "calpico", "ensure", "diabetasol", "prenagen", "nutrilon", "chil kid",
+    "lactogrow", "pediasure", "honey stars", "corn flakes", "simba", "myroti", "mr bread",
+    "paroti", "aoka", "padimas", "nyam nyam", "haribo", "fox", "kis", "ricola", "halls",
+    "happydent", "xylitol", "sunquick", "jasjus", "marimas", "teajus", "kepala jenggot",
+    "lipton", "gunung madu", "madu tj", "madurasa", "kunci mas", "barco", "oatly", "naraya",
+    "yeo", "pokka", "ito en", "oishi", "pretz", "pepero", "lotte", "meiji", "calbee",
+    "tao kae noi", "so good", "belfoods", "sunny gold", "bernardi", "cedea", "minaku"
 ]
 
 
@@ -150,7 +166,10 @@ def main():
     parser.add_argument("--output-dir", default="ml_pipeline/output", help="Output directory")
     parser.add_argument("--download-images", action="store_true", help="Download front-of-pack CC-BY-SA images")
     parser.add_argument("--max-images", type=int, default=900, help="Max front images to download")
-    parser.add_argument("--id-pages", type=int, default=35, help="Pages of 50-item GS1 Indonesia (code:899*) queries")
+    parser.add_argument("--id-pages", type=int, default=35, help="End page of 50-item GS1 Indonesia (code:899*) queries")
+    parser.add_argument("--id-start-page", type=int, default=1, help="Start page for code:899* queries")
+    parser.add_argument("--country-pages", type=int, default=0, help="Additional pages of countries_tags:en:indonesia")
+    parser.add_argument("--skip-brand-queries", action="store_true", help="Skip per-brand queries (incremental wave)")
     args = parser.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)
@@ -163,9 +182,11 @@ def main():
     seen_canonical = set()
     image_tasks = []
 
-    query_plan = [(f"code:899* {q}", 1, 20) for q in INDONESIAN_RETAIL_QUERIES]
-    for p in range(1, args.id_pages + 1):
+    query_plan = [] if args.skip_brand_queries else [(f"code:899* {q}", 1, 20) for q in INDONESIAN_RETAIL_QUERIES]
+    for p in range(args.id_start_page, args.id_pages + 1):
         query_plan.append(("code:899*", p, 50))
+    for p in range(1, args.country_pages + 1):
+        query_plan.append(('countries_tags:"en:indonesia"', p, 50))
 
     for q_idx, (query, page_num, page_size) in enumerate(query_plan, start=1):
         params = urllib.parse.urlencode({
@@ -268,6 +289,29 @@ def main():
         print(f"Downloaded {downloaded}/{len(image_tasks)} front-of-pack images.")
 
     out_path = os.path.join(args.output_dir, "off_indonesia_catalog.json")
+    # Merge with any previously saved catalog entries so we monotonically grow coverage
+    if os.path.exists(out_path):
+        try:
+            with open(out_path, "r", encoding="utf-8") as prev_f:
+                prev_entries = json.load(prev_f)
+            existing_barcodes = {str(e.get("barcode")) for e in catalog_entries}
+            existing_canon = {re.sub(r"[^a-z0-9]", "", str(e.get("canonicalName", "")).lower()) for e in catalog_entries}
+            preserved = 0
+            for prev in prev_entries:
+                bc = str(prev.get("barcode") or "")
+                nc = re.sub(r"[^a-z0-9]", "", str(prev.get("canonicalName", "")).lower())
+                if bc and bc not in existing_barcodes and nc not in existing_canon:
+                    if prev.get("localImagePath") and not os.path.exists(prev["localImagePath"]):
+                        prev["localImagePath"] = None
+                    catalog_entries.append(prev)
+                    existing_barcodes.add(bc)
+                    existing_canon.add(nc)
+                    preserved += 1
+            if preserved > 0:
+                print(f"Preserved {preserved} previously harvested SKUs during incremental merge.")
+        except Exception as exc:
+            print(f"Warning: could not merge previous catalog: {exc}")
+
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(catalog_entries, f, ensure_ascii=False, indent=2)
 

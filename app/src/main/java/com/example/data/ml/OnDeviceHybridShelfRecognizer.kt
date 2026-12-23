@@ -168,7 +168,24 @@ class OnDeviceHybridShelfRecognizer(
                             decodedIndex = decodedIndex,
                             brandSiblingCounts = indexSnapshot.brandSiblingCounts,
                             relaxedOfflineMode = false
-                        )
+                        ) ?: run {
+                            // Fast 2-View Query TTA rescue: if outer shelf-rail clutter lowered similarity,
+                            // average the full crop vector with an 82% tight center crop vector and re-verify.
+                            val centerVec = embedInnerCenterCrop(crop, modelName)
+                            if (centerVec != null) {
+                                val averaged = averageAndNormalize(queryVec.values, centerVec)
+                                findVerifiedLocalMatch(
+                                    queryVec = averaged,
+                                    box2d = region.box2d,
+                                    ocrHints = ocrHints,
+                                    decodedIndex = decodedIndex,
+                                    brandSiblingCounts = indexSnapshot.brandSiblingCounts,
+                                    relaxedOfflineMode = false
+                                )
+                            } else {
+                                null
+                            }
+                        }
                     }
                 } finally {
                     if (crop !== bitmap && !crop.isRecycled) crop.recycle()
@@ -857,11 +874,50 @@ class OnDeviceHybridShelfRecognizer(
             // Single OCR token confirmation calibrated for single vs multi-variant brand families
             ocrMatchCount >= 1 && siblingSkuCount <= 1 && bestSim >= VISUAL_OCR_CONFIRM_THRESHOLD -> winner to bestSim
             ocrMatchCount >= 1 && siblingSkuCount >= 2 && bestSim >= MULTI_VARIANT_VISUAL_THRESHOLD && margin >= MIN_MULTI_VARIANT_MARGIN -> winner to bestSim
-            // Pure visual match when OCR is absent/blurry (requires high similarity + clear top-1/top-2 margin)
-            ocrTokens.isEmpty() && siblingSkuCount <= 1 && bestSim >= ULTRA_HIGH_VISUAL_THRESHOLD && margin >= MIN_PURE_VISUAL_MARGIN -> winner to bestSim
-            ocrTokens.isEmpty() && bestSim >= ULTRA_HIGH_MULTI_SIBLING_THRESHOLD && margin >= 0.08 -> winner to bestSim
+            // Pure visual match when OCR did not read the stylized brand logo (still strictly protected
+            // by conflicting-flavor & pack-size safety gates above + high Lowe's margin!)
+            ocrMatchCount == 0 && siblingSkuCount <= 1 && (
+                (bestSim >= ULTRA_HIGH_VISUAL_THRESHOLD && margin >= MIN_PURE_VISUAL_MARGIN) ||
+                    (bestSim >= 0.74 && margin >= 0.14)
+                ) -> winner to bestSim
+            ocrMatchCount == 0 && (
+                (bestSim >= ULTRA_HIGH_MULTI_SIBLING_THRESHOLD && margin >= 0.08) ||
+                    (bestSim >= 0.79 && margin >= 0.14)
+                ) -> winner to bestSim
             else -> null
         }
+    }
+
+    private suspend fun embedInnerCenterCrop(crop: Bitmap, expectedModel: String): FloatArray? {
+        if (crop.width < 48 || crop.height < 48 || crop.isRecycled) return null
+        val dx = (crop.width * 0.09f).toInt().coerceAtLeast(1)
+        val dy = (crop.height * 0.09f).toInt().coerceAtLeast(1)
+        val innerW = crop.width - 2 * dx
+        val innerH = crop.height - 2 * dy
+        if (innerW < 24 || innerH < 24) return null
+        val inner = runCatching { Bitmap.createBitmap(crop, dx, dy, innerW, innerH) }.getOrNull() ?: return null
+        return try {
+            val res = embedder.embed(inner)
+            if (res != null && res.modelName == expectedModel) res.values else null
+        } finally {
+            if (!inner.isRecycled) inner.recycle()
+        }
+    }
+
+    private fun averageAndNormalize(a: FloatArray, b: FloatArray): FloatArray {
+        if (a.size != b.size) return a
+        val out = FloatArray(a.size)
+        var sumSq = 0.0
+        for (i in a.indices) {
+            val v = (a[i] + b[i]) * 0.5f
+            out[i] = v
+            sumSq += v.toDouble() * v.toDouble()
+        }
+        val norm = kotlin.math.sqrt(sumSq).toFloat()
+        if (norm > 1e-6f) {
+            for (i in out.indices) out[i] = out[i] / norm
+        }
+        return out
     }
 
     internal fun findAlignedPriceBelowBox(
@@ -930,7 +986,7 @@ class OnDeviceHybridShelfRecognizer(
         const val VISUAL_OCR_CONFIRM_THRESHOLD = 0.72
         const val MULTI_VARIANT_VISUAL_THRESHOLD = 0.76
         const val ULTRA_HIGH_VISUAL_THRESHOLD = 0.78
-        const val ULTRA_HIGH_MULTI_SIBLING_THRESHOLD = 0.85
+        const val ULTRA_HIGH_MULTI_SIBLING_THRESHOLD = 0.83
         const val HIGH_CONFIDENCE_THRESHOLD = 0.80
         const val MIN_MULTI_VARIANT_MARGIN = 0.035
         const val MIN_PURE_VISUAL_MARGIN = 0.10

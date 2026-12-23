@@ -41,6 +41,34 @@ interface RakLensDao {
     @Query("UPDATE local_favorites SET quantity = :quantity WHERE id = :favoriteId")
     suspend fun setFavoriteQuantity(favoriteId: String, quantity: Int)
 
+    @Query(
+        """
+        UPDATE local_favorites
+        SET productName = :productName,
+            priceIdr = :priceIdr,
+            netContentValue = :netContentValue,
+            netContentUnit = :netContentUnit,
+            pricePer100Unit = :pricePer100Unit,
+            priceEstimated = :priceEstimated,
+            category = :category,
+            note = :note,
+            quantity = :quantity
+        WHERE id = :favoriteId
+        """
+    )
+    suspend fun updateFavoriteDetails(
+        favoriteId: String,
+        productName: String,
+        priceIdr: Double,
+        netContentValue: Double,
+        netContentUnit: String,
+        pricePer100Unit: Double,
+        priceEstimated: Boolean,
+        category: String,
+        note: String,
+        quantity: Int
+    )
+
     @Query("DELETE FROM local_favorites WHERE id = :favoriteId")
     suspend fun deleteFavorite(favoriteId: String)
 
@@ -109,7 +137,7 @@ interface RakLensDao {
     suspend fun clearScanTelemetry()
 
     // === Phase 1 & 5: On-Device Visual Product Embeddings ===
-    @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 AND embeddingModel = :model ORDER BY updatedAtMillis DESC LIMIT 2500")
+    @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 AND embeddingModel = :model ORDER BY updatedAtMillis DESC LIMIT 4000")
     suspend fun getActiveEmbeddingsForModel(model: String): List<VisualProductEmbeddingRow>
 
     @Query("SELECT * FROM visual_product_embeddings WHERE isFlaggedWrong = 0 ORDER BY updatedAtMillis DESC")

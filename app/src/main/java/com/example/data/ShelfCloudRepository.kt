@@ -245,6 +245,76 @@ class ShelfCloudRepository(
         }
     }
 
+    suspend fun updateScanHistorySummary(
+        scanId: String,
+        analysis: ShelfAnalysisResult
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/scan_history/$scanId"
+        return try {
+            val uid = requireUserId()
+            require(scanId.isNotBlank()) { "ID riwayat tidak valid." }
+            val winner = analysis.winner ?: return Result.success(Unit)
+            val docRef = db.collection("users")
+                .document(uid)
+                .collection("scan_history")
+                .document(scanId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "goalName" to analysis.goal.name,
+                    "winnerName" to winner.product.name.trim().ifBlank { "Produk Pilihan" }.take(140),
+                    "winnerPricePer100" to winner.pricePer100Unit.safeBounded(0.0, 100_000_000.0),
+                    "winnerUnit" to normalizeUnit(winner.product.netContentUnit.symbol),
+                    "heroSavingsBadge" to analysis.heroSavingsBadge.trim().take(200),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFavoriteDetails(
+        favoriteId: String,
+        priceIdr: Double,
+        netContentValue: Double,
+        netContentUnitSymbol: String,
+        pricePer100Unit: Double,
+        note: String
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/favorites/$favoriteId"
+        return try {
+            val uid = requireUserId()
+            require(favoriteId.isNotBlank()) { "ID favorit tidak valid." }
+            val docRef = db.collection("users")
+                .document(uid)
+                .collection("favorites")
+                .document(favoriteId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "priceIdr" to priceIdr.safeBounded(100.0, 100_000_000.0),
+                    "netContentValue" to netContentValue.safeBounded(1.0, 1_000_000.0),
+                    "netContentUnit" to normalizeUnit(netContentUnitSymbol),
+                    "pricePer100Unit" to pricePer100Unit.safeBounded(0.0, 100_000_000.0),
+                    "priceEstimated" to false,
+                    "note" to note.trim().take(200),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteFavorite(favoriteId: String): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/favorites/$favoriteId"
         return try {

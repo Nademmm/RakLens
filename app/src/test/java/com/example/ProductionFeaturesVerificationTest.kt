@@ -21,14 +21,23 @@ import com.example.domain.NutritionGradeCalculator
 import com.example.domain.ShelfMathEngine
 import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
+import com.example.model.FavoriteProductEntity
 import com.example.model.NetUnit
 import com.example.model.NutritionDetails
 import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
+import com.example.model.ScanHistoryEntity
+import com.example.model.ScanHistoryItem
+import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
+import com.example.ui.CloudHistoryViewModel
+import com.example.ui.CloudUiState
 import com.example.ui.components.CaptureHomeView
 import com.example.ui.components.ComparisonSectionHeader
+import com.example.ui.components.FavoritesTabScreen
+import com.example.ui.components.HeroVerdictCard
+import com.example.ui.components.HistoryTabScreen
 import com.example.ui.components.OnboardingDialog
 import com.example.ui.components.PriceHistoryAnalyzer
 import com.example.ui.components.PrivacyPolicyDialog
@@ -276,5 +285,164 @@ class ProductionFeaturesVerificationTest {
             }
         }
         composeRule.onNodeWithTag("privacy_policy_dialog").assertIsDisplayed()
+    }
+
+    @Test
+    fun autoSaveScanHistory_savesImmediatelyOncePerSessionAndHeroFavoriteToggles() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, RakLensDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val localRepo = LocalRakLensRepository(db.dao())
+            val vm = CloudHistoryViewModel(
+                repository = null,
+                currentUserId = "",
+                localRepository = localRepo
+            )
+            val analysis = ShelfMathEngine.evaluate(
+                products = listOf(sampleProduct(id = "a1"), sampleProduct(id = "a2", name = "Indomilk 1L", price = 21000.0)),
+                goal = ShoppingGoal.PALING_HEMAT,
+                aiShelfSummary = "Ringkas."
+            )
+
+            vm.autoSaveScanHistory("session_1", analysis)
+            vm.autoSaveScanHistory("session_1", analysis) // Same session must not duplicate
+            for (attempt in 1..20) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                if (localRepo.observeScanHistory().first().isNotEmpty()) break
+                Thread.sleep(50L)
+            }
+
+            val saved = localRepo.observeScanHistory().first()
+            assertEquals(1, saved.size)
+            assertEquals("Ultra Milk Full Cream 1000ml", saved.single().winnerName)
+
+            var favClicked = false
+            composeRule.setContent {
+                RakLensTheme(darkTheme = false) {
+                    HeroVerdictCard(
+                        analysis = analysis,
+                        isWinnerFavorite = false,
+                        onToggleWinnerFavorite = { favClicked = true }
+                    )
+                }
+            }
+            composeRule.onNodeWithTag("hero_favorite_button").performClick()
+            assertTrue(favClicked)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun historyDetailFlow_switchesGoalRecalculatesAndPersists() {
+        val entry = ScanHistoryEntity(
+            id = "h1",
+            goalName = ShoppingGoal.PALING_HEMAT.name,
+            winnerName = "Teh Manis 500ml",
+            winnerPricePer100 = 1000.0,
+            winnerUnit = "ml",
+            itemCount = 2,
+            summaryItems = listOf(
+                ScanHistoryItem(
+                    name = "Teh Manis 500ml",
+                    priceIdr = 5000.0,
+                    netContentValue = 500.0,
+                    netContentUnit = "ml",
+                    pricePer100Unit = 1000.0,
+                    sugarGPerPack = 40.0,
+                    proteinGPerPack = 0.0,
+                    caloriesKcalPerPack = 160.0
+                ),
+                ScanHistoryItem(
+                    name = "Teh Tawar 500ml",
+                    priceIdr = 6500.0,
+                    netContentValue = 500.0,
+                    netContentUnit = "ml",
+                    pricePer100Unit = 1300.0,
+                    sugarGPerPack = 0.0,
+                    proteinGPerPack = 0.0,
+                    caloriesKcalPerPack = 0.0
+                )
+            )
+        )
+        var persistedAnalysis: ShelfAnalysisResult? = null
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                HistoryTabScreen(
+                    state = CloudUiState.Success(listOf(entry)),
+                    onDeleteHistory = {},
+                    onRetry = {},
+                    onGoToScan = {},
+                    onUpdateHistory = { _, updated -> persistedAnalysis = updated }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("history_card_h1").performClick()
+        composeRule.onNodeWithTag("history_detail_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_goal_RENDAH_GULA").performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull(persistedAnalysis)
+        assertEquals(ShoppingGoal.RENDAH_GULA, persistedAnalysis?.goal)
+        assertEquals("Teh Tawar 500ml", persistedAnalysis?.winner?.product?.name)
+    }
+
+    @Test
+    fun favoritesFlow_opensEditSortAndShare() {
+        val fav1 = FavoriteProductEntity(
+            id = "f1",
+            productName = "Ultra Milk Full Cream 1000ml",
+            priceIdr = 19500.0,
+            netContentValue = 1000.0,
+            netContentUnit = "ml",
+            pricePer100Unit = 1950.0,
+            sugarGPerPack = 48.0,
+            proteinGPerPack = 32.0,
+            caloriesKcalPerPack = 600.0,
+            quantity = 1
+        )
+        val fav2 = FavoriteProductEntity(
+            id = "f2",
+            productName = "Teh Tawar 500ml",
+            priceIdr = 5500.0,
+            netContentValue = 500.0,
+            netContentUnit = "ml",
+            pricePer100Unit = 1100.0,
+            sugarGPerPack = 0.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 0.0,
+            quantity = 2
+        )
+        var sharedText: String? = null
+        var editedName: String? = null
+        composeRule.setContent {
+            RakLensTheme(darkTheme = false) {
+                FavoritesTabScreen(
+                    state = CloudUiState.Success(listOf(fav1, fav2)),
+                    onTogglePurchased = { _, _ -> },
+                    onDeleteFavorite = {},
+                    onClearPurchased = {},
+                    onRetry = {},
+                    onGoToScan = {},
+                    onUpdateFavorite = { _, name, _, _, _, _, _, _ -> editedName = name },
+                    onShareFavorites = { sharedText = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("favorites_sort_RENDAH_GULA").performClick()
+        composeRule.onNodeWithTag("share_favorites_button").performClick()
+        val capturedShare = sharedText
+        assertNotNull(capturedShare)
+        assertTrue(capturedShare!!.contains("Ultra Milk Full Cream 1000ml"))
+        assertTrue(!capturedShare.contains("\u2014"))
+
+        composeRule.onNodeWithTag("edit_favorite_f2").performScrollTo().performClick()
+        composeRule.onNodeWithTag("edit_favorite_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("save_favorite_edit_button").performScrollTo().performClick()
+        assertEquals("Teh Tawar 500ml", editedName)
     }
 }

@@ -20,7 +20,7 @@ import json
 import os
 import re
 import numpy as np
-from PIL import Image, ImageEnhance
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
@@ -50,14 +50,27 @@ def quantize_int8_to_base64(vec: np.ndarray) -> str:
     return base64.b64encode(q.tobytes()).decode("ascii")
 
 
-def embed_five_shelf_views(embedder, img_path: str):
+def apply_warm_led_tint(pil_rgb: Image.Image) -> Image.Image:
+    """Simulates warm minimarket fluorescent/LED aisle lighting."""
+    arr = np.asarray(pil_rgb, dtype=np.float32)
+    arr[..., 0] = np.clip(arr[..., 0] * 1.06, 0, 255)
+    arr[..., 2] = np.clip(arr[..., 2] * 0.90, 0, 255)
+    return Image.fromarray(arr.astype(np.uint8), mode="RGB")
+
+
+def embed_nine_shelf_views(embedder, img_path: str):
     """
-    Computes a robust averaged L2-normalized MobileNetV3-Small vector across 5 minimarket shelf views:
+    Computes a robust averaged L2-normalized MobileNetV3-Small prototype across 9 realistic
+    minimarket shelf views:
       1. Clean front-of-pack photo
-      2. Tight 86% center crop (isolates brand logo & flavor band from shelf rails)
-      3. Dim lower-shelf lighting (0.72x brightness)
-      4. Bright upper-shelf glare (1.18x brightness)
-      5. Mild handheld tilt (+4 deg rotation)
+      2. Tight 82% center crop (isolates brand logo & flavor band from shelf rails)
+      3. Slightly padded wide crop (simulates loose detector box with shelf edge)
+      4. Dim lower-shelf lighting (0.68x brightness)
+      5. Bright overhead LED glare (1.20x brightness, 0.92x contrast)
+      6. Warm minimarket aisle tint
+      7. Handheld left tilt (-5 deg)
+      8. Handheld right tilt (+5 deg)
+      9. Mild handheld motion/defocus (GaussianBlur radius=0.7)
     """
     with Image.open(img_path) as pil_raw:
         pil_rgb = pil_raw.convert("RGB")
@@ -66,13 +79,19 @@ def embed_five_shelf_views(embedder, img_path: str):
             return None
 
         views = [pil_rgb]
-        dx = int(w * 0.07)
-        dy = int(h * 0.07)
+        dx = int(w * 0.09)
+        dy = int(h * 0.09)
         if w - 2 * dx >= 32 and h - 2 * dy >= 32:
             views.append(pil_rgb.crop((dx, dy, w - dx, h - dy)))
-        views.append(ImageEnhance.Brightness(pil_rgb).enhance(0.72))
-        views.append(ImageEnhance.Brightness(pil_rgb).enhance(1.18))
-        views.append(pil_rgb.rotate(4, resample=Image.Resampling.BILINEAR, fillcolor=(240, 240, 240)))
+        pad = max(2, int(min(w, h) * 0.05))
+        views.append(ImageOps.expand(pil_rgb, border=pad, fill=(210, 210, 210)))
+        views.append(ImageEnhance.Brightness(pil_rgb).enhance(0.68))
+        glare = ImageEnhance.Brightness(pil_rgb).enhance(1.20)
+        views.append(ImageEnhance.Contrast(glare).enhance(0.92))
+        views.append(apply_warm_led_tint(pil_rgb))
+        views.append(pil_rgb.rotate(-5, resample=Image.Resampling.BILINEAR, fillcolor=(215, 215, 215)))
+        views.append(pil_rgb.rotate(5, resample=Image.Resampling.BILINEAR, fillcolor=(215, 215, 215)))
+        views.append(pil_rgb.filter(ImageFilter.GaussianBlur(radius=0.7)))
 
         vecs = []
         for view in views:
@@ -145,7 +164,7 @@ def main():
             if not img_path or not os.path.exists(img_path):
                 continue
             try:
-                vec = embed_five_shelf_views(embedder, img_path)
+                vec = embed_nine_shelf_views(embedder, img_path)
                 if vec is None:
                     continue
                 unit = item.get("unit", "g")
@@ -170,10 +189,10 @@ def main():
                     "embeddingModel": "mobilenet_v3_small",
                     "vectorFormat": "int8",
                     "embeddingBase64": quantize_int8_to_base64(vec),
-                    "sampleCount": 5
+                    "sampleCount": 9
                 })
                 if len(seed_rows) % 100 == 0:
-                    print(f"  Embedded {len(seed_rows)} products (5-view Int8)...")
+                    print(f"  Embedded {len(seed_rows)} products (9-view Int8)...")
             except Exception as exc:
                 print(f"  Skipped {img_path}: {exc}")
 
