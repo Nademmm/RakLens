@@ -16,7 +16,7 @@ import java.util.zip.GZIPInputStream
 private const val TAG = "BundledMlSeedLoader"
 private const val PREFS_NAME = "raklens_ml_seed_prefs"
 private const val KEY_SEED_VERSION = "bundled_visual_seed_version"
-private const val CURRENT_SEED_VERSION = 9
+private const val CURRENT_SEED_VERSION = 10
 
 data class VisualSeedGuard(
     val hsv12: FloatArray?,
