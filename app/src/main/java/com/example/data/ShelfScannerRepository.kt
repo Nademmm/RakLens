@@ -8,6 +8,7 @@ import com.example.data.ml.HybridRecognitionResult
 import com.example.data.ml.HybridRouteStrategy
 import com.example.data.ml.OnDeviceHybridShelfRecognizer
 import com.example.domain.IndonesianProductCatalog
+import com.example.domain.ShelfMathEngine
 import com.example.domain.ShelfProductPostProcessor
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
@@ -420,13 +421,17 @@ class ShelfScannerRepository(
 
         // Phase 1-4: On-Device ML First Pass (Visual Embeddings + Detector + Optional Gemini Nano)
         val hybridPass = hybridRecognizer?.let { recognizer ->
-            onStageText("Mencocokkan produk dengan ML & indeks visual di perangkat...")
+            onStageText(
+                if (isEn) "Matching products with on-device ML & visual index..."
+                else "Mencocokkan produk dengan ML & indeks visual di perangkat..."
+            )
             runCatching {
                 recognizer.recognizeShelfOnDevice(
                     bitmap = bitmap,
                     ocrHints = ocrHints,
                     localRepository = localRepository,
-                    cloudProfiles = cloudProfiles
+                    cloudProfiles = cloudProfiles,
+                    defaultCurrency = resolvedCurrency
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -444,10 +449,12 @@ class ShelfScannerRepository(
         if (hybridPass != null && routeDecision.strategy == HybridRouteStrategy.PURE_ON_DEVICE_ML) {
             val nanoUsed = hybridPass.nanoResolvedCount > 0
             val modelLabel = if (nanoUsed) "on-device-ml+gemini-nano" else "on-device-ml"
-            val summary = if (nanoUsed) {
-                "Terdeteksi ${hybridPass.onDeviceProducts.size} produk unik sepenuhnya di perangkat (Indeks ML + Gemini Nano, 0 kuota cloud)."
-            } else {
-                "Terdeteksi ${hybridPass.onDeviceProducts.size} produk unik sepenuhnya oleh ML di perangkat (0 kuota cloud)."
+            val count = hybridPass.onDeviceProducts.size
+            val summary = when {
+                isEn && nanoUsed -> "Detected $count unique products fully on-device (ML Index + Gemini Nano, 0 cloud quota)."
+                isEn -> "Detected $count unique products fully via on-device ML (0 cloud quota)."
+                nanoUsed -> "Terdeteksi $count produk unik sepenuhnya di perangkat (Indeks ML + Gemini Nano, 0 kuota cloud)."
+                else -> "Terdeteksi $count produk unik sepenuhnya oleh ML di perangkat (0 kuota cloud)."
             }
             val zeroCloudResponse = GeminiShelfResponse(
                 products = hybridPass.onDeviceProducts,
@@ -457,7 +464,8 @@ class ShelfScannerRepository(
                 onDeviceMatchedCount = hybridPass.onDeviceProducts.size,
                 llmCallsMade = 0,
                 modelUsed = modelLabel,
-                detectorBoxesFound = hybridPass.detectorBoxes.size
+                detectorBoxesFound = hybridPass.detectorBoxes.size,
+                detectedCurrency = resolvedCurrency
             )
             putCachedShelfResponse(fingerprint, zeroCloudResponse)
             return zeroCloudResponse
@@ -465,14 +473,19 @@ class ShelfScannerRepository(
 
         // Route B: ML Primary + 1 Ultra-Light LLM Price/Promo/Identity Auditor Call
         if (hybridPass != null && routeDecision.strategy == HybridRouteStrategy.ML_PRIMARY_LLM_AUDIT) {
-            onStageText("ML mengenali ${hybridPass.onDeviceProducts.size} produk, LLM mengaudit harga & promo rumit...")
+            onStageText(
+                if (isEn) "ML matched ${hybridPass.onDeviceProducts.size} items, LLM auditing prices & promos..."
+                else "ML mengenali ${hybridPass.onDeviceProducts.size} produk, LLM mengaudit harga & promo rumit..."
+            )
             val auditOutcome = runCatching {
                 auditMlRecognizedShelfWithLlm(
                     transportBitmap = optimizedBitmap,
                     mlProducts = hybridPass.onDeviceProducts,
                     ocrHints = ocrHints,
                     cloudProfiles = cloudProfiles,
-                    hasComplexPromo = routeDecision.hasComplexPromoSignal
+                    hasComplexPromo = routeDecision.hasComplexPromoSignal,
+                    language = language,
+                    resolvedCurrency = resolvedCurrency
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -480,7 +493,7 @@ class ShelfScannerRepository(
             }.getOrNull()
 
             if (auditOutcome != null && auditOutcome.products.isNotEmpty()) {
-                val crossVerified = crossVerifyProductsWithLocalOcr(auditOutcome.products, ocrHints)
+                val crossVerified = crossVerifyProductsWithLocalOcr(auditOutcome.products, ocrHints, cloudProfiles)
                 val auditedResponse = GeminiShelfResponse(
                     products = crossVerified,
                     shelfSummary = auditOutcome.summary,
@@ -489,7 +502,8 @@ class ShelfScannerRepository(
                     onDeviceMatchedCount = (hybridPass.onDeviceProducts.size - auditOutcome.correctedCount).coerceAtLeast(0),
                     llmCallsMade = 1,
                     modelUsed = "ml-audit+${auditOutcome.modelLabel}",
-                    detectorBoxesFound = hybridPass.detectorBoxes.size
+                    detectorBoxesFound = hybridPass.detectorBoxes.size,
+                    detectedCurrency = resolvedCurrency
                 )
                 putCachedShelfResponse(fingerprint, auditedResponse)
                 // LLM-as-Teacher: auto-heal any corrected ML embeddings + learn any missed edge products!
@@ -502,15 +516,21 @@ class ShelfScannerRepository(
                 return auditedResponse
             } else {
                 // Cloud overloaded/offline during audit -> return ML's already-recognized shelf cleanly!
+                val count = hybridPass.onDeviceProducts.size
                 val offlineAuditFallback = GeminiShelfResponse(
                     products = hybridPass.onDeviceProducts,
-                    shelfSummary = "Server AI cloud sedang padat saat audit promo. Menampilkan ${hybridPass.onDeviceProducts.size} produk dari ML lokal (0 kuota cloud).",
+                    shelfSummary = if (isEn) {
+                        "Cloud AI busy during promo audit. Showing $count products matched by on-device ML (0 cloud quota)."
+                    } else {
+                        "Server AI cloud sedang padat saat audit promo. Menampilkan $count produk dari ML lokal (0 kuota cloud)."
+                    },
                     duplicateMergedCount = 0,
                     skippedObscuredCount = 0,
-                    onDeviceMatchedCount = hybridPass.onDeviceProducts.size,
+                    onDeviceMatchedCount = count,
                     llmCallsMade = 0,
                     modelUsed = "on-device-ml-offline",
-                    detectorBoxesFound = hybridPass.detectorBoxes.size
+                    detectorBoxesFound = hybridPass.detectorBoxes.size,
+                    detectedCurrency = resolvedCurrency
                 )
                 return offlineAuditFallback
             }
@@ -518,13 +538,18 @@ class ShelfScannerRepository(
 
         // Route C: Hybrid Collage Batch (ML solved part of the shelf; 1..6 unknown crops stitched into ONE LLM call!)
         if (hybridPass != null && routeDecision.strategy == HybridRouteStrategy.HYBRID_COLLAGE_BATCH) {
-            onStageText("ML lokal mengenali ${hybridPass.onDeviceProducts.size} produk, melengkapi ${hybridPass.unknownRegions.size} produk baru dalam 1 kolase...")
+            onStageText(
+                if (isEn) "Local ML matched ${hybridPass.onDeviceProducts.size} items, resolving ${hybridPass.unknownRegions.size} new items in 1 collage..."
+                else "ML lokal mengenali ${hybridPass.onDeviceProducts.size} produk, melengkapi ${hybridPass.unknownRegions.size} produk baru dalam 1 kolase..."
+            )
             val batchResult = runCatching {
                 identifyUnknownCropsCollageBatch(
                     fullBitmap = bitmap,
                     unknownRegions = hybridPass.unknownRegions.map { it.box2d },
                     ocrHints = ocrHints,
                     cloudProfiles = cloudProfiles,
+                    language = language,
+                    resolvedCurrency = resolvedCurrency,
                     onStageText = onStageText
                 )
             }.onFailure { err ->
@@ -533,7 +558,7 @@ class ShelfScannerRepository(
             }.getOrNull()
 
             if (batchResult != null && batchResult.first.isNotEmpty()) {
-                val newlyResolved = crossVerifyProductsWithLocalOcr(batchResult.first, ocrHints)
+                val newlyResolved = crossVerifyProductsWithLocalOcr(batchResult.first, ocrHints, cloudProfiles)
                 val mergedProcessed = ShelfProductPostProcessor.process(
                     rawProducts = hybridPass.onDeviceProducts + newlyResolved,
                     reportedSkippedObscured = 0,
@@ -547,13 +572,18 @@ class ShelfScannerRepository(
                 )
                 val hybridResponse = GeminiShelfResponse(
                     products = mergedProcessed.products,
-                    shelfSummary = "Mode Hybrid ML+LLM: ${hybridPass.onDeviceProducts.size} produk dikenali lokal dan ${newlyResolved.size} produk baru dilengkapi dalam 1 panggilan kolase.",
+                    shelfSummary = if (isEn) {
+                        "Hybrid ML+LLM: ${hybridPass.onDeviceProducts.size} items matched on-device and ${newlyResolved.size} new items resolved in 1 collage call."
+                    } else {
+                        "Mode Hybrid ML+LLM: ${hybridPass.onDeviceProducts.size} produk dikenali lokal dan ${newlyResolved.size} produk baru dilengkapi dalam 1 panggilan kolase."
+                    },
                     duplicateMergedCount = mergedProcessed.duplicateMergedCount,
                     skippedObscuredCount = 0,
                     onDeviceMatchedCount = hybridPass.onDeviceProducts.size,
                     llmCallsMade = 1,
                     modelUsed = "hybrid-ml+${batchResult.second}",
-                    detectorBoxesFound = hybridPass.detectorBoxes.size
+                    detectorBoxesFound = hybridPass.detectorBoxes.size,
+                    detectedCurrency = resolvedCurrency
                 )
                 putCachedShelfResponse(fingerprint, hybridResponse)
                 return hybridResponse
@@ -580,6 +610,7 @@ class ShelfScannerRepository(
             ""
         }
 
+        val currencyHintSection = "\nDETECTED_SHELF_CURRENCY: ${resolvedCurrency.code} (${resolvedCurrency.symbol}). Interpret numeric shelf tags according to this currency unless a different symbol is clearly printed."
         val outputLangInstruction = if (isEn) {
             "Write 'shelf_summary' and 'short_insight' in natural, concise English."
         } else {
@@ -596,7 +627,7 @@ class ShelfScannerRepository(
             2. Smart Anti-Duplicate vs Distinct Variants: Merge into 1 entry + 'facing_count' ONLY when brand, flavor/variant/color, AND net size are 100% identical. Neighboring items of the same brand with DIFFERENT COLOR, FLAVOR, or SIZE (e.g. 250ml vs 1L, 12 fl oz vs 20 fl oz, Chocolate vs Strawberry) are DISTINCT SKUs!
             3. Price, Currency & Net Content: Copy the exact shelf price tag into 'price_evidence' (including currency symbol like Rp, $, €, £, S$, ¥; use final promo price if crossed out) + 'is_price_estimated': false; if unreadable, set null + true. Support metric & imperial units (ml, L, fl oz, g, kg, oz, lb, pcs, sheets/lembar, roll) and multipacks (e.g. 6 x 200ml = 1200ml). Convert 1L=1000ml, 1kg=1000g.
             4. Category & Nutrition: 'non_food' must have sugar=0, protein=0, calories=0, is_nutrition_estimated=false. 'food_beverage' must report TOTAL nutrition for 1 whole pack (per serving x servings_per_pack; plain water=0).
-            5. Token Efficiency & Box Precision: 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 tightly wraps 1 front-facing unit of each unique SKU. Keep 'short_insight' <= 4 words or null. $outputLangInstruction$detectorTargetSection$ocrHintSection$onDeviceAnchorSection
+            5. Token Efficiency & Box Precision: 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 tightly wraps 1 front-facing unit of each unique SKU. Keep 'short_insight' <= 4 words or null. $outputLangInstruction$currencyHintSection$detectorTargetSection$ocrHintSection$onDeviceAnchorSection
         """.trimIndent()
 
         val inputContent = content {
@@ -610,15 +641,15 @@ class ShelfScannerRepository(
                 onStatus = onStageText,
                 useDeepThinking = useDeepThinking
             ) { model ->
-                onStageText("Mendeteksi semua produk unik di rak...")
+                onStageText(if (isEn) "Detecting all unique products on shelf..." else "Mendeteksi semua produk unik di rak...")
                 val jsonText = coroutineScope {
                     val stageTicker = launch {
                         delay(3_500L)
-                        onStageText("Menyapu seluruh baris rak (atas ke bawah)...")
+                        onStageText(if (isEn) "Sweeping every shelf row (top to bottom)..." else "Menyapu seluruh baris rak (atas ke bawah)...")
                         delay(5_500L)
-                        onStageText("Memverifikasi label harga & gizi BPOM...")
+                        onStageText(if (isEn) "Verifying price tags & nutrition facts..." else "Memverifikasi label harga & gizi BPOM...")
                         delay(6_000L)
-                        onStageText("Menyaring duplikat & menghitung per 100ml/g...")
+                        onStageText(if (isEn) "Deduplicating & normalizing unit prices..." else "Menyaring duplikat & menghitung per 100ml/g...")
                     }
                     try {
                         generateJsonRecoveringStopped(model, inputContent)
@@ -629,7 +660,7 @@ class ShelfScannerRepository(
                 if (jsonText.isBlank()) {
                     throw IOException("AI mengembalikan respons kosong.")
                 }
-                onStageText("Menyaring duplikat & menghitung per 100ml/g...")
+                onStageText(if (isEn) "Deduplicating & normalizing unit prices..." else "Menyaring duplikat & menghitung per 100ml/g...")
                 val parsedRaw = parseRawProductsFromJson(jsonText)
                 preDedupRawProducts.clear()
                 preDedupRawProducts.addAll(parsedRaw.rawProducts)
@@ -647,6 +678,8 @@ class ShelfScannerRepository(
                 cloudProfiles = cloudProfiles,
                 hybridPass = hybridPass,
                 cloudError = cloudError,
+                language = language,
+                resolvedCurrency = resolvedCurrency,
                 onStageText = onStageText
             )
             if (offlineFallback != null) {
@@ -687,7 +720,10 @@ class ShelfScannerRepository(
                 uncoveredPriceTagCount = uncoveredPriceTags.size
             )
         ) {
-            onStageText("Menyisir ulang celah rak (zoom otomatis) agar tidak ada produk terlewat...")
+            onStageText(
+                if (isEn) "Rescanning missed shelf gaps (auto-zoom) for 100% recall..."
+                else "Menyisir ulang celah rak (zoom otomatis) agar tidak ada produk terlewat..."
+            )
             totalLlmCalls++
             attemptLowRecallRescue(
                 fullBitmap = bitmap,
@@ -697,7 +733,9 @@ class ShelfScannerRepository(
                 uncoveredOcrHints = uncoveredHints,
                 uncoveredPriceTags = uncoveredPriceTags,
                 uncoveredDetectorBoxes = uncoveredDetectorRegions.map { it.box2d },
-                cloudProfiles = cloudProfiles
+                cloudProfiles = cloudProfiles,
+                language = language,
+                resolvedCurrency = resolvedCurrency
             )
         } else {
             baseResponse
@@ -1006,31 +1044,39 @@ class ShelfScannerRepository(
         mlProducts: List<RawShelfProduct>,
         ocrHints: ShelfOcrHints,
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>,
-        hasComplexPromo: Boolean
+        hasComplexPromo: Boolean,
+        language: AppLanguage = AppLanguage.EN,
+        resolvedCurrency: RetailCurrency = RetailCurrency.IDR
     ): MlAuditOutcome {
+        val isEn = language == AppLanguage.EN
         val mlListing = mlProducts.joinToString("\n") { p ->
-            val priceState = if (p.isPriceEstimated) "ESTIMASI(butuh cek tag)" else "Rp ${p.priceIdr.roundToInt()}"
-            "- id=${p.id} | \"${p.name}\" | box=[${p.box2d.ymin},${p.box2d.xmin},${p.box2d.ymax},${p.box2d.xmax}] | harga_awal=$priceState"
+            val priceState = if (p.isPriceEstimated) {
+                "ESTIMATED(verify tag)"
+            } else {
+                ShelfMathEngine.formatMoney(p.priceIdr, resolvedCurrency)
+            }
+            "- id=${p.id} | \"${p.name}\" | box=[${p.box2d.ymin},${p.box2d.xmin},${p.box2d.ymax},${p.box2d.xmax}] | initial_price=$priceState"
         }
         val ocrBlock = ocrHints.buildPromptHintBlock(maxPrices = 24, maxProducts = 16).let {
             if (it.isNotBlank()) "\n\n$it" else ""
         }
         val promoFocus = if (hasComplexPromo) {
-            "PERHATIAN PROMO: Ada sinyal promo/harga bertingkat (Member/Beli X Gratis Y/Coretan) di rak ini. Pastikan membaca harga FINAL yang benar dan menyalin teks promo lengkap ke 'promo_label_seen'."
+            "PROMO ALERT: Complex promo or tiered/member pricing detected. Read the FINAL applicable price carefully and copy the promo text into 'promo_label_seen'."
         } else {
-            "Pastikan membaca tag harga yang paling tepat di bawah tiap produk serta teks promo jika ada."
+            "Read the exact shelf price tag beneath each product and copy any promo label if present."
         }
+        val summaryLang = if (isEn) "English" else "Bahasa Indonesia"
         val prompt = """
-            Auditor Harga, Promo & Verifikator ML untuk minimarket Indonesia.
-            Mesin ML lokal sudah mengenali produk berikut di foto rak ini:
+            Global & Indonesian Retail Price Auditor & ML Verifier (Currency: ${resolvedCurrency.code} ${resolvedCurrency.symbol}).
+            On-device ML already recognized these products:
             $mlListing
 
-            TUGAS RINGKAS (JANGAN ulangi pengenalan produk yang sudah benar):
+            CONCISE TASK (DO NOT redo items that are already correct):
             1. $promoFocus
-            2. Untuk SETIAP id di atas, kembalikan entri di 'audited_items' dengan harga final akurat ('price_idr', 'price_evidence', 'is_price_estimated', 'promo_label_seen').
-            3. Jika ternyata ML salah mengenali varian/rasa/kemasan edisi baru pada kotak tersebut, set 'is_ml_wrong': true dan isi 'corrected_brand', 'corrected_name', 'corrected_net_value', 'corrected_net_unit'. Jika ML sudah benar, set 'is_ml_wrong': false.
-            4. Jika ada produk unik lain yang jelas terlihat di foto tetapi terlewat oleh ML, masukkan ke 'missed_products' (kosongkan [] jika tidak ada).
-            5. Tulis 1 kalimat 'shelf_summary' dalam Bahasa Indonesia.$ocrBlock
+            2. For EVERY id above, return an entry in 'audited_items' with the accurate final price ('price_idr', 'price_evidence', 'is_price_estimated', 'promo_label_seen').
+            3. If ML misidentified the flavor/variant/edition on that box, set 'is_ml_wrong': true and fill 'corrected_brand', 'corrected_name', 'corrected_net_value', 'corrected_net_unit'. Otherwise set 'is_ml_wrong': false.
+            4. If any other unique product is clearly visible on the shelf but missed by ML, include it in 'missed_products' (empty [] if none).
+            5. Write 1 concise sentence for 'shelf_summary' in $summaryLang.$ocrBlock
         """.trimIndent()
 
         val input = content {
@@ -1081,17 +1127,24 @@ class ShelfScannerRepository(
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>,
         hybridPass: com.example.data.ml.HybridRecognitionResult?,
         cloudError: Exception,
+        language: AppLanguage = AppLanguage.EN,
+        resolvedCurrency: RetailCurrency = RetailCurrency.IDR,
         onStageText: (String) -> Unit = {}
     ): GeminiShelfResponse? {
+        val isEn = language == AppLanguage.EN
         val recognizer = hybridRecognizer ?: return null
-        onStageText("AI cloud padat/offline, mengaktifkan hasil ML lokal di perangkat...")
+        onStageText(
+            if (isEn) "Cloud AI busy/offline, activating on-device ML fallback..."
+            else "AI cloud padat/offline, mengaktifkan hasil ML lokal di perangkat..."
+        )
         val recovered = runCatching {
             recognizer.recognizeShelfOfflineFallback(
                 bitmap = bitmap,
                 ocrHints = ocrHints,
                 localRepository = localRepository,
                 cloudProfiles = cloudProfiles,
-                existingPass = hybridPass
+                existingPass = hybridPass,
+                defaultCurrency = resolvedCurrency
             )
         }.onFailure { err ->
             if (err is CancellationException) throw err
@@ -1106,13 +1159,18 @@ class ShelfScannerRepository(
         )
         return GeminiShelfResponse(
             products = verified,
-            shelfSummary = "Server AI cloud sedang padat/offline. Menampilkan ${verified.size} produk yang dikenali oleh ML lokal di perangkat (0 kuota cloud).",
+            shelfSummary = if (isEn) {
+                "Cloud AI is busy or offline. Showing ${verified.size} products recognized by on-device ML (0 cloud quota)."
+            } else {
+                "Server AI cloud sedang padat/offline. Menampilkan ${verified.size} produk yang dikenali oleh ML lokal di perangkat (0 kuota cloud)."
+            },
             duplicateMergedCount = 0,
             skippedObscuredCount = 0,
             onDeviceMatchedCount = verified.size,
             llmCallsMade = 0,
             modelUsed = "on-device-ml-offline",
-            detectorBoxesFound = hybridPass?.detectorBoxes?.size ?: verified.size
+            detectorBoxesFound = hybridPass?.detectorBoxes?.size ?: verified.size,
+            detectedCurrency = resolvedCurrency
         )
     }
 
@@ -1179,7 +1237,7 @@ class ShelfScannerRepository(
                         // Crisp 1920px OCR directly inside the box contradicts LLM pack size -> align net size
                         // and recalibrate BPOM nutrition so Rp/100ml and sugar/pack are accurate!
                         val cleanSize = if (ocrNet.first % 1.0 == 0.0) ocrNet.first.toInt().toString() else ocrNet.first.toString()
-                        val sizePattern = Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg)\b""", RegexOption.IGNORE_CASE)
+                        val sizePattern = Regex("""\b\d+(?:[.,]\d+)?\s*(?:fl\s*\.?\s*oz|oz|lbs?|ml|l|liter|g|gr|gram|kg|lembar|lbr|sheets?|rolls?)\b""", RegexOption.IGNORE_CASE)
                         val alignedName = if (sizePattern.containsMatchIn(updated.name)) {
                             sizePattern.replaceFirst(updated.name, "${cleanSize}${ocrNet.second.symbol}")
                         } else {
@@ -1283,8 +1341,11 @@ class ShelfScannerRepository(
         unknownRegions: List<BoundingBox>,
         ocrHints: ShelfOcrHints,
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>,
+        language: AppLanguage = AppLanguage.EN,
+        resolvedCurrency: RetailCurrency = RetailCurrency.IDR,
         onStageText: (String) -> Unit
     ): Pair<List<RawShelfProduct>, String> {
+        val isEn = language == AppLanguage.EN
         val collage = ImageUtils.buildUnknownCropsCollage(fullBitmap, unknownRegions)
         try {
             val slotSummary = unknownRegions.take(6).mapIndexed { idx, region ->
@@ -1295,18 +1356,19 @@ class ShelfScannerRepository(
                         cx in (region.safeXmin - 20)..(region.safeXmax + 20)
                 }.joinToString(" ") { it.text }.take(50)
                 val priceTag = OnDeviceHybridShelfRecognizer.findAlignedPriceBelowBox(region, ocrHints.priceHints)?.second
-                val priceInfo = if (priceTag != null) " | Tag harga OCR: $priceTag" else ""
-                "- SLOT #${idx + 1} (id wajib: slot_${idx + 1}): ${textInBox.ifBlank { "(baca langsung dari gambar)" }}$priceInfo"
+                val priceInfo = if (priceTag != null) " | OCR Price Tag: $priceTag" else ""
+                "- SLOT #${idx + 1} (required id: slot_${idx + 1}): ${textInBox.ifBlank { "(read directly from crop)" }}$priceInfo"
             }.joinToString("\n")
 
+            val insightLang = if (isEn) "English" else "Bahasa Indonesia"
             val prompt = """
-                Identifikasi ${collage.slotOriginalBoxes.size} potongan produk bernomor (SLOT #1 sampai SLOT #${collage.slotOriginalBoxes.size}) pada kolase ini.
+                Identify ${collage.slotOriginalBoxes.size} numbered product crops (SLOT #1 through SLOT #${collage.slotOriginalBoxes.size}) in this collage (Currency: ${resolvedCurrency.code} ${resolvedCurrency.symbol}).
                 $slotSummary
-                Aturan Wajib:
-                1. Kembalikan 1 entri produk per slot dengan field 'id' bernilai persis 'slot_1', 'slot_2', dst.
-                2. Isi brand, name lengkap + varian + ukuran, product_category ('food_beverage'/'non_food'), netto, gizi BPOM 1 kemasan utuh, dan box_2d dalam kolase.
-                3. Jika ada Tag harga OCR di atas, pakai persis sebagai price_evidence dan is_price_estimated=false.
-                4. Tulis short_insight maks 4 kata atau null. Kembalikan JSON sesuai skema.
+                Mandatory Rules:
+                1. Return 1 product entry per slot with exact 'id' values 'slot_1', 'slot_2', etc.
+                2. Fill brand, full name + variant + size, product_category ('food_beverage'/'non_food'), net content (metric or imperial), whole-pack nutrition, and collage box_2d.
+                3. If an OCR Price Tag is given above, copy it verbatim into 'price_evidence' and set 'is_price_estimated': false.
+                4. Write 'short_insight' (<= 4 words in $insightLang) or null. Return JSON matching the schema.
             """.trimIndent()
 
             val input = content {
@@ -1895,8 +1957,11 @@ class ShelfScannerRepository(
         uncoveredOcrHints: List<OcrTextHint>,
         uncoveredPriceTags: List<OcrTextHint> = emptyList(),
         uncoveredDetectorBoxes: List<BoundingBox> = emptyList(),
-        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>,
+        language: AppLanguage = AppLanguage.EN,
+        resolvedCurrency: RetailCurrency = RetailCurrency.IDR
     ): GeminiShelfResponse {
+        val isEn = language == AppLanguage.EN
         val rescueModels = buildList {
             if (!isModelOnCooldown("gemini-helium")) add(heliumModel)
             if (!isModelOnCooldown("gemini-4-hydrogen")) add(hydrogenModel)
@@ -1940,21 +2005,22 @@ class ShelfScannerRepository(
                 }
             }
             val cropNotice = if (actualCropBox != null) {
-                "FOTO INI ADALAH POTONGAN ZOOM AREA RAK YANG TERLEWAT. Kembalikan box_2d [0..1000] relatif terhadap potongan gambar ini.\n"
+                "THIS IMAGE IS AN AUTO-ZOOMED CROP OF THE MISSED SHELF REGION. Return box_2d [0..1000] relative to this cropped image.\n"
             } else {
                 ""
             }
+            val insightLang = if (isEn) "English" else "Bahasa Indonesia"
             val rescuePrompt = """
-                PENYISIRAN CELAH RAK KHUSUS PRODUK UNIK YANG TERLEWAT.
+                TARGETED SHELF GAP-FILL SWEEP FOR MISSED UNIQUE PRODUCTS (Currency: ${resolvedCurrency.code} ${resolvedCurrency.symbol}).
                 $cropNotice
-                Pada sapuan awal baru ${baseResponse.products.size} SKU unik yang tercatat:
+                The initial sweep only captured ${baseResponse.products.size} unique SKUs:
                 $alreadyListed
                 $uncoveredSection
-                TUGAS: Periksa setiap celah rak yang BELUM tercakup oleh daftar di atas, mulai dari baris paling atas, tengah, hingga paling bawah serta sisi tepi kiri dan kanan.
-                1. Ekstrak SEMUA produk unik LAIN yang terlihat (beda merek, beda warna kemasan/rasa/varian di sebelah produk yang sudah ada, atau beda ukuran kemasan, baik food_beverage maupun non_food).
-                2. JANGAN ulangi produk yang merek + varian + ukurannya sudah sama persis dengan daftar di atas.
-                3. Jika tag harga tidak terlihat, kemasan agak kecil/miring, atau berada di pinggir foto, TETAP masukkan dengan price_evidence: null dan is_price_estimated: true.
-                4. Tulis short_insight maks 4 kata atau null. Kembalikan hingga 30 produk tambahan dalam JSON sesuai skema.
+                TASK: Inspect every shelf gap NOT covered above, across top, middle, and bottom rows plus left/right edges.
+                1. Extract ALL OTHER visible unique products (different brand, different packaging color/flavor/variant next to existing items, or different size, both food_beverage and non_food).
+                2. DO NOT repeat products whose brand + variant + size already match the list above.
+                3. If the price tag is missing/cropped or the pack is small/angled at the edge, STILL include it with price_evidence: null and is_price_estimated: true.
+                4. Write 'short_insight' (<= 4 words in $insightLang) or null. Return up to 30 additional products in JSON matching the schema.
             """.trimIndent()
 
             val rescueContent = content {
@@ -1998,9 +2064,14 @@ class ShelfScannerRepository(
             return GeminiShelfResponse(
                 products = processed.products,
                 shelfSummary = rescueParsed.summary.takeIf { it.isNotBlank() }
-                    ?: "Terdeteksi ${processed.products.size} produk unik di rak setelah penyisiran zoom otomatis.",
+                    ?: if (isEn) {
+                        "Detected ${processed.products.size} unique products on the shelf after auto-zoom gap sweep."
+                    } else {
+                        "Terdeteksi ${processed.products.size} produk unik di rak setelah penyisiran zoom otomatis."
+                    },
                 duplicateMergedCount = baseResponse.duplicateMergedCount + processed.duplicateMergedCount,
-                skippedObscuredCount = (baseResponse.skippedObscuredCount - addedCount).coerceAtLeast(0)
+                skippedObscuredCount = (baseResponse.skippedObscuredCount - addedCount).coerceAtLeast(0),
+                detectedCurrency = resolvedCurrency
             )
         } catch (e: CancellationException) {
             throw e

@@ -207,19 +207,23 @@ class OpenFoodFactsClient(
         )
     }
 
-    /** Parses OFF `quantity` text such as "250 ml" or "1,5 L". Multipacks ("6 x 250 ml") are ambiguous, so null. */
+    /** Parses OFF `quantity` text such as "250 ml", "1,5 L", or "12 fl oz". Multipacks ("6 x 250 ml") are ambiguous, so null. */
     internal fun parseQuantity(raw: String?): Pair<Double, NetUnit>? {
         val text = raw?.lowercase()?.trim().orEmpty()
         if (text.isBlank() || Regex("""\d\s*[x\u00d7]\s*\d""").containsMatchIn(text)) return null
-        val match = Regex("""(\d+(?:[.,]\d+)?)\s*(kg|gram|gr|g|liter|litre|l|ml|cl|pcs)\b""").find(text) ?: return null
+        val match = Regex("""(\d+(?:[.,]\d+)?)\s*(fl\s*\.?\s*oz|oz|lbs?|kg|gram|gr|g|liter|litre|l|ml|cl|pcs)\b""").find(text) ?: return null
         val value = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
         if (value <= 0.0) return null
-        return when (match.groupValues[2]) {
-            "kg" -> value * 1000.0 to NetUnit.G
-            "gram", "gr", "g" -> value to NetUnit.G
-            "liter", "litre", "l" -> value * 1000.0 to NetUnit.ML
-            "cl" -> value * 10.0 to NetUnit.ML
-            "ml" -> value to NetUnit.ML
+        val unitToken = match.groupValues[2].replace(Regex("\\s+"), " ").trim()
+        return when {
+            unitToken.startsWith("fl") -> value to NetUnit.FL_OZ
+            unitToken == "oz" -> value to NetUnit.OZ
+            unitToken == "lb" || unitToken == "lbs" -> value to NetUnit.LB
+            unitToken == "kg" -> value * 1000.0 to NetUnit.G
+            unitToken in setOf("gram", "gr", "g") -> value to NetUnit.G
+            unitToken in setOf("liter", "litre", "l") -> value * 1000.0 to NetUnit.ML
+            unitToken == "cl" -> value * 10.0 to NetUnit.ML
+            unitToken == "ml" -> value to NetUnit.ML
             else -> value to NetUnit.PCS
         }
     }
@@ -362,7 +366,8 @@ class OpenFoodFactsClient(
         product: RawShelfProduct,
         result: OffLookupResult
     ): RawShelfProduct {
-        val factor = product.netContentValue.coerceAtLeast(1.0) / 100.0
+        val metricNet = product.netContentUnit.toMetricMlOrG(product.netContentValue.coerceAtLeast(1.0))
+        val factor = metricNet / 100.0
         val sugar = round1(result.sugarPer100 * factor)
         val protein = round1(result.proteinPer100 * factor)
         val calories = (result.caloriesPer100 * factor).roundToInt().toDouble()
@@ -393,7 +398,7 @@ class OpenFoodFactsClient(
     private fun buildQueryKey(brand: String, name: String): String {
         val cleaned = "$brand $name"
             .lowercase()
-            .replace(Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg|pcs)\b"""), " ")
+            .replace(Regex("""\b\d+(?:[.,]\d+)?\s*(?:fl\s*\.?\s*oz|oz|lbs?|ml|l|liter|g|gr|gram|kg|pcs)\b"""), " ")
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .split(Regex("\\s+"))
             .filter { it.length >= 2 }
@@ -405,7 +410,7 @@ class OpenFoodFactsClient(
 
     private fun tokenize(raw: String): Set<String> {
         return raw.lowercase()
-            .replace(Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg|pcs)\b"""), " ")
+            .replace(Regex("""\b\d+(?:[.,]\d+)?\s*(?:fl\s*\.?\s*oz|oz|lbs?|ml|l|liter|g|gr|gram|kg|pcs)\b"""), " ")
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .split(Regex("\\s+"))
             .filter { it.length >= 2 && it !in setOf("uht", "minuman", "makanan", "botol", "kotak", "kemasan") }

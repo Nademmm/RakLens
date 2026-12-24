@@ -1425,4 +1425,75 @@ class OnDeviceMlFirstPipelineTest {
         assertNotNull(alignedUsd)
         assertEquals(3.49, alignedUsd!!.first, 0.001)
     }
+
+    @Test
+    fun internationalCatalogCalibration_scalesImperialUnitsAndCurrencyFallbackAccurately() {
+        // 1. Imperial 12 fl oz Coca-Cola Classic (~354.88ml) must scale by ~3.55x per-100ml (not 0.12x!)
+        val cokeCan = RawShelfProduct(
+            id = "intl_coke",
+            brand = "Coca-Cola",
+            name = "Coca-Cola Classic 12 fl oz",
+            priceIdr = 1.99,
+            isPriceEstimated = false,
+            netContentValue = 12.0,
+            netContentUnit = NetUnit.FL_OZ,
+            promoLabelSeen = null,
+            sugarGPerPack = 0.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 0.0,
+            isNutritionEstimated = true,
+            box2d = BoundingBox(100, 100, 400, 300),
+            shortInsight = ""
+        )
+        val calibratedCoke = IndonesianProductCatalog.calibrate(cokeCan)
+        assertTrue(calibratedCoke.isNutritionVerified)
+        assertTrue("12 fl oz sugar should be ~37.6g, got ${calibratedCoke.sugarGPerPack}", calibratedCoke.sugarGPerPack in 35.0..40.0)
+        assertTrue("12 fl oz calories should be ~149kcal, got ${calibratedCoke.caloriesKcalPerPack}", calibratedCoke.caloriesKcalPerPack in 140.0..160.0)
+
+        // 2. OpenFoodFactsClient imperial quantity & scaling
+        val offClient = com.example.data.OpenFoodFactsClient()
+        assertEquals(12.0 to NetUnit.FL_OZ, offClient.parseQuantity("12 fl oz"))
+        assertEquals(16.0 to NetUnit.OZ, offClient.parseQuantity("16 oz"))
+        val offScaled = offClient.applyLookupResult(
+            cokeCan,
+            com.example.data.OpenFoodFactsClient.OffLookupResult(
+                sugarPer100 = 10.0,
+                proteinPer100 = 0.0,
+                caloriesPer100 = 40.0,
+                fatPer100 = null,
+                saturatedFatPer100 = null,
+                carbsPer100 = null,
+                sodiumMgPer100 = null,
+                fiberPer100 = null,
+                servingSizeText = "355ml",
+                ingredientsText = null,
+                barcode = "049000006346",
+                matchedProductName = "Coca-Cola"
+            )
+        )
+        assertTrue("OFF 12 fl oz sugar should be ~35.5g, got ${offScaled.sugarGPerPack}", offScaled.sugarGPerPack in 34.0..37.0)
+
+        // 3. International Non-Food offline matching
+        assertNotNull(NonFoodIndonesianCatalog.findMatch("Colgate Total Whitening 150g"))
+        assertNotNull(NonFoodIndonesianCatalog.findMatch("Tide Liquid Detergent 1000ml"))
+        assertNotNull(NonFoodIndonesianCatalog.findMatch("Kleenex Facial Tissue"))
+
+        // 4. Currency-aware estimated fallback price in OnDeviceHybridShelfRecognizer
+        val recognizer = OnDeviceHybridShelfRecognizer(
+            embedder = OnDeviceVisualEmbedder(context = null),
+            detector = OnDeviceShelfDetector(context = null)
+        )
+        val usdFallbackItem = recognizer.tryMatchBoxViaOcrCatalog(
+            box2d = BoundingBox(100, 100, 400, 300),
+            index = 0,
+            ocrHints = ShelfOcrHints(
+                productHints = listOf(OcrTextHint("Colgate Total 150g", BoundingBox(120, 120, 220, 280), isPriceOrPromo = false))
+            ),
+            cloudProfiles = emptyList(),
+            allowEstimatedPrice = true,
+            defaultCurrency = RetailCurrency.USD
+        )
+        assertNotNull(usdFallbackItem)
+        assertTrue("USD fallback price must not be 15000, got ${usdFallbackItem!!.priceIdr}", usdFallbackItem.priceIdr < 20.0)
+    }
 }

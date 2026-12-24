@@ -37,6 +37,19 @@ enum class NetUnit(val symbol: String) {
     OZ("oz"),
     LB("lb");
 
+    fun compatibleMetricUnit(): NetUnit = when (this) {
+        FL_OZ -> ML
+        OZ, LB -> G
+        else -> this
+    }
+
+    fun toMetricMlOrG(value: Double): Double = when (this) {
+        FL_OZ -> value * 29.5735
+        OZ -> value * 28.3495
+        LB -> value * 453.592
+        else -> value
+    }
+
     companion object {
         fun fromRaw(raw: String?): NetUnit = when (raw?.trim()?.lowercase()) {
             "ml", "l", "liter" -> ML

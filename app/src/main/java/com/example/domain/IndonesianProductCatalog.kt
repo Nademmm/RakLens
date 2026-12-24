@@ -851,6 +851,206 @@ object IndonesianProductCatalog {
             fiberPer100 = 2.5,
             servingSizeMlOrG = 65.0,
             ingredientsText = "Tepung terigu, air, gula, lemak nabati, ragi, susu bubuk, garam, pengemulsi, kalsium propionat."
+        ),
+        // === INTERNATIONAL BEVERAGES & SNACKS (per 100ml / 100g) ===
+        NutritionProfile(
+            canonicalName = "Coca-Cola Zero Sugar",
+            unit = NetUnit.ML,
+            requiredTokens = listOf("coca", "cola"),
+            anyOfTokens = listOf("zero", "sugar", "diet", "light"),
+            sugarPer100 = 0.0,
+            proteinPer100 = 0.0,
+            caloriesPer100 = 0.0,
+            sodiumMgPer100 = 10.0,
+            servingSizeMlOrG = 355.0,
+            sourceNote = "Verified Global Nutrition Reference (Coca-Cola Zero)"
+        ),
+        NutritionProfile(
+            canonicalName = "Coca-Cola Classic",
+            unit = NetUnit.ML,
+            requiredTokens = listOf("coca", "cola"),
+            forbiddenTokens = listOf("zero", "diet", "light"),
+            sugarPer100 = 10.6,
+            proteinPer100 = 0.0,
+            caloriesPer100 = 42.0,
+            carbsPer100 = 10.6,
+            sodiumMgPer100 = 10.0,
+            servingSizeMlOrG = 355.0,
+            sourceNote = "Verified Global Nutrition Reference (Coca-Cola)"
+        ),
+        NutritionProfile(
+            canonicalName = "Pepsi Cola",
+            unit = NetUnit.ML,
+            requiredTokens = listOf("pepsi"),
+            forbiddenTokens = listOf("zero", "max", "diet"),
+            sugarPer100 = 11.0,
+            proteinPer100 = 0.0,
+            caloriesPer100 = 44.0,
+            carbsPer100 = 11.0,
+            sodiumMgPer100 = 10.0,
+            servingSizeMlOrG = 355.0,
+            sourceNote = "Verified Global Nutrition Reference (PepsiCo)"
+        ),
+        NutritionProfile(
+            canonicalName = "Red Bull Energy Drink",
+            unit = NetUnit.ML,
+            requiredTokens = listOf("red", "bull"),
+            forbiddenTokens = listOf("sugarfree", "zero"),
+            sugarPer100 = 11.0,
+            proteinPer100 = 0.0,
+            caloriesPer100 = 45.0,
+            carbsPer100 = 11.0,
+            sodiumMgPer100 = 40.0,
+            servingSizeMlOrG = 250.0,
+            sourceNote = "Verified Global Nutrition Reference (Red Bull)"
+        ),
+        NutritionProfile(
+            canonicalName = "Monster Energy",
+            unit = NetUnit.ML,
+            requiredTokens = listOf("monster"),
+            forbiddenTokens = listOf("ultra", "zero"),
+            sugarPer100 = 11.0,
+            proteinPer100 = 0.0,
+            caloriesPer100 = 47.0,
+            carbsPer100 = 12.0,
+            sodiumMgPer100 = 78.0,
+            servingSizeMlOrG = 473.0,
+            sourceNote = "Verified Global Nutrition Reference (Monster)"
+        ),
+        NutritionProfile(
+            canonicalName = "Oatly Oat Milk",
+            unit = NetUnit.ML,
+            requiredTokens = listOf("oatly"),
+            sugarPer100 = 4.0,
+            proteinPer100 = 1.0,
+            caloriesPer100 = 46.0,
+            fatPer100 = 1.5,
+            carbsPer100 = 6.7,
+            fiberPer100 = 0.8,
+            sodiumMgPer100 = 40.0,
+            servingSizeMlOrG = 250.0,
+            sourceNote = "Verified Global Nutrition Reference (Oatly)"
+        ),
+        NutritionProfile(
+            canonicalName = "Evian Natural Mineral Water",
+            unit = NetUnit.ML,
+            requiredTokens = listOf("evian"),
+            sugarPer100 = 0.0,
+            proteinPer100 = 0.0,
+            caloriesPer100 = 0.0,
+            sodiumMgPer100 = 0.7,
+            servingSizeMlOrG = 500.0,
+            sourceNote = "Verified Global Nutrition Reference (Evian)"
+        ),
+        NutritionProfile(
+            canonicalName = "Lay's Classic Potato Chips",
+            unit = NetUnit.G,
+            requiredTokens = listOf("lays", "classic"),
+            sugarPer100 = 0.7,
+            proteinPer100 = 6.5,
+            caloriesPer100 = 536.0,
+            fatPer100 = 34.0,
+            saturatedFatPer100 = 4.5,
+            carbsPer100 = 53.0,
+            sodiumMgPer100 = 520.0,
+            fiberPer100 = 4.3,
+            servingSizeMlOrG = 28.0,
+            sourceNote = "Verified Global Nutrition Reference (Frito-Lay)"
+        ),
+        NutritionProfile(
+            canonicalName = "Doritos Nacho Cheese",
+            unit = NetUnit.G,
+            requiredTokens = listOf("doritos"),
+            anyOfTokens = listOf("nacho", "cheese"),
+            sugarPer100 = 2.0,
+            proteinPer100 = 7.0,
+            caloriesPer100 = 498.0,
+            fatPer100 = 26.0,
+            carbsPer100 = 60.0,
+            sodiumMgPer100 = 640.0,
+            servingSizeMlOrG = 28.0,
+            sourceNote = "Verified Global Nutrition Reference (Frito-Lay)"
+        ),
+        NutritionProfile(
+            canonicalName = "Pringles Original",
+            unit = NetUnit.G,
+            requiredTokens = listOf("pringles", "original"),
+            sugarPer100 = 1.2,
+            proteinPer100 = 4.0,
+            caloriesPer100 = 536.0,
+            fatPer100 = 32.0,
+            carbsPer100 = 56.0,
+            sodiumMgPer100 = 530.0,
+            servingSizeMlOrG = 28.0,
+            sourceNote = "Verified Global Nutrition Reference (Kellogg's)"
+        ),
+        NutritionProfile(
+            canonicalName = "Nutella Hazelnut Spread",
+            unit = NetUnit.G,
+            requiredTokens = listOf("nutella"),
+            sugarPer100 = 56.3,
+            proteinPer100 = 6.3,
+            caloriesPer100 = 539.0,
+            fatPer100 = 30.9,
+            saturatedFatPer100 = 10.6,
+            carbsPer100 = 57.5,
+            sodiumMgPer100 = 43.0,
+            servingSizeMlOrG = 37.0,
+            sourceNote = "Verified Global Nutrition Reference (Ferrero)"
+        ),
+        NutritionProfile(
+            canonicalName = "KitKat Chocolate Wafer",
+            unit = NetUnit.G,
+            requiredTokens = listOf("kitkat"),
+            sugarPer100 = 49.0,
+            proteinPer100 = 6.7,
+            caloriesPer100 = 518.0,
+            fatPer100 = 26.0,
+            carbsPer100 = 64.0,
+            sodiumMgPer100 = 80.0,
+            servingSizeMlOrG = 42.0,
+            sourceNote = "Verified Global Nutrition Reference (Nestle)"
+        ),
+        NutritionProfile(
+            canonicalName = "Snickers Chocolate Bar",
+            unit = NetUnit.G,
+            requiredTokens = listOf("snickers"),
+            sugarPer100 = 51.0,
+            proteinPer100 = 8.6,
+            caloriesPer100 = 488.0,
+            fatPer100 = 24.0,
+            carbsPer100 = 61.0,
+            sodiumMgPer100 = 230.0,
+            servingSizeMlOrG = 52.0,
+            sourceNote = "Verified Global Nutrition Reference (Mars)"
+        ),
+        NutritionProfile(
+            canonicalName = "Quaker Rolled Oats",
+            unit = NetUnit.G,
+            requiredTokens = listOf("quaker"),
+            anyOfTokens = listOf("oats", "oatmeal", "oat"),
+            sugarPer100 = 1.1,
+            proteinPer100 = 13.2,
+            caloriesPer100 = 375.0,
+            fatPer100 = 6.9,
+            carbsPer100 = 67.0,
+            fiberPer100 = 10.0,
+            sodiumMgPer100 = 5.0,
+            servingSizeMlOrG = 40.0,
+            sourceNote = "Verified Global Nutrition Reference (Quaker)"
+        ),
+        NutritionProfile(
+            canonicalName = "Nissin Cup Noodles",
+            unit = NetUnit.G,
+            requiredTokens = listOf("nissin", "cup"),
+            sugarPer100 = 3.0,
+            proteinPer100 = 9.5,
+            caloriesPer100 = 453.0,
+            fatPer100 = 18.0,
+            carbsPer100 = 62.0,
+            sodiumMgPer100 = 1750.0,
+            servingSizeMlOrG = 64.0,
+            sourceNote = "Verified Global Nutrition Reference (Nissin)"
         )
     )
 
@@ -866,8 +1066,9 @@ object IndonesianProductCatalog {
         // Cloud Firestore catalog takes priority over bundled fallback entries
         val combined = if (cloudEntries.isNotEmpty()) cloudEntries + bundledEntries else bundledEntries
 
+        val metricTargetUnit = unit.compatibleMetricUnit()
         return combined.firstOrNull { entry ->
-            if (entry.unit != unit) return@firstOrNull false
+            if (entry.unit != metricTargetUnit) return@firstOrNull false
             if (entry.requiredTokens.isEmpty() && entry.anyOfTokens.isEmpty()) return@firstOrNull false
 
             val hasAllRequired = entry.requiredTokens.all { req -> tokenMatchesFuzzy(req, tokens) }
@@ -904,9 +1105,10 @@ object IndonesianProductCatalog {
         }
     }
 
-    /** Applies a verified per-100 profile to a product, scaled to its net content. */
+    /** Applies a verified per-100 profile to a product, scaled to its net content (with imperial-to-metric conversion). */
     fun applyProfile(product: RawShelfProduct, match: NutritionProfile): RawShelfProduct {
-        val factor = product.netContentValue.coerceAtLeast(1.0) / 100.0
+        val metricNet = product.netContentUnit.toMetricMlOrG(product.netContentValue.coerceAtLeast(1.0))
+        val factor = metricNet / 100.0
         val unitSym = product.netContentUnit.symbol
 
         val sugar = round1(match.sugarPer100 * factor)

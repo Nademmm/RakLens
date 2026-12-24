@@ -149,7 +149,20 @@ object NonFoodIndonesianCatalog {
         NonFoodProfile("Me-O", "Me-O Makanan Kucing", listOf("meo"), listOf("cat", "kucing", "tuna", "ocean", "mackerel", "creamy", "pouch"), 80.0, NetUnit.G),
         NonFoodProfile("Energizer", "Energizer Baterai Alkaline", listOf("energizer"), emptyList(), 2.0, NetUnit.PCS),
         NonFoodProfile("ABC Alkaline", "ABC Baterai Alkaline", listOf("abc"), listOf("alkaline", "baterai", "battery", "millenium", "super", "power"), 2.0, NetUnit.PCS),
-        NonFoodProfile("Panasonic", "Panasonic Baterai", listOf("panasonic"), listOf("baterai", "battery", "alkaline", "evolta", "prima"), 2.0, NetUnit.PCS)
+        NonFoodProfile("Panasonic", "Panasonic Baterai", listOf("panasonic"), listOf("baterai", "battery", "alkaline", "evolta", "prima"), 2.0, NetUnit.PCS),
+        // International Personal Care & Household Staples
+        NonFoodProfile("Colgate", "Colgate Toothpaste", listOf("colgate"), emptyList(), 150.0, NetUnit.G),
+        NonFoodProfile("Oral-B", "Oral-B Dental Care", listOf("oral", "b"), emptyList(), 1.0, NetUnit.PCS),
+        NonFoodProfile("Listerine", "Listerine Mouthwash", listOf("listerine"), emptyList(), 500.0, NetUnit.ML),
+        NonFoodProfile("Tide", "Tide Laundry Detergent", listOf("tide"), listOf("liquid", "pods", "detergent", "clean", "original"), 1000.0, NetUnit.ML),
+        NonFoodProfile("Ariel", "Ariel Laundry Detergent", listOf("ariel"), listOf("liquid", "detergent", "pods", "matic", "clean"), 1000.0, NetUnit.ML),
+        NonFoodProfile("Kleenex", "Kleenex Facial Tissue", listOf("kleenex"), emptyList(), 160.0, NetUnit.SHEET),
+        NonFoodProfile("Bounty", "Bounty Paper Towels", listOf("bounty"), listOf("paper", "towel", "towels", "roll", "rolls"), 2.0, NetUnit.ROLL),
+        NonFoodProfile("Charmin", "Charmin Bath Tissue", listOf("charmin"), emptyList(), 4.0, NetUnit.ROLL),
+        NonFoodProfile("Pampers", "Pampers Diapers", listOf("pampers"), emptyList(), 32.0, NetUnit.PCS),
+        NonFoodProfile("Huggies", "Huggies Diapers", listOf("huggies"), emptyList(), 32.0, NetUnit.PCS),
+        NonFoodProfile("Neutrogena", "Neutrogena Skincare", listOf("neutrogena"), emptyList(), 150.0, NetUnit.ML),
+        NonFoodProfile("Cetaphil", "Cetaphil Gentle Cleanser", listOf("cetaphil"), emptyList(), 250.0, NetUnit.ML)
     )
 
     fun findMatch(ocrText: String): NonFoodProfile? {

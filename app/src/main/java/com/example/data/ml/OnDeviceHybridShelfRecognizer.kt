@@ -17,6 +17,7 @@ import com.example.model.NetUnit
 import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
+import com.example.model.RetailCurrency
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.util.Locale
@@ -131,7 +132,8 @@ class OnDeviceHybridShelfRecognizer(
         bitmap: Bitmap,
         ocrHints: ShelfOcrHints,
         localRepository: LocalRakLensRepository?,
-        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
+        cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList(),
+        defaultCurrency: RetailCurrency = RetailCurrency.IDR
     ): HybridRecognitionResult {
         val detection = detector.detectProductRegions(bitmap, ocrHints)
         val modelName = embedder.activeModelName
@@ -217,7 +219,8 @@ class OnDeviceHybridShelfRecognizer(
                     ocrHints = ocrHints,
                     cloudProfiles = cloudProfiles,
                     indexedRows = decodedIndex.map { it.first },
-                    allowEstimatedPrice = false
+                    allowEstimatedPrice = false,
+                    defaultCurrency = defaultCurrency
                 )
                 if (ocrCatalogProduct != null) {
                     matchedProducts.add(ocrCatalogProduct)
@@ -293,7 +296,8 @@ class OnDeviceHybridShelfRecognizer(
         ocrHints: ShelfOcrHints,
         localRepository: LocalRakLensRepository?,
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList(),
-        existingPass: HybridRecognitionResult? = null
+        existingPass: HybridRecognitionResult? = null,
+        defaultCurrency: RetailCurrency = RetailCurrency.IDR
     ): List<RawShelfProduct> {
         val modelName = embedder.activeModelName
         val indexSnapshot = loadDecodedIndex(localRepository, modelName)
@@ -348,7 +352,8 @@ class OnDeviceHybridShelfRecognizer(
                     ocrHints = ocrHints,
                     cloudProfiles = cloudProfiles,
                     indexedRows = decodedIndex.map { it.first },
-                    allowEstimatedPrice = true
+                    allowEstimatedPrice = true,
+                    defaultCurrency = defaultCurrency
                 )
                 if (ocrProduct != null) {
                     baseProducts.add(ocrProduct)
@@ -421,13 +426,21 @@ class OnDeviceHybridShelfRecognizer(
      * 1. Indonesian Food & Beverage BPOM + Bundled 899* Open Food Facts Catalog, and
      * 2. Indonesian Non-Food Minimarket Catalog (toiletries, detergent, tissue, diapers, skincare).
      */
+    private fun defaultEstimatedPriceForCurrency(currency: RetailCurrency, isNonFood: Boolean): Double = when (currency) {
+        RetailCurrency.IDR -> if (isNonFood) 15000.0 else 10000.0
+        RetailCurrency.JPY -> if (isNonFood) 550.0 else 300.0
+        RetailCurrency.SGD, RetailCurrency.USD, RetailCurrency.EUR, RetailCurrency.GBP ->
+            if (isNonFood) 4.99 else 3.49
+    }
+
     internal fun tryMatchBoxViaOcrCatalog(
         box2d: BoundingBox,
         index: Int,
         ocrHints: ShelfOcrHints,
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>,
         indexedRows: List<VisualProductEmbeddingRow> = emptyList(),
-        allowEstimatedPrice: Boolean = false
+        allowEstimatedPrice: Boolean = false,
+        defaultCurrency: RetailCurrency = RetailCurrency.IDR
     ): RawShelfProduct? {
         val boxText = collectOcrTextInsideBox(box2d, ocrHints.productHints)
         if (boxText.length < 5) return null
@@ -449,7 +462,8 @@ class OnDeviceHybridShelfRecognizer(
                 } else {
                     "${nonFoodProfile.canonicalName} ${cleanSize}${netUnit.symbol}"
                 }
-                val resolvedPrice = livePrice?.first ?: cachedPrice ?: 15000.0
+                val resolvedPrice = livePrice?.first ?: cachedPrice
+                    ?: defaultEstimatedPriceForCurrency(defaultCurrency, isNonFood = true)
                 return RawShelfProduct(
                     id = "ocr_nf_${index + 1}",
                     name = displayName,
@@ -522,7 +536,8 @@ class OnDeviceHybridShelfRecognizer(
             id = "ocr_cat_${index + 1}",
             name = displayName,
             brand = brandGuess,
-            priceIdr = livePrice?.first ?: cachedPrice ?: 10000.0,
+            priceIdr = livePrice?.first ?: cachedPrice
+                ?: defaultEstimatedPriceForCurrency(defaultCurrency, isNonFood = false),
             isPriceEstimated = livePrice == null,
             priceEvidence = livePrice?.second,
             netContentValue = resolvedNetValue,
