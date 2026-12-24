@@ -38,6 +38,7 @@ import com.example.model.NetUnit
 import com.example.model.AppLanguage
 import com.example.model.ProductCategory
 import com.example.model.RetailCurrency
+import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
@@ -174,7 +175,7 @@ fun ManualAddProductSheet(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = cat },
                         shape = RakLensRadii.Pill,
-                        label = { Text(cat.displayLabel) },
+                        label = { Text(AppStrings.categoryLabel(cat, lang)) },
                         modifier = Modifier.testTag("manual_category_${cat.name.lowercase()}")
                     )
                 }

@@ -601,7 +601,7 @@ fun RankedProductCard(
                     }
                     if (!supportsNutrition) {
                         val subLabel = if (item.product.subCategory != ProductSubCategory.OTHER) {
-                            item.product.subCategory.displayLabel
+                            AppStrings.subCategoryLabel(item.product.subCategory, LocalAppLanguage.current)
                         } else {
                             tr("Non-Food", "Non-Makanan")
                         }
@@ -674,8 +674,9 @@ fun RankedProductCard(
                         )
                     }
                     if (allergenMatches.isNotEmpty()) {
+                        val lang = LocalAppLanguage.current
                         BadgePill(
-                            text = "Alergen: ${allergenMatches.joinToString(", ") { it.allergen.label }}",
+                            text = "${tr("Allergen", "Alergen")}: ${allergenMatches.joinToString(", ") { AppStrings.allergenLabel(it.allergen, lang) }}",
                             bgColor = colors.redBg,
                             textColor = colors.redText,
                             borderColor = colors.redAccent.copy(alpha = 0.45f)

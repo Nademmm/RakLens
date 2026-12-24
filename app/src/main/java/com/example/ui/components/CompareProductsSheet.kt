@@ -35,6 +35,8 @@ import com.example.model.AllergenDetector
 import com.example.model.DietPreferences
 import com.example.model.RankedProduct
 import com.example.model.RetailCurrency
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
@@ -50,6 +52,7 @@ fun CompareProductsSheet(
     onDismiss: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val leftP = left.product
@@ -131,8 +134,8 @@ fun CompareProductsSheet(
                     HorizontalDivider(color = colors.borderHairline)
                     CompareMetricRow(
                         label = tr("Nutri-Score Grade", "Skor GGL"),
-                        leftValue = leftGrade.grade.shortTitle,
-                        rightValue = rightGrade.grade.shortTitle,
+                        leftValue = AppStrings.gradeShortTitle(leftGrade.grade, lang),
+                        rightValue = AppStrings.gradeShortTitle(rightGrade.grade, lang),
                         winnerSide = when {
                             !bothFood -> 0
                             leftGrade.grade.ordinal < rightGrade.grade.ordinal && leftGrade.grade.ordinal <= 3 && rightGrade.grade.ordinal <= 3 -> -1
@@ -189,16 +192,16 @@ fun CompareProductsSheet(
                     HorizontalDivider(color = colors.borderHairline)
                     CompareMetricRow(
                         label = tr("Nutrition Source", "Sumber Gizi"),
-                        leftValue = leftP.nutritionSource.displayLabel,
-                        rightValue = rightP.nutritionSource.displayLabel,
+                        leftValue = AppStrings.nutritionSourceLabel(leftP.nutritionSource, lang),
+                        rightValue = AppStrings.nutritionSourceLabel(rightP.nutritionSource, lang),
                         winnerSide = 0
                     )
                     if (dietPreferences.avoidedAllergens.isNotEmpty()) {
                         HorizontalDivider(color = colors.borderHairline)
                         CompareMetricRow(
                             label = tr("Avoided Allergens", "Alergen Dihindari"),
-                            leftValue = if (leftAllergens.isEmpty()) tr("Safe", "Aman") else leftAllergens.joinToString { it.allergen.label },
-                            rightValue = if (rightAllergens.isEmpty()) tr("Safe", "Aman") else rightAllergens.joinToString { it.allergen.label },
+                            leftValue = if (leftAllergens.isEmpty()) tr("Safe", "Aman") else leftAllergens.joinToString { AppStrings.allergenLabel(it.allergen, lang) },
+                            rightValue = if (rightAllergens.isEmpty()) tr("Safe", "Aman") else rightAllergens.joinToString { AppStrings.allergenLabel(it.allergen, lang) },
                             winnerSide = when {
                                 leftAllergens.isEmpty() && rightAllergens.isNotEmpty() -> -1
                                 rightAllergens.isEmpty() && leftAllergens.isNotEmpty() -> 1

@@ -550,7 +550,8 @@ class RakLensUiVerificationTest {
         var activeFilter = ProductFilter.SEMUA
 
         composeRule.setContent {
-            RakLensTheme(darkTheme = false) {
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ID) {
+                RakLensTheme(darkTheme = false) {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     SpatialShelfViewer(
                         bitmap = bitmap,
@@ -588,6 +589,7 @@ class RakLensUiVerificationTest {
                         onScanNutritionGallery = {}
                     )
                 }
+            }
             }
         }
 

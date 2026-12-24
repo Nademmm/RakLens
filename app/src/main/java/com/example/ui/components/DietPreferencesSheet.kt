@@ -200,7 +200,7 @@ fun DietPreferencesSheet(
                                     )
                                 }
                                 Text(
-                                    text = option.label,
+                                    text = com.example.ui.i18n.AppStrings.allergenLabel(option, LocalAppLanguage.current),
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     ),

@@ -925,7 +925,7 @@ fun EditFavoriteSheet(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = cat.displayLabel,
+                                text = AppStrings.categoryLabel(cat, lang),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (active) colors.emeraldText else colors.inkSecondary,
                                 maxLines = 1,

@@ -3,8 +3,13 @@ package com.example.ui.i18n
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.example.domain.NutritionGrade
+import com.example.model.AllergenOption
 import com.example.model.AppLanguage
+import com.example.model.NutritionSource
+import com.example.model.ProductCategory
 import com.example.model.ProductFilter
+import com.example.model.ProductSubCategory
 import com.example.model.ShoppingGoal
 
 val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.EN }
@@ -79,4 +84,53 @@ object AppStrings {
         if (lang == AppLanguage.EN) "+$pct% pricier" else "+$pct% mahal"
     fun highSugarBadge(lang: AppLanguage) =
         if (lang == AppLanguage.EN) "High Sugar" else "Gula Tinggi"
+
+    fun categoryLabel(category: ProductCategory, lang: AppLanguage): String = when (category) {
+        ProductCategory.FOOD_BEVERAGE -> if (lang == AppLanguage.EN) "Food & Beverage" else "Makanan & Minuman"
+        ProductCategory.NON_FOOD -> if (lang == AppLanguage.EN) "Non-Food" else "Non-Makanan"
+    }
+
+    fun subCategoryLabel(sub: ProductSubCategory, lang: AppLanguage): String = when (sub) {
+        ProductSubCategory.BEVERAGE -> if (lang == AppLanguage.EN) "Beverage" else "Minuman"
+        ProductSubCategory.DAIRY -> if (lang == AppLanguage.EN) "Dairy" else "Susu & Olahan"
+        ProductSubCategory.SNACK -> if (lang == AppLanguage.EN) "Snack" else "Camilan"
+        ProductSubCategory.NOODLE -> if (lang == AppLanguage.EN) "Noodles & Instant" else "Mi & Instan"
+        ProductSubCategory.PANTRY -> if (lang == AppLanguage.EN) "Pantry" else "Bahan Masak"
+        ProductSubCategory.SKINCARE -> if (lang == AppLanguage.EN) "Skincare" else "Skincare"
+        ProductSubCategory.HAIR_BODY -> if (lang == AppLanguage.EN) "Hair & Body Care" else "Perawatan Tubuh & Rambut"
+        ProductSubCategory.ORAL_CARE -> if (lang == AppLanguage.EN) "Oral Care" else "Perawatan Gigi"
+        ProductSubCategory.LAUNDRY_CLEANING -> if (lang == AppLanguage.EN) "Laundry & Cleaning" else "Deterjen & Kebersihan"
+        ProductSubCategory.TISSUE_HYGIENE -> if (lang == AppLanguage.EN) "Tissue & Hygiene" else "Tisu & Kebersihan Diri"
+        ProductSubCategory.BABY_DIAPERS -> if (lang == AppLanguage.EN) "Baby & Diapers" else "Bayi & Popok"
+        ProductSubCategory.PET_FOOD -> if (lang == AppLanguage.EN) "Pet Food" else "Makanan Hewan"
+        ProductSubCategory.HOUSEHOLD -> if (lang == AppLanguage.EN) "Household" else "Rumah Tangga"
+        ProductSubCategory.OTHER -> if (lang == AppLanguage.EN) "Other" else "Lainnya"
+    }
+
+    fun nutritionSourceLabel(source: NutritionSource, lang: AppLanguage): String = when (source) {
+        NutritionSource.CLOUD_CATALOG -> if (lang == AppLanguage.EN) "Verified Catalog (BPOM/Global)" else "Katalog Resmi BPOM"
+        NutritionSource.SCANNED_LABEL -> if (lang == AppLanguage.EN) "Scanned Nutrition Label" else "Foto Tabel Gizi"
+        NutritionSource.OPEN_FOOD_FACTS -> "Open Food Facts"
+        NutritionSource.AI_ESTIMATE -> if (lang == AppLanguage.EN) "AI Estimate" else "Estimasi AI"
+        NutritionSource.NOT_APPLICABLE -> if (lang == AppLanguage.EN) "Not Applicable" else "Tidak Berlaku"
+    }
+
+    fun gradeShortTitle(grade: NutritionGrade, lang: AppLanguage): String = when (grade) {
+        NutritionGrade.A -> if (lang == AppLanguage.EN) "Grade A (Very Healthy)" else "GGL A • Sangat Baik"
+        NutritionGrade.B -> if (lang == AppLanguage.EN) "Grade B (Good)" else "GGL B • Baik"
+        NutritionGrade.C -> if (lang == AppLanguage.EN) "Grade C (Moderate)" else "GGL C • Sedang"
+        NutritionGrade.D -> if (lang == AppLanguage.EN) "Grade D (Limit Intake)" else "GGL D • Batasi"
+        NutritionGrade.UNVERIFIED -> if (lang == AppLanguage.EN) "Not Rated Yet" else "Belum Dinilai"
+        NutritionGrade.NOT_APPLICABLE -> if (lang == AppLanguage.EN) "Non-Food" else "Non-Makanan"
+    }
+
+    fun allergenLabel(allergen: AllergenOption, lang: AppLanguage): String = when (allergen) {
+        AllergenOption.MILK -> if (lang == AppLanguage.EN) "Milk / Lactose" else "Susu / Laktosa"
+        AllergenOption.NUTS -> if (lang == AppLanguage.EN) "Nuts / Peanuts" else "Kacang"
+        AllergenOption.SOY -> if (lang == AppLanguage.EN) "Soy" else "Kedelai"
+        AllergenOption.GLUTEN -> if (lang == AppLanguage.EN) "Wheat / Gluten" else "Gluten / Gandum"
+        AllergenOption.EGG -> if (lang == AppLanguage.EN) "Egg" else "Telur"
+        AllergenOption.CAFFEINE -> if (lang == AppLanguage.EN) "Caffeine" else "Kafein"
+        AllergenOption.ARTIFICIAL_SWEETENER -> if (lang == AppLanguage.EN) "Artificial Sweeteners" else "Pemanis Buatan"
+    }
 }

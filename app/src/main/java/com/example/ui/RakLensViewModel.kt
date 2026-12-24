@@ -118,6 +118,14 @@ class RakLensViewModel(
 
     private fun resolvedCurrency(): RetailCurrency = activeCurrencyOverride ?: lastDetectedCurrency
 
+    private fun displayProductsForCurrency(products: List<RawShelfProduct>): List<RawShelfProduct> {
+        val target = resolvedCurrency()
+        if (target == lastDetectedCurrency) return products
+        return products.map { p ->
+            p.copy(priceIdr = RetailCurrency.convert(p.priceIdr, lastDetectedCurrency, target))
+        }
+    }
+
     fun updateLocaleSettings(language: AppLanguage, currencyOverride: RetailCurrency?) {
         val changed = activeLanguage != language || activeCurrencyOverride != currencyOverride
         activeLanguage = language
@@ -126,7 +134,7 @@ class RakLensViewModel(
         _uiState.update { state ->
             val current = state.screenState as? ScanScreenState.Success ?: return@update state
             val reEvaluated = ShelfMathEngine.evaluate(
-                products = rawProducts,
+                products = displayProductsForCurrency(rawProducts),
                 goal = state.selectedGoal,
                 aiShelfSummary = aiSummary,
                 duplicateMergedCount = lastDuplicateMergedCount,
@@ -503,7 +511,7 @@ class RakLensViewModel(
             lastDetectedCurrency = response.detectedCurrency ?: RetailCurrency.IDR
             val currentGoal = _uiState.value.selectedGoal
             val evaluated = ShelfMathEngine.evaluate(
-                products = rawProducts,
+                products = displayProductsForCurrency(rawProducts),
                 goal = currentGoal,
                 aiShelfSummary = aiSummary,
                 duplicateMergedCount = lastDuplicateMergedCount,
@@ -585,7 +593,7 @@ class RakLensViewModel(
         products: List<RawShelfProduct>,
         goal: ShoppingGoal
     ): ShelfAnalysisResult = ShelfMathEngine.evaluate(
-        products = products,
+        products = displayProductsForCurrency(products),
         goal = goal,
         aiShelfSummary = aiSummary,
         duplicateMergedCount = lastDuplicateMergedCount,

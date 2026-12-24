@@ -386,9 +386,9 @@ fun TopControlBar(
                                     )
                                 },
                                 onClick = {
-                                    val cycle = listOf<RetailCurrency?>(null) + RetailCurrency.entries
-                                    val nextIdx = (cycle.indexOf(currencyOverride) + 1) % cycle.size
-                                    onChangeCurrencyOverride(cycle[nextIdx])
+                                    val cycle = listOf<RetailCurrency?>(null, RetailCurrency.IDR, RetailCurrency.USD)
+                                    val nextIdx = (cycle.indexOf(currencyOverride).takeIf { it >= 0 } ?: 0)
+                                    onChangeCurrencyOverride(cycle[(nextIdx + 1) % cycle.size])
                                 },
                                 modifier = Modifier.testTag("currency_cycle_menu_item")
                             )

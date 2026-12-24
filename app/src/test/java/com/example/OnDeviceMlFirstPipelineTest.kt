@@ -1512,5 +1512,10 @@ class OnDeviceMlFirstPipelineTest {
         assertTrue("2 for $5 bundle must appear in reasons, got $reasonsEn", reasonsEn.any { it.contains("$2.50") })
         val shareEn = ShelfMathEngine.buildShareSummaryText(usdEval, AppLanguage.EN)
         assertTrue("Share text must be English & USD, got $shareEn", shareEn.contains("#1 Pick") && shareEn.contains("$2.99"))
+
+        // 6. Currency conversion: 18,000 IDR -> ~$1.13 USD (not $18,000!), and identity conversion returns exact original
+        val convertedUsd = RetailCurrency.convert(18_000.0, RetailCurrency.IDR, RetailCurrency.USD)
+        assertTrue("18,000 IDR should convert to ~$1.13 USD, got $convertedUsd", convertedUsd in 0.90..1.50)
+        assertEquals(18_000.0, RetailCurrency.convert(18_000.0, RetailCurrency.IDR, RetailCurrency.IDR), 0.001)
     }
 }

@@ -81,6 +81,7 @@ import com.example.model.NutritionSource
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
+import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
@@ -166,6 +167,7 @@ fun ProductDetailContent(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val product = item.product
     val details = product.nutritionDetails
     val unit = product.netContentUnit.symbol
@@ -232,7 +234,7 @@ fun ProductDetailContent(
                 if (product.brand.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${product.brand} | ${product.category.displayLabel}",
+                        text = "${product.brand} | ${AppStrings.categoryLabel(product.category, lang)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
@@ -247,7 +249,7 @@ fun ProductDetailContent(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Tutup detail produk",
+                    contentDescription = tr("Close product details", "Tutup detail produk"),
                     tint = colors.inkSecondary
                 )
             }
@@ -360,7 +362,7 @@ fun ProductDetailContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DetailMacroPill(
-                    label = "Gula",
+                    label = tr("Sugar", "Gula"),
                     value = "${ShelfMathEngine.formatDecimal(product.sugarGPerPack)}g",
                     icon = Icons.Filled.WaterDrop,
                     iconBg = if (item.isHighSugar) colors.redBg else colors.emeraldBg,
@@ -378,8 +380,8 @@ fun ProductDetailContent(
                     modifier = Modifier.weight(1f)
                 )
                 DetailMacroPill(
-                    label = "Energi",
-                    value = "${product.caloriesKcalPerPack.roundToInt()} kkal",
+                    label = tr("Energy", "Energi"),
+                    value = "${product.caloriesKcalPerPack.roundToInt()} ${tr("kcal", "kkal")}",
                     icon = Icons.Filled.LocalFireDepartment,
                     iconBg = colors.amberBg,
                     iconTint = colors.amberText,
@@ -425,7 +427,7 @@ fun ProductDetailContent(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Skor GGL: ${gradeResult.grade.shortTitle}",
+                            text = "${tr("Nutri-Score", "Skor GGL")}: ${AppStrings.gradeShortTitle(gradeResult.grade, lang)}",
                             style = MaterialTheme.typography.labelLarge,
                             color = gFg
                         )
@@ -464,16 +466,19 @@ fun ProductDetailContent(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Peringatan Alergen / Bahan Dihindari",
+                                text = tr("Allergen / Avoided Ingredient Alert", "Peringatan Alergen / Bahan Dihindari"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = colors.redText
                             )
                         }
                         val detailStr = allergenMatches.joinToString("; ") { match ->
-                            "${match.allergen.label} (${match.matchedTerms.joinToString(", ")})"
+                            "${AppStrings.allergenLabel(match.allergen, lang)} (${match.matchedTerms.joinToString(", ")})"
                         }
                         Text(
-                            text = "Terdeteksi pada nama/komposisi produk: $detailStr.",
+                            text = tr(
+                                "Detected in product name/ingredients: $detailStr.",
+                                "Terdeteksi pada nama/komposisi produk: $detailStr."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.redText
                         )
@@ -632,7 +637,7 @@ fun ProductDetailContent(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.Edit,
-                                contentDescription = "Edit harga",
+                                contentDescription = tr("Edit price", "Edit harga"),
                                 tint = colors.inkPrimary,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -768,41 +773,57 @@ private fun DataSourceAttributionCard(
     barcode: String?
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val (bg, fg, border, icon, defaultNote) = when (source) {
         NutritionSource.CLOUD_CATALOG -> SourceStyle(
             bg = colors.emeraldBg,
             fg = colors.emeraldText,
             border = colors.emeraldAccent.copy(alpha = 0.45f),
             icon = Icons.Filled.Verified,
-            defaultNote = "Dicocokkan dengan katalog resmi informasi nilai gizi BPOM Indonesia."
+            defaultNote = tr(
+                "Matched against the verified Indonesian BPOM & global nutrition catalog.",
+                "Dicocokkan dengan katalog resmi informasi nilai gizi BPOM Indonesia."
+            )
         )
         NutritionSource.SCANNED_LABEL -> SourceStyle(
             bg = colors.emeraldBg,
             fg = colors.emeraldText,
             border = colors.emeraldAccent.copy(alpha = 0.45f),
             icon = Icons.Filled.CheckCircle,
-            defaultNote = "Dibaca langsung dari foto tabel Informasi Nilai Gizi pada kemasan asli."
+            defaultNote = tr(
+                "Read directly from a photo of the package Nutrition Facts panel.",
+                "Dibaca langsung dari foto tabel Informasi Nilai Gizi pada kemasan asli."
+            )
         )
         NutritionSource.OPEN_FOOD_FACTS -> SourceStyle(
             bg = colors.cobaltBg,
             fg = colors.cobaltText,
             border = colors.cobaltAccent.copy(alpha = 0.45f),
             icon = Icons.Filled.Verified,
-            defaultNote = "Data gizi diambil langsung dari basis data terbuka Open Food Facts."
+            defaultNote = tr(
+                "Nutrition data retrieved directly from the Open Food Facts database.",
+                "Data gizi diambil langsung dari basis data terbuka Open Food Facts."
+            )
         )
         NutritionSource.AI_ESTIMATE -> SourceStyle(
             bg = colors.amberBg,
             fg = colors.amberText,
             border = colors.amberAccent.copy(alpha = 0.45f),
             icon = Icons.Filled.Warning,
-            defaultNote = "Produk belum ada di katalog resmi maupun Open Food Facts. Angka di bawah masih estimasi AI. Foto tabel gizi kemasan untuk data 100% akurat."
+            defaultNote = tr(
+                "Product not found in verified catalogs yet. Numbers below are AI estimates; scan the back nutrition label for 100% accuracy.",
+                "Produk belum ada di katalog resmi maupun Open Food Facts. Angka di bawah masih estimasi AI. Foto tabel gizi kemasan untuk data 100% akurat."
+            )
         )
         NutritionSource.NOT_APPLICABLE -> SourceStyle(
             bg = colors.surfaceMuted,
             fg = colors.inkSecondary,
             border = colors.borderHairline,
             icon = Icons.Filled.Info,
-            defaultNote = "Kategori non-makanan/minuman. Data nilai gizi tidak berlaku."
+            defaultNote = tr(
+                "Non-food category. Nutrition facts do not apply.",
+                "Kategori non-makanan/minuman. Data nilai gizi tidak berlaku."
+            )
         )
     }
 
@@ -839,7 +860,7 @@ private fun DataSourceAttributionCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "${tr("Source", "Sumber Data")}: ${source.displayLabel}",
+                        text = "${tr("Source", "Sumber Data")}: ${AppStrings.nutritionSourceLabel(source, lang)}",
                         style = MaterialTheme.typography.labelLarge,
                         color = fg,
                         maxLines = 1,
@@ -889,27 +910,29 @@ private fun NutritionFactsTableCard(
     item: RankedProduct
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val product = item.product
     val details = product.nutritionDetails
     val unit = product.netContentUnit
     val safeNet = product.netContentValue.coerceAtLeast(1.0)
-    val perReferenceLabel = if (unit == NetUnit.PCS) "Per 1 pcs" else "Per 100${unit.symbol}"
+    val perReferenceLabel = if (unit == NetUnit.PCS) tr("Per 1 pc", "Per 1 pcs") else "Per 100${unit.symbol}"
     val perReferenceMultiplier = if (unit == NetUnit.PCS) (1.0 / safeNet) else (100.0 / safeNet)
 
     fun toPerRef(perPack: Double): Double = perPack * perReferenceMultiplier
+    val kcalUnit = tr("kcal", "kkal")
 
     val rows = buildList {
         add(
             NutritionTableRowData(
-                label = "Energi Total",
-                perRef = "${toPerRef(product.caloriesKcalPerPack).roundToInt()} kkal",
-                perPack = "${product.caloriesKcalPerPack.roundToInt()} kkal",
+                label = tr("Total Energy", "Energi Total"),
+                perRef = "${toPerRef(product.caloriesKcalPerPack).roundToInt()} $kcalUnit",
+                perPack = "${product.caloriesKcalPerPack.roundToInt()} $kcalUnit",
                 emphasize = true
             )
         )
         add(
             NutritionTableRowData(
-                label = "Gula",
+                label = tr("Sugar", "Gula"),
                 perRef = "${ShelfMathEngine.formatDecimal(toPerRef(product.sugarGPerPack))} g",
                 perPack = "${ShelfMathEngine.formatDecimal(product.sugarGPerPack)} g",
                 emphasize = true,
@@ -927,7 +950,7 @@ private fun NutritionFactsTableCard(
         details.fatGPerPack?.let { fat ->
             add(
                 NutritionTableRowData(
-                    label = "Lemak Total",
+                    label = tr("Total Fat", "Lemak Total"),
                     perRef = "${ShelfMathEngine.formatDecimal(toPerRef(fat))} g",
                     perPack = "${ShelfMathEngine.formatDecimal(fat)} g"
                 )
@@ -936,7 +959,7 @@ private fun NutritionFactsTableCard(
         details.saturatedFatGPerPack?.let { satFat ->
             add(
                 NutritionTableRowData(
-                    label = "  Lemak Jenuh",
+                    label = tr("  Saturated Fat", "  Lemak Jenuh"),
                     perRef = "${ShelfMathEngine.formatDecimal(toPerRef(satFat))} g",
                     perPack = "${ShelfMathEngine.formatDecimal(satFat)} g"
                 )
@@ -945,7 +968,7 @@ private fun NutritionFactsTableCard(
         details.carbsGPerPack?.let { carbs ->
             add(
                 NutritionTableRowData(
-                    label = "Karbohidrat Total",
+                    label = tr("Total Carbs", "Karbohidrat Total"),
                     perRef = "${ShelfMathEngine.formatDecimal(toPerRef(carbs))} g",
                     perPack = "${ShelfMathEngine.formatDecimal(carbs)} g"
                 )
@@ -954,7 +977,7 @@ private fun NutritionFactsTableCard(
         details.fiberGPerPack?.let { fiber ->
             add(
                 NutritionTableRowData(
-                    label = "Serat Pangan",
+                    label = tr("Dietary Fiber", "Serat Pangan"),
                     perRef = "${ShelfMathEngine.formatDecimal(toPerRef(fiber))} g",
                     perPack = "${ShelfMathEngine.formatDecimal(fiber)} g"
                 )
@@ -963,7 +986,7 @@ private fun NutritionFactsTableCard(
         details.sodiumMgPerPack?.let { sodium ->
             add(
                 NutritionTableRowData(
-                    label = "Natrium (Garam)",
+                    label = tr("Sodium (Salt)", "Natrium (Garam)"),
                     perRef = "${toPerRef(sodium).roundToInt()} mg",
                     perPack = "${sodium.roundToInt()} mg"
                 )
@@ -988,14 +1011,16 @@ private fun NutritionFactsTableCard(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Text(
-                    text = "Informasi Nilai Gizi",
+                    text = tr("Nutrition Facts", "Informasi Nilai Gizi"),
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.onHeaderPrimary
                 )
                 val servingMeta = buildList {
-                    details.servingSizeText?.takeIf { it.isNotBlank() }?.let { add("Takaran saji: $it") }
+                    details.servingSizeText?.takeIf { it.isNotBlank() }?.let {
+                        add("${tr("Serving size", "Takaran saji")}: $it")
+                    }
                     details.servingsPerPack?.takeIf { it > 0.0 }?.let {
-                        add("Sajian per kemasan: ${ShelfMathEngine.formatDecimal(it)}")
+                        add("${tr("Servings per pack", "Sajian per kemasan")}: ${ShelfMathEngine.formatDecimal(it)}")
                     }
                 }.joinToString(" | ")
                 if (servingMeta.isNotBlank()) {
@@ -1019,7 +1044,7 @@ private fun NutritionFactsTableCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Zat Gizi",
+                    text = tr("Nutrient", "Zat Gizi"),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.inkSecondary,
                     modifier = Modifier.weight(1.3f)
@@ -1032,7 +1057,7 @@ private fun NutritionFactsTableCard(
                     modifier = Modifier.weight(0.85f)
                 )
                 Text(
-                    text = "Per Kemasan",
+                    text = tr("Per Pack", "Per Kemasan"),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.inkSecondary,
                     textAlign = TextAlign.End,
@@ -1084,7 +1109,10 @@ private fun NutritionFactsTableCard(
             if (!details.hasExtendedMacros) {
                 HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
                 Text(
-                    text = "Lemak, karbohidrat, dan natrium hanya ditampilkan jika tersedia dari sumber resmi atau hasil foto tabel gizi.",
+                    text = tr(
+                        "Fat, carbs, and sodium are shown only when available from verified catalogs or scanned nutrition panels.",
+                        "Lemak, karbohidrat, dan natrium hanya ditampilkan jika tersedia dari sumber resmi atau hasil foto tabel gizi."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.inkMuted,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -1123,9 +1151,9 @@ private fun SugarDailyLimitCard(
         else -> colors.emeraldText
     }
     val referenceLabel = if (dailyLimitG == 50) {
-        "batas anjuran gula harian Kemenkes RI (50g/hari)"
+        tr("WHO/MOH daily sugar guideline (50g/day)", "batas anjuran gula harian Kemenkes RI (50g/hari)")
     } else {
-        "target batas gula harian pribadi kamu (${dailyLimitG}g/hari)"
+        tr("your personal daily sugar limit (${dailyLimitG}g/day)", "target batas gula harian pribadi kamu (${dailyLimitG}g/hari)")
     }
 
     Surface(
@@ -1144,12 +1172,12 @@ private fun SugarDailyLimitCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Batas Gula Harian",
+                    text = tr("Daily Sugar Limit", "Batas Gula Harian"),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.inkPrimary
                 )
                 Text(
-                    text = "$percent% dari ${dailyLimitG}g",
+                    text = "$percent% ${tr("of", "dari")} ${dailyLimitG}g",
                     style = TabularSmallStyle.copy(fontWeight = FontWeight.Bold),
                     color = textColor
                 )
@@ -1209,13 +1237,13 @@ private fun IngredientsSectionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Komposisi",
+                    text = tr("Ingredients", "Komposisi"),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.inkPrimary
                 )
                 if (isLongText) {
                     Text(
-                        text = if (expanded) "Ringkas" else "Selengkapnya",
+                        text = if (expanded) tr("Less", "Ringkas") else tr("More", "Selengkapnya"),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.emeraldText
                     )
@@ -1231,7 +1259,10 @@ private fun IngredientsSectionCard(
                 )
             } else {
                 Text(
-                    text = "Belum tersedia. Foto tabel belakang kemasan untuk membaca komposisi.",
+                    text = tr(
+                        "Not available yet. Photograph the back nutrition label to read ingredients.",
+                        "Belum tersedia. Foto tabel belakang kemasan untuk membaca komposisi."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.inkMuted
                 )
@@ -1251,9 +1282,9 @@ private fun VerifyLabelOcrCard(
 ) {
     val colors = RakLensThemeTokens.colors
     val title = if (nutritionSource == NutritionSource.SCANNED_LABEL) {
-        "Perbarui dari Tabel Gizi"
+        tr("Update from Nutrition Label", "Perbarui dari Tabel Gizi")
     } else {
-        "Verifikasi Tabel Gizi Kemasan"
+        tr("Verify Package Nutrition Label", "Verifikasi Tabel Gizi Kemasan")
     }
 
     Surface(
@@ -1284,7 +1315,7 @@ private fun VerifyLabelOcrCard(
                         color = colors.brandGreen
                     )
                     Text(
-                        text = "Membaca tabel gizi...",
+                        text = tr("Reading nutrition label...", "Membaca tabel gizi..."),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.emeraldText
                     )
@@ -1330,7 +1361,7 @@ private fun VerifyLabelOcrCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Foto Label",
+                        text = tr("Scan Label", "Foto Label"),
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1
                     )
@@ -1354,7 +1385,7 @@ private fun VerifyLabelOcrCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Galeri",
+                        text = tr("Gallery", "Galeri"),
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.inkPrimary,
                         maxLines = 1
