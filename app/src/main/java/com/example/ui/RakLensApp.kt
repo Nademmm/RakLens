@@ -60,6 +60,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,11 +108,16 @@ import com.example.data.ml.OnDeviceGeminiNanoClient
 import com.example.data.ml.OnDeviceHybridShelfRecognizer
 import com.example.data.ml.OnDeviceShelfDetector
 import com.example.data.ml.OnDeviceVisualEmbedder
+import com.example.domain.NonFoodIndonesianCatalog
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
 import com.example.model.ComparisonViewMode
 import com.example.model.DietPreferences
 import com.example.model.ProductFilter
+import com.example.model.RetailCurrency
 import com.example.model.ShelfAnalysisResult
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.auth.AuthScreen
 import com.example.ui.components.BarcodeInputDialog
 import com.example.ui.components.BarcodeLookingDialog
@@ -172,6 +178,10 @@ private enum class RakLensTab(val label: String) {
 fun RakLensApp(
     darkTheme: Boolean = false,
     onToggleDarkTheme: (Boolean) -> Unit = {},
+    appLanguage: AppLanguage = AppLanguage.EN,
+    onChangeLanguage: (AppLanguage) -> Unit = {},
+    currencyOverride: RetailCurrency? = null,
+    onChangeCurrencyOverride: (RetailCurrency?) -> Unit = {},
     dietPreferences: DietPreferences = DietPreferences(),
     onUpdateDietPreferences: (DietPreferences) -> Unit = {},
     shoppingBudgetIdr: Double = 0.0,
@@ -194,30 +204,36 @@ fun RakLensApp(
     }
 
     val user = currentUser
-    if (user == null && (REQUIRE_LOGIN_GATE || showOptionalAuth)) {
-        AuthScreen(
-            onAuthSuccess = { showOptionalAuth = false },
-            darkTheme = darkTheme,
-            onToggleDarkTheme = onToggleDarkTheme,
-            onContinueWithoutLogin = if (REQUIRE_LOGIN_GATE) null else ({ showOptionalAuth = false })
-        )
-    } else {
-        key(user?.uid ?: "guest") {
-            RakLensMainShell(
-                user = user,
+    CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
+        if (user == null && (REQUIRE_LOGIN_GATE || showOptionalAuth)) {
+            AuthScreen(
+                onAuthSuccess = { showOptionalAuth = false },
                 darkTheme = darkTheme,
                 onToggleDarkTheme = onToggleDarkTheme,
-                dietPreferences = dietPreferences,
-                onUpdateDietPreferences = onUpdateDietPreferences,
-                shoppingBudgetIdr = shoppingBudgetIdr,
-                onUpdateShoppingBudget = onUpdateShoppingBudget,
-                showOnboarding = showOnboarding,
-                onDismissOnboarding = onDismissOnboarding,
-                shareVisualEmbeddingsOptIn = shareVisualEmbeddingsOptIn,
-                onToggleShareVisualEmbeddings = onToggleShareVisualEmbeddings,
-                initialShortcutAction = initialShortcutAction,
-                onRequestSignIn = { showOptionalAuth = true }
+                onContinueWithoutLogin = if (REQUIRE_LOGIN_GATE) null else ({ showOptionalAuth = false })
             )
+        } else {
+            key(user?.uid ?: "guest") {
+                RakLensMainShell(
+                    user = user,
+                    darkTheme = darkTheme,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    appLanguage = appLanguage,
+                    onChangeLanguage = onChangeLanguage,
+                    currencyOverride = currencyOverride,
+                    onChangeCurrencyOverride = onChangeCurrencyOverride,
+                    dietPreferences = dietPreferences,
+                    onUpdateDietPreferences = onUpdateDietPreferences,
+                    shoppingBudgetIdr = shoppingBudgetIdr,
+                    onUpdateShoppingBudget = onUpdateShoppingBudget,
+                    showOnboarding = showOnboarding,
+                    onDismissOnboarding = onDismissOnboarding,
+                    shareVisualEmbeddingsOptIn = shareVisualEmbeddingsOptIn,
+                    onToggleShareVisualEmbeddings = onToggleShareVisualEmbeddings,
+                    initialShortcutAction = initialShortcutAction,
+                    onRequestSignIn = { showOptionalAuth = true }
+                )
+            }
         }
     }
 }
@@ -227,6 +243,10 @@ private fun RakLensMainShell(
     user: FirebaseUser?,
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
+    appLanguage: AppLanguage,
+    onChangeLanguage: (AppLanguage) -> Unit,
+    currencyOverride: RetailCurrency?,
+    onChangeCurrencyOverride: (RetailCurrency?) -> Unit,
     dietPreferences: DietPreferences,
     onUpdateDietPreferences: (DietPreferences) -> Unit,
     shoppingBudgetIdr: Double,
@@ -326,11 +346,17 @@ private fun RakLensMainShell(
     LaunchedEffect(context, localRepository, scannerViewModel) {
         val bundledProfiles = BundledMlSeedLoader.loadBundledOffCatalogProfiles(context)
         scannerViewModel.setBundledOffProfiles(bundledProfiles)
+        val bundledNonFood = BundledMlSeedLoader.loadBundledNonFoodCatalogProfiles(context)
+        NonFoodIndonesianCatalog.registerBundledProfiles(bundledNonFood)
         BundledMlSeedLoader.ensureBundledVisualEmbeddingsSeeded(context, localRepository)
     }
 
     LaunchedEffect(dietPreferences) {
         scannerViewModel.updateDietPreferences(dietPreferences)
+    }
+
+    LaunchedEffect(appLanguage, currencyOverride) {
+        scannerViewModel.updateLocaleSettings(appLanguage, currencyOverride)
     }
 
     LaunchedEffect(geminiNanoClient, communityVisualSync, localRepository, shareVisualEmbeddingsOptIn, user?.uid) {
@@ -700,6 +726,7 @@ private fun RakLensMainShell(
                     scannerViewModel.selectGoal(goal)
                 },
                 showGoalBar = selectedTab == RakLensTab.SCAN && uiState.screenState is ScanScreenState.Success,
+                isAllNonFood = (uiState.screenState as? ScanScreenState.Success)?.analysis?.isAllNonFood == true,
                 showRescanButton = selectedTab == RakLensTab.SCAN && uiState.screenState !is ScanScreenState.Idle,
                 onRescanClick = {
                     logFlow("ACTION_RESCAN")
@@ -713,6 +740,16 @@ private fun RakLensMainShell(
                 onToggleDarkTheme = { enabled ->
                     logFlow("THEME_TOGGLE dark=$enabled")
                     onToggleDarkTheme(enabled)
+                },
+                appLanguage = appLanguage,
+                onChangeLanguage = { lang ->
+                    logFlow("LANG_CHANGE lang=${lang.code}")
+                    onChangeLanguage(lang)
+                },
+                currencyOverride = currencyOverride,
+                onChangeCurrencyOverride = { cur ->
+                    logFlow("CURRENCY_CHANGE code=${cur?.code ?: "AUTO"}")
+                    onChangeCurrencyOverride(cur)
                 },
                 onSignInClick = {
                     logFlow("AUTH_SIGN_IN_CLICK")
@@ -783,7 +820,7 @@ private fun RakLensMainShell(
                         },
                         label = {
                             Text(
-                                text = RakLensTab.SCAN.label,
+                                text = AppStrings.tabScan(appLanguage),
                                 style = MaterialTheme.typography.labelMedium
                             )
                         },
@@ -808,7 +845,7 @@ private fun RakLensMainShell(
                         },
                         label = {
                             Text(
-                                text = RakLensTab.HISTORY.label,
+                                text = AppStrings.tabHistory(appLanguage),
                                 style = MaterialTheme.typography.labelMedium
                             )
                         },
@@ -849,7 +886,7 @@ private fun RakLensMainShell(
                         },
                         label = {
                             Text(
-                                text = RakLensTab.FAVORITES.label,
+                                text = AppStrings.tabFavorites(appLanguage),
                                 style = MaterialTheme.typography.labelMedium
                             )
                         },
@@ -1046,11 +1083,17 @@ private fun RakLensMainShell(
                         is ScanScreenState.Success -> {
                             val listState = rememberLazyListState()
                             val analysis = screen.analysis
-                            val filteredProducts = remember(analysis.rankedProducts, uiState.activeFilter, uiState.shelfSearchQuery) {
+                            val filteredProducts = remember(
+                                analysis.rankedProducts,
+                                uiState.activeFilter,
+                                uiState.shelfSearchQuery,
+                                uiState.selectedUnitFilter
+                            ) {
                                 filterRankedProducts(
                                     items = analysis.rankedProducts,
                                     filter = uiState.activeFilter,
-                                    searchQuery = uiState.shelfSearchQuery
+                                    searchQuery = uiState.shelfSearchQuery,
+                                    unitFilter = uiState.selectedUnitFilter
                                 )
                             }
 
@@ -1137,7 +1180,9 @@ private fun RakLensMainShell(
                                             ProductFilterBar(
                                                 analysis = analysis,
                                                 activeFilter = uiState.activeFilter,
-                                                onSelectFilter = scannerViewModel::setFilter
+                                                onSelectFilter = scannerViewModel::setFilter,
+                                                selectedUnitFilter = uiState.selectedUnitFilter,
+                                                onSelectUnitFilter = scannerViewModel::setUnitFilter
                                             )
                                         }
 
@@ -1277,7 +1322,9 @@ private fun RakLensMainShell(
                                         ProductFilterBar(
                                             analysis = analysis,
                                             activeFilter = uiState.activeFilter,
-                                            onSelectFilter = scannerViewModel::setFilter
+                                            onSelectFilter = scannerViewModel::setFilter,
+                                            selectedUnitFilter = uiState.selectedUnitFilter,
+                                            onSelectUnitFilter = scannerViewModel::setUnitFilter
                                         )
                                     }
 
@@ -1471,10 +1518,10 @@ private fun RakLensMainShell(
     }
 
     if (showMlDiagnosticsSheet) {
-        val embedderLabel = if (visualEmbedder.isUsingMediaPipe) {
-            "MediaPipe MobileNetV3"
-        } else {
-            "Deskriptor Visual Lokal"
+        val embedderLabel = when {
+            visualEmbedder.isUsingMetricProjection -> "MediaPipe MobileNetV3 (Metric-256 + ColorGuard)"
+            visualEmbedder.isUsingMediaPipe -> "MediaPipe MobileNetV3"
+            else -> "Deskriptor Visual Lokal"
         }
         val detectorLabel = if (shelfDetector.activeEngineName == OnDeviceShelfDetector.ENGINE_CUSTOM_TFLITE) {
             "MediaPipe EfficientDet (Custom)"

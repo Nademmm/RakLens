@@ -49,9 +49,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
 import com.example.model.DietPreferences
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
@@ -72,13 +75,10 @@ fun HeroVerdictCard(
 ) {
     val winner = analysis.winner ?: return
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val unit = winner.product.netContentUnit.symbol
     val isNutritionGoal = analysis.goal == ShoppingGoal.RENDAH_GULA || analysis.goal == ShoppingGoal.TINGGI_PROTEIN
-    val effectiveWinnerBadge = if (analysis.isAllNonFood && isNutritionGoal) {
-        "#1 TERHEMAT"
-    } else {
-        analysis.goal.winnerBadge
-    }
+    val effectiveWinnerBadge = AppStrings.goalWinnerBadge(analysis.goal, analysis.isAllNonFood, lang)
     var detailsExpanded by remember(winner.product.id, analysis.goal) { mutableStateOf(false) }
 
     Surface(

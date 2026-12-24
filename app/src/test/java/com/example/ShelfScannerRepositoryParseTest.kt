@@ -357,4 +357,20 @@ class ShelfScannerRepositoryParseTest {
         assertEquals(1, uncoveredBottom.size)
         assertTrue(repository.shouldTriggerLowRecallRescue(cleanBase, usedFallback = false, uncoveredOcrClusterCount = uncoveredBottom.size))
     }
+
+    @Test
+    fun flagshipTierPriority_alwaysPrefersHydrogenBeforeFlashLite_andCooldownSkipsDeadTiers() {
+        assertEquals(
+            listOf("gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"),
+            repository.buildAuditTierOrder(hasHelium = true, hasHydrogen = true)
+        )
+        assertEquals(
+            listOf("gemini-4-hydrogen", "gemini-3.5-flash-lite"),
+            repository.buildAuditTierOrder(hasHelium = false, hasHydrogen = true)
+        )
+
+        repository.markModelCooldown("gemini-helium", durationMs = 60_000L, nowMs = 1_000L)
+        assertTrue(repository.isModelOnCooldown("gemini-helium", nowMs = 30_000L))
+        assertFalse(repository.isModelOnCooldown("gemini-helium", nowMs = 62_000L))
+    }
 }

@@ -2,8 +2,10 @@ package com.example.ui
 
 import com.example.data.OpenFoodFactsClient
 import com.example.domain.IndonesianProductCatalog
+import com.example.domain.NonFoodIndonesianCatalog
 import com.example.model.BoundingBox
 import com.example.model.NetUnit
+import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
@@ -19,7 +21,8 @@ data class BarcodeDraft(
     val suggestedUnit: NetUnit,
     val profile: IndonesianProductCatalog.NutritionProfile?,
     val off: OpenFoodFactsClient.OffLookupResult?,
-    val sourceLabel: String
+    val sourceLabel: String,
+    val category: ProductCategory = ProductCategory.FOOD_BEVERAGE
 )
 
 sealed interface BarcodeUiState {
@@ -36,6 +39,7 @@ data class BarcodeResult(
 
 internal const val BARCODE_SOURCE_CATALOG = "Katalog Resmi BPOM"
 internal const val BARCODE_SOURCE_OFF = "Open Food Facts"
+internal const val BARCODE_SOURCE_NON_FOOD = "Katalog Non-Makanan Offline"
 
 internal fun buildBarcodeDraftFromProfile(
     barcode: String,
@@ -44,12 +48,28 @@ internal fun buildBarcodeDraftFromProfile(
     barcode = barcode,
     brand = "",
     name = profile.canonicalName,
-    netValue = null,
+    netValue = profile.servingSizeMlOrG?.takeIf { it > 0.0 },
     allowedUnits = listOf(profile.unit),
     suggestedUnit = profile.unit,
     profile = profile,
     off = null,
     sourceLabel = BARCODE_SOURCE_CATALOG
+)
+
+internal fun buildBarcodeDraftFromNonFood(
+    barcode: String,
+    profile: NonFoodIndonesianCatalog.NonFoodProfile
+): BarcodeDraft = BarcodeDraft(
+    barcode = barcode,
+    brand = profile.brand,
+    name = profile.canonicalName,
+    netValue = profile.defaultNetValue.takeIf { it > 0.0 },
+    allowedUnits = listOf(NetUnit.ML, NetUnit.G, NetUnit.PCS),
+    suggestedUnit = profile.defaultUnit,
+    profile = null,
+    off = null,
+    sourceLabel = BARCODE_SOURCE_NON_FOOD,
+    category = ProductCategory.NON_FOOD
 )
 
 /** Returns null when Open Food Facts knows the product but has no usable nutrition numbers. */
@@ -97,9 +117,14 @@ internal fun buildBarcodeProduct(
         shortInsight = "Dikenali dari barcode ${draft.barcode}.",
         isUserEdited = true,
         brand = draft.brand,
-        category = ProductCategory.FOOD_BEVERAGE
+        category = draft.category
     )
     return when {
+        draft.category == ProductCategory.NON_FOOD -> base.copy(
+            isNutritionEstimated = false,
+            isNutritionVerified = false,
+            nutritionSource = NutritionSource.NOT_APPLICABLE
+        )
         draft.profile != null -> IndonesianProductCatalog.applyProfile(base, draft.profile)
         draft.off != null -> applyOff(base, draft.off)
         else -> null

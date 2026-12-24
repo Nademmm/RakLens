@@ -61,7 +61,7 @@ scrcpy --max-size 1280 --stay-awake --no-audio
 
 ### Mirroring Device Spesifik (USB / Wi-Fi / Emulator)
 ```powershell
-scrcpy -s O7DQSGZHJ7JFEQMF --max-size 1280 --stay-awake --no-audio
+scrcpy -s [IP:PORT] --max-size 1280 --stay-awake --no-audio
 ```
 
 ### Mirroring di Background (Terminal Tetap Bisa Dipakai)

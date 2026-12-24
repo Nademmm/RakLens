@@ -12,12 +12,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.example.appcheck.configureAppCheck
 import com.example.model.AllergenOption
+import com.example.model.AppLanguage
 import com.example.model.DietPreferences
+import com.example.model.RetailCurrency
 import com.example.ui.RakLensApp
 import com.example.ui.theme.RakLensTheme
 
 private const val THEME_PREFS = "raklens_prefs"
 private const val KEY_DARK_MODE = "dark_mode_enabled"
+private const val KEY_APP_LANGUAGE = "app_language"
+private const val KEY_CURRENCY_OVERRIDE = "currency_override"
 private const val KEY_DAILY_SUGAR_LIMIT = "daily_sugar_limit_g"
 private const val KEY_AVOIDED_ALLERGENS = "avoided_allergens"
 private const val KEY_SHOPPING_BUDGET = "shopping_budget_idr"
@@ -37,6 +41,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val prefs = getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE)
         val initialDark = prefs.getBoolean(KEY_DARK_MODE, false)
+        val initialLang = AppLanguage.fromCode(prefs.getString(KEY_APP_LANGUAGE, "en"))
+        val initialCurrency = RetailCurrency.fromCodeOrSymbol(prefs.getString(KEY_CURRENCY_OVERRIDE, null))
         val initialSugarLimit = prefs.getInt(KEY_DAILY_SUGAR_LIMIT, 50).coerceIn(25, 50)
         val initialAllergenIds = prefs.getStringSet(KEY_AVOIDED_ALLERGENS, emptySet()).orEmpty()
         val initialDietPrefs = DietPreferences(
@@ -52,6 +58,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var darkTheme by remember { mutableStateOf(initialDark) }
+            var appLanguage by remember { mutableStateOf(initialLang) }
+            var currencyOverride by remember { mutableStateOf(initialCurrency) }
             var dietPreferences by remember { mutableStateOf(initialDietPrefs) }
             var shoppingBudgetIdr by remember { mutableDoubleStateOf(initialBudget) }
             var showOnboarding by remember { mutableStateOf(initialShowOnboarding) }
@@ -63,6 +71,16 @@ class MainActivity : ComponentActivity() {
                     onToggleDarkTheme = { enabled ->
                         darkTheme = enabled
                         prefs.edit().putBoolean(KEY_DARK_MODE, enabled).apply()
+                    },
+                    appLanguage = appLanguage,
+                    onChangeLanguage = { lang ->
+                        appLanguage = lang
+                        prefs.edit().putString(KEY_APP_LANGUAGE, lang.code).apply()
+                    },
+                    currencyOverride = currencyOverride,
+                    onChangeCurrencyOverride = { cur ->
+                        currencyOverride = cur
+                        prefs.edit().putString(KEY_CURRENCY_OVERRIDE, cur?.code).apply()
                     },
                     dietPreferences = dietPreferences,
                     onUpdateDietPreferences = { updated ->

@@ -15,8 +15,26 @@ object NonFoodIndonesianCatalog {
         val requiredTokens: List<String>,
         val anyOfTokens: List<String> = emptyList(),
         val defaultNetValue: Double,
-        val defaultUnit: NetUnit
+        val defaultUnit: NetUnit,
+        val forbiddenTokens: List<String> = emptyList(),
+        val barcode: String? = null
     )
+
+    @Volatile
+    private var bundledEntries: List<NonFoodProfile> = emptyList()
+
+    fun registerBundledProfiles(profiles: List<NonFoodProfile>) {
+        bundledEntries = profiles
+    }
+
+    fun totalProfileCount(): Int = entries.size + bundledEntries.size
+
+    fun findByBarcode(barcode: String): NonFoodProfile? {
+        val clean = barcode.filter { it.isDigit() }
+        if (clean.length < 8) return null
+        return bundledEntries.firstOrNull { it.barcode == clean }
+            ?: entries.firstOrNull { it.barcode == clean }
+    }
 
     val entries: List<NonFoodProfile> = listOf(
         // Hair Care
@@ -149,14 +167,27 @@ object NonFoodIndonesianCatalog {
             }
         }
 
-        return entries.firstOrNull { entry ->
+        fun matches(entry: NonFoodProfile): Boolean {
+            if (entry.forbiddenTokens.any { bad -> IndonesianProductCatalog.tokenMatchesFuzzy(bad, tokens) }) {
+                return false
+            }
             val reqOk = entry.requiredTokens.all { req ->
                 IndonesianProductCatalog.tokenMatchesFuzzy(req, tokens)
             }
-            if (!reqOk) return@firstOrNull false
-            entry.anyOfTokens.isEmpty() || entry.anyOfTokens.any { opt ->
+            if (!reqOk) return false
+            return entry.anyOfTokens.isEmpty() || entry.anyOfTokens.any { opt ->
                 IndonesianProductCatalog.tokenMatchesFuzzy(opt, tokens)
             }
         }
+
+        // Check bundled Open Beauty / Open Products Facts entries with more specific token sets first when 3+ tokens match,
+        // otherwise fall back to high-precision curated brand entries.
+        val specificBundled = bundledEntries
+            .filter { it.requiredTokens.size >= 3 && matches(it) }
+            .maxByOrNull { it.requiredTokens.size }
+        if (specificBundled != null) return specificBundled
+
+        return entries.firstOrNull { matches(it) }
+            ?: bundledEntries.firstOrNull { matches(it) }
     }
 }

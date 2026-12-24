@@ -65,12 +65,16 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenDetector
 import com.example.model.AllergenOption
 import com.example.model.ComparisonViewMode
+import com.example.model.NetUnit
 import com.example.model.NutritionSource
 import com.example.model.ProductFilter
+import com.example.model.ProductSubCategory
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -87,6 +91,7 @@ fun ComparisonSectionHeader(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -97,7 +102,7 @@ fun ComparisonSectionHeader(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Produk ($productCount)",
+                text = AppStrings.productsCount(productCount, lang),
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.inkPrimary,
                 modifier = Modifier.weight(1f).padding(end = 8.dp)
@@ -111,14 +116,14 @@ fun ComparisonSectionHeader(
                 Row(modifier = Modifier.padding(3.dp)) {
                     ViewToggleButton(
                         icon = Icons.Filled.GridView,
-                        label = "Kartu",
+                        label = AppStrings.cardsLabel(lang),
                         selected = viewMode == ComparisonViewMode.CARDS,
                         onClick = { onChangeViewMode(ComparisonViewMode.CARDS) },
                         testTag = "view_mode_cards"
                     )
                     ViewToggleButton(
                         icon = Icons.Filled.TableRows,
-                        label = "Tabel",
+                        label = AppStrings.tableLabel(lang),
                         selected = viewMode == ComparisonViewMode.TABLE,
                         onClick = { onChangeViewMode(ComparisonViewMode.TABLE) },
                         testTag = "view_mode_table"
@@ -152,7 +157,7 @@ fun ComparisonSectionHeader(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (isCompareMode) "Batal ($selectedCompareCount/2)" else "Bandingkan 2 Produk",
+                        text = AppStrings.compareTwoLabel(isCompareMode, selectedCompareCount, lang),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isCompareMode) colors.emeraldText else colors.inkPrimary
                     )
@@ -206,6 +211,8 @@ fun ProductFilterBar(
     analysis: ShelfAnalysisResult,
     activeFilter: ProductFilter,
     onSelectFilter: (ProductFilter) -> Unit,
+    selectedUnitFilter: NetUnit? = null,
+    onSelectUnitFilter: ((NetUnit?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -216,6 +223,15 @@ fun ProductFilterBar(
     val verifiedCount = analysis.rankedProducts.count {
         it.product.category.supportsNutrition && it.product.isNutritionVerified
     }
+    val unitCohorts = if (analysis.hasMixedUnits && onSelectUnitFilter != null) {
+        analysis.rankedProducts
+            .groupingBy { it.product.netContentUnit }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+    } else {
+        emptyList()
+    }
 
     val options = buildList {
         add(ProductFilter.SEMUA to analysis.rankedProducts.size)
@@ -223,7 +239,7 @@ fun ProductFilterBar(
         if (!analysis.isAllNonFood && lowSugarCount > 0) add(ProductFilter.RENDAH_GULA to lowSugarCount)
         if (!analysis.isAllNonFood && verifiedCount > 0) add(ProductFilter.TERVERIFIKASI to verifiedCount)
     }
-    if (options.size <= 1) return
+    if (options.size <= 1 && unitCohorts.size <= 1) return
 
     Row(
         modifier = modifier
@@ -234,9 +250,12 @@ fun ProductFilterBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         options.forEach { (filter, count) ->
-            val selected = filter == activeFilter
+            val selected = filter == activeFilter && selectedUnitFilter == null
             Surface(
-                onClick = { onSelectFilter(filter) },
+                onClick = {
+                    onSelectUnitFilter?.invoke(null)
+                    onSelectFilter(filter)
+                },
                 shape = RakLensRadii.Pill,
                 color = if (selected) colors.emeraldBg else colors.surfaceCard,
                 border = BorderStroke(
@@ -258,6 +277,38 @@ fun ProductFilterBar(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
                         color = if (selected) colors.emeraldText else colors.inkSecondary
+                    )
+                }
+            }
+        }
+        unitCohorts.forEach { (unit, count) ->
+            val isUnitSelected = selectedUnitFilter == unit
+            Surface(
+                onClick = {
+                    onSelectFilter(ProductFilter.SEMUA)
+                    onSelectUnitFilter?.invoke(if (isUnitSelected) null else unit)
+                },
+                shape = RakLensRadii.Pill,
+                color = if (isUnitSelected) colors.cobaltBg else colors.surfaceCard,
+                border = BorderStroke(
+                    if (isUnitSelected) 1.5.dp else 1.dp,
+                    if (isUnitSelected) colors.cobaltAccent else colors.borderHairline
+                ),
+                modifier = Modifier
+                    .height(44.dp)
+                    .semantics { this.selected = isUnitSelected }
+                    .testTag("unit_filter_chip_${unit.name.lowercase()}")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${ShelfMathEngine.unitPriceDenominatorLabel(unit)} ($count)",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isUnitSelected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (isUnitSelected) colors.cobaltText else colors.inkSecondary
                     )
                 }
             }
@@ -313,13 +364,15 @@ fun ShelfProductSearchBar(
 fun filterRankedProducts(
     items: List<RankedProduct>,
     filter: ProductFilter,
-    searchQuery: String = ""
+    searchQuery: String = "",
+    unitFilter: NetUnit? = null
 ): List<RankedProduct> {
+    val byUnit = if (unitFilter == null) items else items.filter { it.product.netContentUnit == unitFilter }
     val byFilter = when (filter) {
-        ProductFilter.SEMUA -> items
-        ProductFilter.PROMO_JEBAKAN -> items.filter { it.isFakePromo }
-        ProductFilter.RENDAH_GULA -> items.filter { it.product.category.supportsNutrition && !it.isHighSugar }
-        ProductFilter.TERVERIFIKASI -> items.filter { it.product.category.supportsNutrition && it.product.isNutritionVerified }
+        ProductFilter.SEMUA -> byUnit
+        ProductFilter.PROMO_JEBAKAN -> byUnit.filter { it.isFakePromo }
+        ProductFilter.RENDAH_GULA -> byUnit.filter { it.product.category.supportsNutrition && !it.isHighSugar }
+        ProductFilter.TERVERIFIKASI -> byUnit.filter { it.product.category.supportsNutrition && it.product.isNutritionVerified }
     }
     val q = searchQuery.trim().lowercase()
     if (q.isBlank()) return byFilter
@@ -473,7 +526,7 @@ fun RankedProductCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = ShelfMathEngine.formatIdr(item.product.priceIdr),
+                        text = ShelfMathEngine.formatMoney(item.product.priceIdr, analysis.currency),
                         style = TabularMetricStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold),
                         color = colors.inkPrimary
                     )
@@ -485,7 +538,7 @@ fun RankedProductCard(
                 }
 
                 Text(
-                    text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(item.product.netContentUnit)}",
+                    text = "${ShelfMathEngine.formatMoney(item.pricePer100Unit, analysis.currency)}${ShelfMathEngine.unitPriceShortSuffix(item.product.netContentUnit, LocalAppLanguage.current)}",
                     style = TabularMetricStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
                     color = when {
                         item.isWinnerForGoal -> colors.emeraldText
@@ -541,8 +594,21 @@ fun RankedProductCard(
                         )
                     }
                     if (!supportsNutrition) {
+                        val subLabel = if (item.product.subCategory != ProductSubCategory.OTHER) {
+                            item.product.subCategory.displayLabel
+                        } else {
+                            "Non-Makanan"
+                        }
+                        val formatSuffix = item.product.packFormatLabel?.let { " • $it" }.orEmpty()
                         BadgePill(
-                            text = "Non-Makanan",
+                            text = "$subLabel$formatSuffix",
+                            bgColor = colors.surfaceMuted,
+                            textColor = colors.inkSecondary,
+                            borderColor = colors.borderHairline
+                        )
+                    } else if (!item.product.packFormatLabel.isNullOrBlank()) {
+                        BadgePill(
+                            text = item.product.packFormatLabel,
                             bgColor = colors.surfaceMuted,
                             textColor = colors.inkSecondary,
                             borderColor = colors.borderHairline

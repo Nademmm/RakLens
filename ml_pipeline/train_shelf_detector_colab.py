@@ -1,33 +1,45 @@
 #!/usr/bin/env python3
 """
-RakLens Phase 2: Custom 1-Class Retail Shelf Detector Trainer (Google Colab / Kaggle Free GPU).
+RakLens Stage 3: Commercial-Safe Custom 1-Class Retail Shelf Detector Trainer (Google Colab / Kaggle GPU).
 Trains an Apache-2.0 EfficientDet-Lite0 or EfficientDet-Lite2 model via MediaPipe Model Maker
 that detects ALL retail packages on Indonesian minimarket shelves as a single class: "product".
 
-Why 1 class ("product")?
-  - Never needs retraining when new brands or flavor editions launch.
-  - Brand/variant identification is handled by MobileNetV3 embeddings + ML Kit OCR + Gemini.
-  - Drop the exported `shelf_detector_custom.tflite` directly into:
-      app/src/main/assets/shelf_detector_custom.tflite
-    OnDeviceShelfDetector.kt detects and activates it automatically!
+Commercial-Safe Dataset Mix (zero Non-Commercial CC-BY-NC datasets like SKU-110K / RPC / Products-10K):
+  1. `projectcctvgudang/indonesia-grocery` on Roboflow Universe (CC BY 4.0, ~2,519 Indonesian FMCG images)
+  2. `Supermarket Shelves` on Roboflow Universe (CC BY 4.0, dense multi-row shelf scenes across all aisles)
+  3. RakLens synthetic multi-row shelf generator (`ml_pipeline/generate_synthetic_shelf_dataset.py`, ODbL)
 
-Dataset layout (Pascal VOC exported from Label Studio or CVAT):
-  dataset/
-    train/
-      images/*.jpg
-      Annotations/*.xml   (single label name: "product")
-    val/
-      images/*.jpg
-      Annotations/*.xml
+Use `--normalize-single-class` to automatically collapse multi-class Pascal VOC XML annotations
+(e.g. Water, Milk, Snack, Tissue) into a single class `"product"` before training!
 
 Colab setup:
   !pip install -q mediapipe-model-maker
-  !python train_shelf_detector_colab.py --data-dir ./dataset --arch lite0 --epochs 35
+  !python train_shelf_detector_colab.py --data-dir ./dataset --normalize-single-class --arch lite0 --epochs 35
 """
 
 import argparse
+import glob
 import os
+import xml.etree.ElementTree as ET
 from mediapipe_model_maker import object_detector
+
+
+def collapse_voc_to_single_class(root_dir: str, class_name: str = "product") -> int:
+    """Rewrites all Pascal VOC <name> tags under root_dir/Annotations/*.xml to a single class."""
+    updated = 0
+    for xml_path in glob.glob(os.path.join(root_dir, "**", "Annotations", "*.xml"), recursive=True):
+        tree = ET.parse(xml_path)
+        root = tree.getroot()
+        changed = False
+        for obj in root.findall("object"):
+            name_el = obj.find("name")
+            if name_el is not None and name_el.text != class_name:
+                name_el.text = class_name
+                changed = True
+        if changed:
+            tree.write(xml_path, encoding="utf-8")
+            updated += 1
+    return updated
 
 
 def main():
@@ -38,7 +50,12 @@ def main():
     parser.add_argument("--epochs", type=int, default=35, help="Training epochs (default: 35)")
     parser.add_argument("--batch-size", type=int, default=8, help="Batch size (default: 8)")
     parser.add_argument("--lr", type=float, default=0.25, help="Learning rate (default: 0.25)")
+    parser.add_argument("--normalize-single-class", action="store_true", help="Collapse all VOC labels into 'product'")
     args = parser.parse_args()
+
+    if args.normalize_single_class:
+        cnt = collapse_voc_to_single_class(args.data_dir, "product")
+        print(f"Collapsed multi-class labels to single class 'product' across {cnt} XML files.")
 
     train_dir = os.path.join(args.data_dir, "train")
     val_dir = os.path.join(args.data_dir, "val")

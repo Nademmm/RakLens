@@ -1,143 +1,118 @@
-# RakLens - AI Minimarket Shelf Scanner
+# RakLens: AI Retail Shelf Scanner
 
-**RakLens** adalah aplikasi Android native (Kotlin + Jetpack Compose) yang membantu pembeli di minimarket Indonesia (seperti Indomaret dan Alfamart) membandingkan harga satuan asli, mendeteksi promo jebakan (*fake promo*), serta memeriksa komposisi gizi faktual dari banyak produk sekaligus hanya dari **satu foto rak**.
+**RakLens** is a native Android application (Kotlin + Jetpack Compose) that helps everyday shoppers compare true unit prices, catch misleading promo tags, and check factual nutrition facts across an entire supermarket or minimarket shelf from **one single photo**.
 
-Aplikasi ini menggabungkan **Firebase AI Logic (Gemini Vision)**, **Katalog BPOM Cloud/Lokal + Open Food Facts**, **OCR Label Gizi Belakang Kemasan**, dan **mesin kalkulasi deterministik (`ShelfMathEngine`)** sehingga seluruh perbandingan harga (`per 100ml`, `per 100g`, atau `per 1 pcs`), deteksi alergen, dan pemeringkatan berlangsung akurat dan transparan di perangkat.
-
----
-
-## Peta Dokumentasi Proyek
-
-| Dokumen | Isi & Kegunaan |
-|---|---|
-| **[Panduan Development Praktis](docs/DEV_GUIDE.md)** | Cara konek HP via USB & Wireless Debugging, mirroring layar (`scrcpy`), menjalankan emulator, build APK, menjalankan tes, cek `logcat`, seed katalog cloud, dan troubleshooting. |
-| **[Product Requirements Document (PRD)](docs/PRD.md)** | Visi produk, persona pengguna, daftar lengkap kebutuhan fungsional (FR-01 s/d FR-12), aturan bisnis, kebutuhan non-fungsional, dan roadmap rilis Play Store. |
-| **[Referensi Teknis Mendalam](docs/TECHNICAL_REFERENCE.md)** | Arsitektur internal, kontrak AI Vision & failover, pipeline anti-halusinasi & deduplikasi, rumus matematika, 3-tier waterfall data gizi, keamanan Firestore, state management, dan katalog `testTag`. |
+Instead of acting as a thin LLM API wrapper, RakLens combines **on-device ML-first visual recognition** (MediaPipe MobileNetV3 + custom-trained Shrinkage LDA Metric-256 projection + HSV-12 ColorGuard + Google ML Kit Tiled Detection & OCR), a **3,840-SKU Indonesian + Global open catalog**, **deterministic unit-price and nutrition math (`ShelfMathEngine`)**, and **selective 3-tier Gemini Vision verification** via Firebase AI Logic.
 
 ---
 
-## Fitur Utama Saat Ini
+## Key Capabilities
 
-1. **Mode Tamu Penuh (Room DB) + Login Google Opsional**
-   - Fitur scan rak, detail gizi, zoom, filter, bagikan kartu gambar, riwayat lokal, daftar belanja (dengan budget & kuantitas), diary gula harian, riwayat harga per toko, dan antrean offline bisa langsung dipakai **tanpa login** (`REQUIRE_LOGIN_GATE = false`).
-   - Login Google via Android Credential Manager opsional untuk sinkronisasi **Riwayat Scan**, **Checklist Favorit**, dan kontribusi **Verifikasi Label Gizi** ke Cloud Firestore.
-2. **Pemindaian Rak Menyeluruh (1-35 SKU Unik) + On-Device ML Kit & CameraX**
-   - Kamera In-App CameraX dengan garis panduan rak, flash/torch, dan peringatan cahaya gelap langsung.
-   - Analisa kualitas foto lokal (gelap/silau/buram) + **ML Kit Text Recognition (OCR)** on-device pada resolusi `1920px` untuk menyuntikkan petunjuk harga & merek ke Gemini Vision (`1536px`).
-   - **ML Kit Barcode Scanner** (0 kuota AI) dengan lookup EAN ke Katalog BPOM & Open Food Facts + tombol tambahkan ke perbandingan rak aktif.
-   - **Tandai Area Terlewat (Gambar Kotak + Crop Rescan)** dan **Tambah Produk Manual** jika ada item yang terlewat di sudut rak.
-   - **Deduplikasi kemasan kembar (*facing*)** & **Pemisahan Cerdas Makanan vs Non-Makanan**.
-3. **3-Tier Data Gizi Faktual + Skor GGL (A-D) + Diary Gula Harian**
-   - **Tier 1 (Katalog Cloud `/product_catalog` + Fallback BPOM lokal):** 55+ profil produk populer Indonesia lengkap dengan makro BPOM dan daftar bahan komposisi.
-   - **Tier 2 (Open Food Facts Live Lookup):** Pencarian otomatis non-blocking ke `id.openfoodfacts.org` untuk produk konsumsi yang belum ada di katalog BPOM.
-   - **Tier 3 (Foto Tabel Gizi Belakang Kemasan + Fallback ML Kit OCR Offline):** OCR langsung tabel Informasi Nilai Gizi asli (`temperature = 0.0f`) dengan fallback lokal ML Kit saat offline/overloaded.
-   - **Skor GGL (Grade A sampai D)** dihitung deterministik hanya pada produk dengan gizi terverifikasi, ditambah **Bandingkan 2 Produk Berdampingan** dan **Diary Gula Harian** (tersambung ke target 50g/35g/25g).
-4. **4 Tujuan Belanja + Filter Cepat + Edit Lengkap**
-   - **Paling Hemat**, **Rendah Gula**, **Tinggi Protein**, dan **Pilihan Cerdas** (hitung ulang instan secara lokal).
-   - Filter cepat: `Semua`, `Promo Jebakan`, `Rendah Gula`, `Gizi Terverifikasi`.
-   - Edit nama produk, harga, takaran bersih, satuan (`ml`/`g`/`pcs`), kategori (`Makanan & Minuman` / `Non-Makanan`), atau hapus item yang salah deteksi tanpa menimpa hasil foto label gizi asli.
-5. **Peta Rak Fullscreen Pinch-to-Zoom & Bagikan Hasil**
-   - Ketuk tombol perbesar untuk mencubit/zoom `1.0x - 4.0x` dan geser foto rak berikut kotak `#1..#N`.
-   - Ketuk **Bagikan** untuk mengirim ringkasan produk terbaik & peringatan promo ke WhatsApp atau aplikasi lain.
-6. **Preferensi Gizi, Alergen Personal & Tema Terang/Gelap**
-   - Atur target batas gula harian (`50g`, `35g`, atau `25g` WHO) dan daftar alergen yang dihindari (`Susu/Laktosa`, `Kacang`, `Kedelai`, `Gluten/Gandum`, `Telur`, `Kafein`, `Pemanis Buatan`).
-   - Tema Terang dan Gelap penuh mengikuti standar kontras WCAG AA (`RakLensThemeTokens.colors`).
+1. **International & Multi-Currency Support (`EN | ID`)**
+   - Instant **1-tap `EN | ID` language toggle** in the top bar (English default for global users, full Bahasa Indonesia support) covering UI copy, verdict cards, errors, and Gemini Vision summaries.
+   - **Auto-detected multi-currency** (`USD $`, `EUR €`, `GBP £`, `SGD S$`, `JPY ¥`, `IDR Rp`) from shelf price tags with manual override.
+   - **Metric & Imperial unit normalization** across `ml` (`/100ml`), `g` (`/100g`), `fl oz` (`/fl oz`), `oz` (`/oz`), `lb` (`/lb`), `pcs` (`/pcs`), `sheets` (`/100 sht`), and `roll` (`/roll`), plus **multipack parsing** (e.g., `6 x 200ml = 1,200ml`, `12 x 12 fl oz = 144 fl oz`).
+
+2. **One-Photo Multi-SKU Shelf Audit & Live Sample Demo**
+   - Sweeps top-to-bottom shelf rows, deduplicates identical product facings while preserving distinct flavors/sizes, highlights the `#1` winner directly on the shelf photo with pinch-to-zoom (`1.0x - 4.0x`), and supports missed-region crop rescanning.
+   - Includes **1-tap Sample Shelf buttons** on the home screen that run the **real** on-device ML + Gemini Vision pipeline without needing to stand inside a physical store.
+
+3. **Multi-Category Shelf Fairness (Food + Non-Food)**
+   - Separates **Food & Beverage** from **Non-Food** aisles (skincare, hair & body care, oral care, laundry/cleaning, tissue/hygiene with `2-Ply`/`3-Ply` labels, baby/diapers, pet food, household).
+   - On mixed-unit shelves, `Best Value` (`Paling Hemat`) ranks fairly within each `(category, unit)` cohort and surfaces **unit cohort filter chips**, preventing incompatible units (such as tissue per 100 sheets vs. body wash per 100ml) from distorting rankings.
+   - On 100% Non-Food shelves, nutrition goals (`Low Sugar`, `High Protein`) hide automatically and cards display sub-categories and pack formats (`Refill / Pouch`, `Botol Pump`, `Multipack`).
+
+4. **On-Device ML-First Hybrid Pipeline + LLM-as-Teacher**
+   - **Detection & OCR:** Tiled Google ML Kit Multiple Object Detection with a **Row-Guided Slicer** (anchored above detected price rails) and **Vertical Gap Box Splitter**, paired with 1920px on-device OCR.
+   - **Metric-256 Visual Embeddings:** MediaPipe `ImageEmbedder` (`mobilenet_v3_small.tflite`) projected through a custom **Shrinkage LDA whitening matrix** (`raklens_metric_proj.bin`, `1024 -> 256` dims, Int8 quantized) with **12-bin HSV ColorGuard** and an **All-Pairs confusion audit** (`strictMarginRequired` + `forbiddenTokens`) to prevent sibling flavor swaps.
+   - **Selective 3-Tier Gemini Failover & Auto-Healing:** Routes unknown SKUs, complex promos (`Beli X Gratis Y`, `Tambah Rp K Dapat 2`), or missing price tags through `gemini-helium` -> `gemini-4-hydrogen` -> `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL` fallback + 45s overload cooldown). Every verified Cloud result auto-heals stale local embeddings and self-trains multi-facing prototypes into Room DB.
+
+5. **Factual Nutrition, GGL Grade (A-D), Guest Mode & Cloud Sync**
+   - 3-tier nutrition verification: bundled + Cloud BPOM catalog, Open Food Facts lookup, and nutrition-label OCR (`temperature = 0.0f`) with offline ML Kit fallback.
+   - Full guest mode (Room DB) for local scan history, shopping list with budget, Daily Sugar Diary (25g/35g/50g WHO target), price history, and offline Food + Non-Food barcode scanning. Optional Google Sign-In syncs to Cloud Firestore.
 
 ---
 
-## Arsitektur Sistem Ringkas
+## System Architecture
 
 ```mermaid
 flowchart TB
     subgraph UI["Presentation (Jetpack Compose + Material 3)"]
-        ScanUI["Scan Tab\n(CaptureHome, StagedLoading,\nSpatialShelfViewer + Zoom,\nHeroVerdict, Cards/Table,\nProductDetailSheet, EditSheet,\nDietPreferencesSheet)"]
-        CloudUI["HistoryTabScreen &\nFavoritesTabScreen"]
+        ScanUI["Scan Tab\n(CaptureHome, SpatialShelfViewer + Zoom,\nHeroVerdict, Cards/Table, EditSheet)"]
+        TabsUI["HistoryTabScreen & FavoritesTabScreen"]
     end
 
-    subgraph VM["ViewModels (UDF StateFlow)"]
-        RakVM["RakLensViewModel"]
-        CloudVM["CloudHistoryViewModel"]
+    subgraph ML["On-Device ML-First Engine (Offline)"]
+        Det["OnDeviceShelfDetector\n(ML Kit Tiled + Row-Guided Slicer + Gap Splitter)"]
+        OCR["ML Kit OCR (1920px) + Barcode"]
+        Emb["OnDeviceVisualEmbedder\n(MobileNetV3 + Shrinkage LDA Metric-256 Int8 + HSV12)"]
+        Hybrid["OnDeviceHybridShelfRecognizer\n(Lowe Margin + ColorGuard + Auto-Heal)"]
     end
 
-    subgraph Domain["Domain Layer (Deterministik)"]
-        Post["ShelfProductPostProcessor\n(Anti-Halusinasi, OCR Price,\nDeduplikasi SKU, Non-Food Filter)"]
-        Catalog["IndonesianProductCatalog\n(Cloud + Bundled BPOM)"]
-        Math["ShelfMathEngine\n(Unit Price ml/g/pcs,\nSmart Score, Share Copy)"]
+    subgraph Domain["Deterministic Domain Layer"]
+        Post["ShelfProductPostProcessor\n(Anti-Hallucination, Price OCR, Deduplication, SubCategories)"]
+        Math["ShelfMathEngine\n(Multi-Currency, Metric/Imperial Unit Price, Cohort Fairness)"]
     end
 
-    subgraph Data["Data & Cloud Layer"]
-        Img["ImageUtils (1920px UI / 1536px AI)"]
-        ScannerRepo["ShelfScannerRepository\n(Hash Cache, Prompt, 2-Tier Fallback)"]
-        OFF["OpenFoodFactsClient (OkHttp)"]
-        CatRepo["ProductCatalogRepository"]
-        CloudRepo["ShelfCloudRepository"]
+    subgraph Cloud["Firebase & Open Data"]
+        AI["Firebase AI Logic (Gemini 3-Tier Failover)"]
+        FS["Cloud Firestore + Auth + App Check"]
+        OFF["Open Food / Beauty / Products / Pet Food Facts (ODbL)"]
     end
 
-    subgraph Firebase["Firebase Backend"]
-        AppCheck["App Check (Debug / reCAPTCHA)"]
-        AI["Firebase AI Logic (Gemini)"]
-        Auth["Firebase Auth (Google)"]
-        FS["Cloud Firestore (Named DB)"]
-    end
-
-    ScanUI --> RakVM
-    CloudUI --> CloudVM
-    RakVM --> Img
-    RakVM --> ScannerRepo
-    RakVM --> CatRepo
-    RakVM --> Post --> Catalog
-    RakVM --> Math
-    ScannerRepo --> AI
-    ScannerRepo --> OFF
-    CatRepo --> FS
-    CloudVM --> CloudRepo --> FS
-    AppCheck -. Attestation .-> AI
-    Auth -. UID .-> FS
+    ScanUI --> Det & OCR --> Hybrid
+    Hybrid --> Emb
+    Hybrid -->|"Unknown / Complex Promo"| AI
+    AI -->|"LLM-as-Teacher Self-Train"| Hybrid
+    Hybrid --> Post --> Math --> ScanUI
+    TabsUI --> FS
+    Post --> OFF
 ```
 
 ---
 
-## Tech Stack Utama
+## Transparency: What Existed Before vs. Built During ForgeHacks Dec 2026
 
-| Komponen | Teknologi | Versi / Konfigurasi |
-|---|---|---|
-| Bahasa & UI | Kotlin + Jetpack Compose Material 3 | Kotlin `2.4.21`, Compose BOM `2024.09.00` |
-| Build System | Gradle + Android Gradle Plugin | Gradle `9.3.1`, AGP `9.1.1`, JDK `25` |
-| Target Android | Android SDK | `minSdk 24`, `targetSdk 36`, `compileSdk 36.1` |
-| AI Vision & OCR | Firebase AI Logic (`firebase-ai`) | `gemini-helium` -> `gemini-4-hydrogen` -> `gemini-3.5-flash-lite` |
-| Database & Auth | Cloud Firestore + Firebase Auth + Credential Manager | Firebase BOM `35.1.0`, Named DB `ai-studio-android-...` |
-| HTTP Client | OkHttp (`4.10.0`) | Lookup Open Food Facts Indonesia (`id.openfoodfacts.org`) |
-| Tipografi | Static TTF Fonts (`tnum`) | `Plus Jakarta Sans`, `Inter`, `JetBrains Mono` |
-| Pengujian | JUnit 4 + Robolectric (`4.16.1`) + Compose UI Test | **70/70 unit & UI test aktif** + `firestore.test.js` |
+Per the ForgeHacks December 2026 rules (Kickoff: **December 19, 2026, 12:00 PM ET / December 20, 2026, 00:00 WIB**), here is an exact breakdown based on our git history:
+
+| Period | What Was Built |
+| :--- | :--- |
+| **Pre-Hackathon (Dec 12 - Dec 16, 2026)** | Initial Android Gradle/Compose project scaffold, Firebase Auth & Firestore integration, basic Gemini Vision shelf scanner prototype, GitHub Actions APK workflow, and modular package structure (`4bb058f` through `e222d90`). |
+| **Built During ForgeHacks (Dec 20 - Dec 27, 2026)** | **1.** Complete **On-Device ML-First Hybrid Pipeline**: MediaPipe MobileNetV3 integration, custom Shrinkage LDA Metric-256 projection (`raklens_metric_proj.bin`), Int8 visual seeds, HSV-12 ColorGuard, All-Pairs confusion audit, Row-Guided ML Kit Slicer, and LLM-as-Teacher auto-healing.<br>**2.** **Legal Multi-Source Open Dataset Pipeline** (`ml_pipeline/`): Harvested, sanitized, and trained across Open Food Facts, Open Beauty Facts, Open Products Facts, and Open Pet Food Facts (Indonesian + International SKUs).<br>**3.** **Multi-Category Fairness Engine**: Added `SHEET`, `ROLL`, `FL_OZ`, `OZ`, `LB` units, multipack parsing, 14 `ProductSubCategory` types, pack format labels, fair cohort-based mixed-shelf ranking, adaptive Non-Food goal bar, and offline Non-Food barcode lookup.<br>**4.** **Internationalization & Multi-Currency**: `EN | ID` language toggle, auto-detected multi-currency (`IDR`, `USD`, `EUR`, `GBP`, `SGD`, `JPY`) with manual override, and decimal price OCR reconciliation.<br>**5.** **Product Polish & Hardening**: Interactive History & Favorites workspaces, Daily Sugar Diary, Price History, 3-tier Gemini Flash Lite fallback speedup (`ThinkingLevel.MINIMAL` + 45s overload cooldown), and expanded JUnit 4 / Robolectric / Compose UI test suite. |
 
 ---
 
-## Quick Start Development
+## Tech Stack
 
-Untuk panduan lengkap langkah demi langkah (konek HP via USB/Wi-Fi, `scrcpy`, emulator, build, tes, dan troubleshooting), langsung buka **[docs/DEV_GUIDE.md](docs/DEV_GUIDE.md)**.
-
-Perintah inti di PowerShell Windows:
-
-```powershell
-# 1. Build cepat (arm64-v8a offline) + install + buka RakLens di HP
-powershell -ExecutionPolicy Bypass -File scripts\fast_deploy.ps1
-
-# 2. Pantau live log aktivitas user, AI & crash
-powershell -ExecutionPolicy Bypass -File scripts\watch_logs.ps1 -Clear
-
-# 3. Mirroring layar HP ke laptop
-scrcpy --max-size 1280 --stay-awake --no-audio
-
-# 4. Jalankan seluruh 70 unit & Compose UI test
-gradle :app:testDebugUnitTest --offline
-```
+| Component | Technology |
+| :--- | :--- |
+| Language & UI | Kotlin `2.4.21`, Jetpack Compose Material 3 (BOM `2024.09.00`) |
+| Build & SDK | Gradle `9.3.1`, AGP `9.1.1`, `minSdk 28`, `targetSdk 36`, `compileSdk 36.1` |
+| On-Device ML | MediaPipe `tasks-vision` (`mobilenet_v3_small.tflite` + custom `raklens_metric_proj.bin`), Google ML Kit Object Detection, Text Recognition, Barcode Scanning |
+| Cloud AI & Backend | Firebase AI Logic (`firebase-ai`), Cloud Firestore, Firebase Auth, Firebase App Check, Room DB |
+| ML Training Pipeline | Python, MediaPipe, OpenCV, NumPy, scikit-learn, SciPy (`ml_pipeline/`) |
+| Testing & CI | JUnit 4, Robolectric (`4.16.1`), Compose UI Test, GitHub Actions ([build-apk.yml](.github/workflows/build-apk.yml)) |
 
 ---
 
-## CI/CD (GitHub Actions)
+## Setup, Build & Test
 
-Workflow [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) berjalan otomatis pada setiap `push` maupun pemicuan manual (`workflow_dispatch`):
-1. Menyiapkan **JDK 25 (Temurin)**, **Gradle 9.3.1**, dan **Android SDK 36.1**.
-2. Menyiapkan `debug.keystore` (dari secret `debug.keystore.base64` atau auto-generate).
-3. Menjalankan `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace`.
-4. Mengunggah artifact **`RakLens-debug-apk`** (`app/build/outputs/apk/debug/app-debug.apk`).
+1. **Prerequisites:** Android Studio / JDK 25, Android SDK 36.1, and your own `app/google-services.json` from Firebase Console (with Firebase AI Logic, Auth, and Firestore enabled).
+2. **Run Unit & Compose UI Tests:**
+   ```powershell
+   gradle :app:testDebugUnitTest --offline
+   ```
+3. **Build & Deploy Debug APK to Connected Phone (`arm64-v8a`):**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\fast_deploy.ps1
+   ```
+4. **Retrain Visual Metric-256 Index (Optional):**
+   See [ml_pipeline/README.md](ml_pipeline/README.md) and [docs/DEV_GUIDE.md](docs/DEV_GUIDE.md).
+
+---
+
+## Open-Source & AI Tool Acknowledgments
+
+- **Datasets (ODbL / CC-BY-SA):** [Open Food Facts](https://world.openfoodfacts.org/), [Open Beauty Facts](https://world.openbeautyfacts.org/), [Open Products Facts](https://world.openproductsfacts.org/), and [Open Pet Food Facts](https://world.openpetfoodfacts.org/).
+- **Models & Libraries:** Apache-2.0 `mobilenet_v3_small.tflite` (MediaPipe / Google), Google ML Kit, Jetpack Compose, Room, OkHttp.
+- **Development Tools:** AI coding assistance was used during engineering alongside manual testing and verification on physical Android hardware.

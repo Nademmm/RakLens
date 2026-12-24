@@ -88,17 +88,28 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.OfflineScanQueueRow
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.NightInk
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularSmallStyle
 
-private val HERO_HEADLINE_ROTATION = listOf(
+private val HERO_HEADLINE_ROTATION_ID = listOf(
     "Mau cek rak apa\nhari ini?",
     "Biar belanja lebih\npasti dan hemat",
     "Cek harga asli dan\nkandungan sekaligus",
     "Bandingin isi rak\ndalam hitungan detik",
     "Pilih yang paling pas,\ntanpa nebak-nebak"
+)
+
+private val HERO_HEADLINE_ROTATION_EN = listOf(
+    "What shelf are we\nchecking today?",
+    "Compare true value,\nnot loud promos",
+    "Unit prices & real\nnutrition in one shot",
+    "Scan any aisle\nin just seconds",
+    "Pick the smartest buy\nwith zero guesswork"
 )
 
 @Composable
@@ -122,6 +133,8 @@ fun CaptureHomeView(
 ) {
     val colors = RakLensThemeTokens.colors
     val haptics = LocalHapticFeedback.current
+    val lang = LocalAppLanguage.current
+    val headlines = if (lang == AppLanguage.EN) HERO_HEADLINE_ROTATION_EN else HERO_HEADLINE_ROTATION_ID
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -141,28 +154,28 @@ fun CaptureHomeView(
             ) {
                 val headlineInteraction = remember { MutableInteractionSource() }
                 var headlineIndex by remember { mutableIntStateOf(0) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        delay(4500L)
-                        headlineIndex = (headlineIndex + 1) % HERO_HEADLINE_ROTATION.size
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 72.dp)
-                        .clickable(
-                            interactionSource = headlineInteraction,
-                            indication = null
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            headlineIndex = (headlineIndex + 1) % HERO_HEADLINE_ROTATION.size
+                    LaunchedEffect(lang) {
+                        while (true) {
+                            delay(4500L)
+                            headlineIndex = (headlineIndex + 1) % headlines.size
                         }
-                        .testTag("hero_rotating_headline"),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    AnimatedContent(
-                        targetState = HERO_HEADLINE_ROTATION[headlineIndex],
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 72.dp)
+                            .clickable(
+                                interactionSource = headlineInteraction,
+                                indication = null
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                headlineIndex = (headlineIndex + 1) % headlines.size
+                            }
+                            .testTag("hero_rotating_headline"),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        AnimatedContent(
+                            targetState = headlines[headlineIndex % headlines.size],
                         transitionSpec = {
                             (fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 5 }) togetherWith
                                 (fadeOut(tween(240)) + slideOutVertically(tween(240)) { -it / 5 })
@@ -219,7 +232,7 @@ fun CaptureHomeView(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Scan Rak",
+                                text = AppStrings.scanShelfBtn(lang),
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1
                             )
@@ -253,7 +266,7 @@ fun CaptureHomeView(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Galeri",
+                                text = AppStrings.galleryBtn(lang),
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1
                             )
@@ -534,12 +547,12 @@ fun CaptureHomeView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Coba Contoh",
+                        text = AppStrings.trySampleTitle(lang),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.inkPrimary
                     )
                     Text(
-                        text = "Simulasi rak",
+                        text = if (lang == AppLanguage.EN) "Real AI demo" else "Simulasi rak",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.inkMuted
                     )
@@ -551,9 +564,9 @@ fun CaptureHomeView(
                 ) {
                     DribbbleSampleCard(
                         drawableRes = R.drawable.img_sample_shelf_drinks,
-                        badgeLabel = "Minuman",
-                        title = "Rak Minuman",
-                        subtitle = "Cek gula & promo",
+                        badgeLabel = if (lang == AppLanguage.EN) "Drinks" else "Minuman",
+                        title = if (lang == AppLanguage.EN) "Drink Shelf" else "Rak Minuman",
+                        subtitle = if (lang == AppLanguage.EN) "Sugar & unit price" else "Cek gula & promo",
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectSample(R.drawable.img_sample_shelf_drinks)
@@ -564,8 +577,8 @@ fun CaptureHomeView(
                     DribbbleSampleCard(
                         drawableRes = R.drawable.img_sample_shelf_snacks,
                         badgeLabel = "Snack",
-                        title = "Rak Snack",
-                        subtitle = "Cek harga /100g",
+                        title = if (lang == AppLanguage.EN) "Snack Shelf" else "Rak Snack",
+                        subtitle = if (lang == AppLanguage.EN) "Compare /100g" else "Cek harga /100g",
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectSample(R.drawable.img_sample_shelf_snacks)

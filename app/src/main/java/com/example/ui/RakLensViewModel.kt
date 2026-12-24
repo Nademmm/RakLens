@@ -14,8 +14,10 @@ import com.example.data.ProductCatalogRepository
 import com.example.data.ShelfScannerRepository
 import com.example.data.local.LocalRakLensRepository
 import com.example.domain.IndonesianProductCatalog
+import com.example.domain.NonFoodIndonesianCatalog
 import com.example.domain.ShelfMathEngine
 import com.example.domain.ShelfProductPostProcessor
+import com.example.model.AppLanguage
 import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
 import com.example.model.DietPreferences
@@ -25,6 +27,7 @@ import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.ProductFilter
 import com.example.model.RawShelfProduct
+import com.example.model.RetailCurrency
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
 import kotlin.math.abs
@@ -68,6 +71,7 @@ data class RakLensUiState(
     val showOverlay: Boolean = true,
     val viewMode: ComparisonViewMode = ComparisonViewMode.CARDS,
     val activeFilter: ProductFilter = ProductFilter.SEMUA,
+    val selectedUnitFilter: NetUnit? = null,
     val selectedProductId: String? = null,
     val editingProduct: RawShelfProduct? = null,
     val detailProductId: String? = null,
@@ -100,6 +104,9 @@ class RakLensViewModel(
     private var lastLlmCallsMade: Int = 0
     private var lastModelUsed: String = ""
     private var activeDietPreferences: DietPreferences = DietPreferences()
+    private var activeLanguage: AppLanguage = AppLanguage.EN
+    private var activeCurrencyOverride: RetailCurrency? = null
+    private var lastDetectedCurrency: RetailCurrency = RetailCurrency.IDR
     private var lastTelemetryScanId: String = ""
     private var lastBitmap: Bitmap? = null
     private var cachedCloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList()
@@ -108,6 +115,32 @@ class RakLensViewModel(
     private var labelScanJob: Job? = null
     private var offEnrichmentJob: Job? = null
     private var regionRescanJob: Job? = null
+
+    private fun resolvedCurrency(): RetailCurrency = activeCurrencyOverride ?: lastDetectedCurrency
+
+    fun updateLocaleSettings(language: AppLanguage, currencyOverride: RetailCurrency?) {
+        val changed = activeLanguage != language || activeCurrencyOverride != currencyOverride
+        activeLanguage = language
+        activeCurrencyOverride = currencyOverride
+        if (!changed || rawProducts.isEmpty()) return
+        _uiState.update { state ->
+            val current = state.screenState as? ScanScreenState.Success ?: return@update state
+            val reEvaluated = ShelfMathEngine.evaluate(
+                products = rawProducts,
+                goal = state.selectedGoal,
+                aiShelfSummary = aiSummary,
+                duplicateMergedCount = lastDuplicateMergedCount,
+                skippedObscuredCount = lastSkippedObscuredCount,
+                onDeviceMatchedCount = lastOnDeviceMatchedCount,
+                llmCallsMade = lastLlmCallsMade,
+                modelUsed = lastModelUsed,
+                dietPreferences = activeDietPreferences,
+                currency = resolvedCurrency(),
+                lang = activeLanguage
+            )
+            state.copy(screenState = current.copy(analysis = reEvaluated))
+        }
+    }
 
     private fun allCatalogProfiles(): List<IndonesianProductCatalog.NutritionProfile> =
         if (bundledOffProfiles.isEmpty()) cachedCloudProfiles else cachedCloudProfiles + bundledOffProfiles
@@ -189,6 +222,12 @@ class RakLensViewModel(
                 _uiState.update { it.copy(barcode = BarcodeUiState.NeedsInput(draft)) }
                 return@launch
             }
+            val nonFoodMatch = NonFoodIndonesianCatalog.findByBarcode(clean)
+            if (nonFoodMatch != null) {
+                val draft = buildBarcodeDraftFromNonFood(clean, nonFoodMatch)
+                _uiState.update { it.copy(barcode = BarcodeUiState.NeedsInput(draft)) }
+                return@launch
+            }
             val next: BarcodeUiState = when (val outcome = repository.lookupBarcode(clean)) {
                 is OpenFoodFactsClient.BarcodeOutcome.Found -> {
                     val info = outcome.info
@@ -250,11 +289,7 @@ class RakLensViewModel(
             }
             return
         }
-        val analysis = ShelfMathEngine.evaluate(
-            products = listOf(product),
-            goal = _uiState.value.selectedGoal,
-            aiShelfSummary = ""
-        )
+        val analysis = evaluateCurrentShelf(listOf(product), _uiState.value.selectedGoal)
         val item = analysis.rankedProducts.firstOrNull() ?: return
         _uiState.update {
             it.copy(
@@ -287,13 +322,7 @@ class RakLensViewModel(
         )
         rawProducts = rawProducts + uniqueProduct
         _uiState.update { state ->
-            val updated = ShelfMathEngine.evaluate(
-                products = rawProducts,
-                goal = state.selectedGoal,
-                aiShelfSummary = aiSummary,
-                duplicateMergedCount = lastDuplicateMergedCount,
-                skippedObscuredCount = lastSkippedObscuredCount
-            )
+            val updated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
             state.copy(
                 screenState = currentScreen.copy(analysis = updated),
                 barcodeResult = null,
@@ -406,10 +435,14 @@ class RakLensViewModel(
             val startMs = System.currentTimeMillis()
             val response = repository.analyzeShelfImage(
                 bitmap = bitmap,
-                cloudProfiles = allCatalogProfiles()
+                cloudProfiles = allCatalogProfiles(),
+                language = activeLanguage,
+                currencyOverride = activeCurrencyOverride
             ) { stage ->
                 val idx = when {
-                    stage.contains("label harga", ignoreCase = true) || stage.contains("takaran", ignoreCase = true) -> 1
+                    stage.contains("label harga", ignoreCase = true) ||
+                        stage.contains("takaran", ignoreCase = true) ||
+                        stage.contains("price tags", ignoreCase = true) -> 1
                     stage.contains("duplikat", ignoreCase = true) ||
                         stage.contains("perbandingan", ignoreCase = true) ||
                         stage.contains("menyisir", ignoreCase = true) -> 2
@@ -467,6 +500,7 @@ class RakLensViewModel(
             lastOnDeviceMatchedCount = response.onDeviceMatchedCount
             lastLlmCallsMade = response.llmCallsMade
             lastModelUsed = response.modelUsed
+            lastDetectedCurrency = response.detectedCurrency ?: RetailCurrency.IDR
             val currentGoal = _uiState.value.selectedGoal
             val evaluated = ShelfMathEngine.evaluate(
                 products = rawProducts,
@@ -477,7 +511,9 @@ class RakLensViewModel(
                 onDeviceMatchedCount = lastOnDeviceMatchedCount,
                 llmCallsMade = lastLlmCallsMade,
                 modelUsed = lastModelUsed,
-                dietPreferences = activeDietPreferences
+                dietPreferences = activeDietPreferences,
+                currency = resolvedCurrency(),
+                lang = activeLanguage
             )
 
             _uiState.update {
@@ -487,6 +523,7 @@ class RakLensViewModel(
                         analysis = evaluated
                     ),
                     selectedProductId = evaluated.winner?.product?.id,
+                    selectedUnitFilter = null,
                     shelfSearchQuery = ""
                 )
             }
@@ -556,23 +593,42 @@ class RakLensViewModel(
         onDeviceMatchedCount = lastOnDeviceMatchedCount,
         llmCallsMade = lastLlmCallsMade,
         modelUsed = lastModelUsed,
-        dietPreferences = activeDietPreferences
+        dietPreferences = activeDietPreferences,
+        currency = resolvedCurrency(),
+        lang = activeLanguage
     )
 
     private fun mapFriendlyError(e: Exception): String {
         val raw = e.localizedMessage.orEmpty()
         val lower = raw.lowercase()
+        val isEn = activeLanguage == AppLanguage.EN
         return when {
-            "403" in lower || "app check" in lower ->
+            "403" in lower || "app check" in lower -> if (isEn) {
+                "AI access not verified yet (App Check 403). Close and reopen the app."
+            } else {
                 "Akses AI belum terverifikasi (App Check 403). Coba tutup dan buka ulang aplikasi."
-            "overloaded" in lower || "503" in lower || "unavailable" in lower || "high demand" in lower ->
+            }
+            "overloaded" in lower || "503" in lower || "unavailable" in lower || "high demand" in lower -> if (isEn) {
+                "Google AI servers are temporarily busy (503 Overloaded), not out of quota. Wait 10-30s and tap Retry."
+            } else {
                 "Server AI Google sedang padat sementara (503 Overloaded), bukan kuota habis. Tunggu 10-30 detik lalu ketuk Coba Lagi."
-            "429" in lower || "quota" in lower || "resource_exhausted" in lower || "resource exhausted" in lower ->
+            }
+            "429" in lower || "quota" in lower || "resource_exhausted" in lower || "resource exhausted" in lower -> if (isEn) {
+                "AI rate/quota limit reached (429). Wait a moment and retry."
+            } else {
                 "Kuota harian AI sedang mencapai batas (429). Tunggu sebentar atau coba lagi setelah kuota reset."
-            "unable to resolve host" in lower || "unknownhost" in lower || "network" in lower || "connection" in lower ->
+            }
+            "unable to resolve host" in lower || "unknownhost" in lower || "network" in lower || "connection" in lower -> if (isEn) {
+                "No internet connection. Check Wi-Fi or mobile data and tap Retry."
+            } else {
                 "Koneksi internet terputus. Pastikan Wi-Fi atau data seluler aktif lalu ketuk Coba Lagi."
+            }
             raw.isNotBlank() -> raw
-            else -> "Gagal menganalisis foto rak. Silakan coba foto ulang dengan cahaya lebih terang."
+            else -> if (isEn) {
+                "Failed to analyze shelf photo. Try taking a clearer photo with brighter lighting."
+            } else {
+                "Gagal menganalisis foto rak. Silakan coba foto ulang dengan cahaya lebih terang."
+            }
         }
     }
 
@@ -580,17 +636,7 @@ class RakLensViewModel(
         _uiState.update { state ->
             val currentScreen = state.screenState
             if (currentScreen is ScanScreenState.Success && rawProducts.isNotEmpty()) {
-                val reEvaluated = ShelfMathEngine.evaluate(
-                    products = rawProducts,
-                    goal = goal,
-                    aiShelfSummary = aiSummary,
-                    duplicateMergedCount = lastDuplicateMergedCount,
-                    skippedObscuredCount = lastSkippedObscuredCount,
-                    onDeviceMatchedCount = lastOnDeviceMatchedCount,
-                    llmCallsMade = lastLlmCallsMade,
-                    modelUsed = lastModelUsed,
-                    dietPreferences = activeDietPreferences
-                )
+                val reEvaluated = evaluateCurrentShelf(rawProducts, goal)
                 state.copy(
                     selectedGoal = goal,
                     screenState = currentScreen.copy(analysis = reEvaluated)
@@ -607,17 +653,7 @@ class RakLensViewModel(
         _uiState.update { state ->
             val currentScreen = state.screenState
             if (currentScreen is ScanScreenState.Success && rawProducts.isNotEmpty()) {
-                val reEvaluated = ShelfMathEngine.evaluate(
-                    products = rawProducts,
-                    goal = state.selectedGoal,
-                    aiShelfSummary = aiSummary,
-                    duplicateMergedCount = lastDuplicateMergedCount,
-                    skippedObscuredCount = lastSkippedObscuredCount,
-                    onDeviceMatchedCount = lastOnDeviceMatchedCount,
-                    llmCallsMade = lastLlmCallsMade,
-                    modelUsed = lastModelUsed,
-                    dietPreferences = activeDietPreferences
-                )
+                val reEvaluated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
                 state.copy(screenState = currentScreen.copy(analysis = reEvaluated))
             } else {
                 state
@@ -639,6 +675,10 @@ class RakLensViewModel(
 
     fun setFilter(filter: ProductFilter) {
         _uiState.update { it.copy(activeFilter = filter) }
+    }
+
+    fun setUnitFilter(unit: NetUnit?) {
+        _uiState.update { it.copy(selectedUnitFilter = unit) }
     }
 
     fun selectProduct(productId: String?) {
@@ -846,17 +886,7 @@ class RakLensViewModel(
         _uiState.update { state ->
             val currentScreen = state.screenState
             if (currentScreen is ScanScreenState.Success) {
-                val updated = ShelfMathEngine.evaluate(
-                    products = rawProducts,
-                    goal = state.selectedGoal,
-                    aiShelfSummary = aiSummary,
-                    duplicateMergedCount = lastDuplicateMergedCount,
-                    skippedObscuredCount = lastSkippedObscuredCount,
-                    onDeviceMatchedCount = lastOnDeviceMatchedCount,
-                    llmCallsMade = lastLlmCallsMade,
-                    modelUsed = lastModelUsed,
-                    dietPreferences = activeDietPreferences
-                )
+                val updated = evaluateCurrentShelf(rawProducts, state.selectedGoal)
                 state.copy(
                     screenState = currentScreen.copy(analysis = updated),
                     editingProduct = null,

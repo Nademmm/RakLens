@@ -9,6 +9,7 @@ import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.VisualProductEmbeddingRow
 import com.example.domain.IndonesianProductCatalog
 import com.example.domain.NonFoodIndonesianCatalog
+import com.example.domain.ShelfMathEngine
 import com.example.domain.ShelfProductPostProcessor
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
@@ -161,13 +162,15 @@ class OnDeviceHybridShelfRecognizer(
                     if (queryVec == null || queryVec.modelName != modelName) {
                         null
                     } else {
+                        val cropHsv12 = OnDeviceVisualEmbedder.computeHsv12Signature(crop)
                         findVerifiedLocalMatch(
                             queryVec = queryVec.values,
                             box2d = region.box2d,
                             ocrHints = ocrHints,
                             decodedIndex = decodedIndex,
                             brandSiblingCounts = indexSnapshot.brandSiblingCounts,
-                            relaxedOfflineMode = false
+                            relaxedOfflineMode = false,
+                            cropHsv12 = cropHsv12
                         ) ?: run {
                             // Fast 2-View Query TTA rescue: if outer shelf-rail clutter lowered similarity,
                             // average the full crop vector with an 82% tight center crop vector and re-verify.
@@ -180,7 +183,8 @@ class OnDeviceHybridShelfRecognizer(
                                     ocrHints = ocrHints,
                                     decodedIndex = decodedIndex,
                                     brandSiblingCounts = indexSnapshot.brandSiblingCounts,
-                                    relaxedOfflineMode = false
+                                    relaxedOfflineMode = false,
+                                    cropHsv12 = cropHsv12
                                 )
                             } else {
                                 null
@@ -307,13 +311,15 @@ class OnDeviceHybridShelfRecognizer(
                     if (queryVec == null || queryVec.modelName != modelName) {
                         null
                     } else {
+                        val cropHsv12 = OnDeviceVisualEmbedder.computeHsv12Signature(crop)
                         findVerifiedLocalMatch(
                             queryVec = queryVec.values,
                             box2d = region.box2d,
                             ocrHints = ocrHints,
                             decodedIndex = decodedIndex,
                             brandSiblingCounts = indexSnapshot.brandSiblingCounts,
-                            relaxedOfflineMode = true
+                            relaxedOfflineMode = true,
+                            cropHsv12 = cropHsv12
                         )
                     }
                 } finally {
@@ -391,9 +397,13 @@ class OnDeviceHybridShelfRecognizer(
             proteinGPerPack = row.proteinGPerPack,
             caloriesKcalPerPack = row.caloriesKcalPerPack,
             isNutritionEstimated = !row.isNutritionVerified && category.supportsNutrition,
-            isNutritionVerified = row.isNutritionVerified,
-            nutritionSource = runCatching { NutritionSource.valueOf(row.nutritionSource) }
-                .getOrDefault(if (row.isNutritionVerified) NutritionSource.CLOUD_CATALOG else NutritionSource.AI_ESTIMATE),
+            isNutritionVerified = row.isNutritionVerified && category.supportsNutrition,
+            nutritionSource = if (!category.supportsNutrition) {
+                NutritionSource.NOT_APPLICABLE
+            } else {
+                runCatching { NutritionSource.valueOf(row.nutritionSource) }
+                    .getOrDefault(if (row.isNutritionVerified) NutritionSource.CLOUD_CATALOG else NutritionSource.AI_ESTIMATE)
+            },
             box2d = box2d,
             shortInsight = "Dikenali ML lokal (${(similarity * 100).toInt()}%).",
             confidence = if (similarity >= HIGH_CONFIDENCE_THRESHOLD) DetectionConfidence.HIGH else DetectionConfidence.MEDIUM,
@@ -434,10 +444,15 @@ class OnDeviceHybridShelfRecognizer(
                 val netValue = parsedNet?.first ?: nonFoodProfile.defaultNetValue
                 val netUnit = parsedNet?.second ?: nonFoodProfile.defaultUnit
                 val cleanSize = if (netValue % 1.0 == 0.0) netValue.toInt().toString() else netValue.toString()
+                val displayName = if (netContentRegex.containsMatchIn(nonFoodProfile.canonicalName)) {
+                    nonFoodProfile.canonicalName
+                } else {
+                    "${nonFoodProfile.canonicalName} ${cleanSize}${netUnit.symbol}"
+                }
                 val resolvedPrice = livePrice?.first ?: cachedPrice ?: 15000.0
                 return RawShelfProduct(
                     id = "ocr_nf_${index + 1}",
-                    name = "${nonFoodProfile.canonicalName} ${cleanSize}${netUnit.symbol}",
+                    name = displayName,
                     brand = nonFoodProfile.brand,
                     priceIdr = resolvedPrice,
                     isPriceEstimated = livePrice == null,
@@ -450,7 +465,7 @@ class OnDeviceHybridShelfRecognizer(
                     caloriesKcalPerPack = 0.0,
                     isNutritionEstimated = false,
                     isNutritionVerified = false,
-                    nutritionSource = NutritionSource.AI_ESTIMATE,
+                    nutritionSource = NutritionSource.NOT_APPLICABLE,
                     box2d = box2d,
                     shortInsight = "OCR non-makanan lokal (0 kuota).",
                     confidence = if (livePrice != null && parsedNet != null) DetectionConfidence.HIGH else DetectionConfidence.MEDIUM,
@@ -496,7 +511,11 @@ class OnDeviceHybridShelfRecognizer(
         }
 
         val cleanSize = if (resolvedNetValue % 1.0 == 0.0) resolvedNetValue.toInt().toString() else resolvedNetValue.toString()
-        val displayName = "${profile.canonicalName} ${cleanSize}${resolvedNetUnit.symbol}"
+        val displayName = if (netContentRegex.containsMatchIn(profile.canonicalName)) {
+            profile.canonicalName
+        } else {
+            "${profile.canonicalName} ${cleanSize}${resolvedNetUnit.symbol}"
+        }
         val brandGuess = profile.canonicalName.split(Regex("\\s+")).take(2).joinToString(" ")
 
         val draft = RawShelfProduct(
@@ -792,7 +811,8 @@ class OnDeviceHybridShelfRecognizer(
         ocrHints: ShelfOcrHints,
         decodedIndex: List<Pair<VisualProductEmbeddingRow, FloatArray>>,
         brandSiblingCounts: Map<String, Int>? = null,
-        relaxedOfflineMode: Boolean = false
+        relaxedOfflineMode: Boolean = false,
+        cropHsv12: FloatArray? = null
     ): Pair<VisualProductEmbeddingRow, Double>? {
         var bestRow: VisualProductEmbeddingRow? = null
         var bestSim = -1.0
@@ -859,11 +879,52 @@ class OnDeviceHybridShelfRecognizer(
             }
         }
 
+        // Safety gate #3: Bundled Confusion & Color Guard (All-Pairs strict margin + 12-bin HSV packaging color)
+        val visualGuard = BundledMlSeedLoader.getVisualGuard(winner.productKey)
+        if (visualGuard != null) {
+            if (visualGuard.strictMargin && ocrMatchCount == 0 && margin < 0.12) {
+                return null
+            }
+            if (visualGuard.hsv12 != null && cropHsv12 != null && ocrMatchCount == 0 && bestSim < 0.78) {
+                val colorSim = OnDeviceVisualEmbedder.cosineSimilarity(cropHsv12, visualGuard.hsv12)
+                if (colorSim < 0.55) {
+                    return null
+                }
+            }
+        }
+
+        val isMetric256 = winner.embeddingModel == OnDeviceVisualEmbedder.MODEL_MOBILENET_V3_M256
         if (relaxedOfflineMode) {
+            return if (isMetric256) {
+                when {
+                    ocrMatchCount >= 2 && bestSim >= 0.46 -> winner to bestSim
+                    ocrMatchCount >= 1 && bestSim >= 0.52 -> winner to bestSim
+                    bestSim >= 0.58 && margin >= 0.08 -> winner to bestSim
+                    else -> null
+                }
+            } else {
+                when {
+                    ocrMatchCount >= 2 && bestSim >= 0.56 -> winner to bestSim
+                    ocrMatchCount >= 1 && bestSim >= 0.62 -> winner to bestSim
+                    bestSim >= 0.68 && margin >= 0.045 -> winner to bestSim
+                    else -> null
+                }
+            }
+        }
+
+        if (isMetric256) {
             return when {
-                ocrMatchCount >= 2 && bestSim >= 0.56 -> winner to bestSim
-                ocrMatchCount >= 1 && bestSim >= 0.62 -> winner to bestSim
-                bestSim >= 0.68 && margin >= 0.045 -> winner to bestSim
+                ocrMatchCount >= 2 && bestSim >= METRIC256_STRONG_OCR_THRESHOLD -> winner to bestSim
+                ocrMatchCount >= 1 && siblingSkuCount <= 1 && bestSim >= METRIC256_OCR_CONFIRM_THRESHOLD -> winner to bestSim
+                ocrMatchCount >= 1 && siblingSkuCount >= 2 && bestSim >= METRIC256_MULTI_VARIANT_THRESHOLD && margin >= 0.06 -> winner to bestSim
+                ocrMatchCount == 0 && siblingSkuCount <= 1 && (
+                    (bestSim >= METRIC256_PURE_VISUAL_THRESHOLD && margin >= 0.12) ||
+                        (bestSim >= 0.62 && margin >= 0.16)
+                    ) -> winner to bestSim
+                ocrMatchCount == 0 && (
+                    (bestSim >= METRIC256_PURE_MULTI_SIBLING_THRESHOLD && margin >= 0.10) ||
+                        (bestSim >= 0.66 && margin >= 0.15)
+                    ) -> winner to bestSim
                 else -> null
             }
         }
@@ -987,13 +1048,18 @@ class OnDeviceHybridShelfRecognizer(
         const val MULTI_VARIANT_VISUAL_THRESHOLD = 0.76
         const val ULTRA_HIGH_VISUAL_THRESHOLD = 0.78
         const val ULTRA_HIGH_MULTI_SIBLING_THRESHOLD = 0.83
+        const val METRIC256_STRONG_OCR_THRESHOLD = 0.52
+        const val METRIC256_OCR_CONFIRM_THRESHOLD = 0.58
+        const val METRIC256_MULTI_VARIANT_THRESHOLD = 0.63
+        const val METRIC256_PURE_VISUAL_THRESHOLD = 0.68
+        const val METRIC256_PURE_MULTI_SIBLING_THRESHOLD = 0.72
         const val HIGH_CONFIDENCE_THRESHOLD = 0.80
         const val MIN_MULTI_VARIANT_MARGIN = 0.035
         const val MIN_PURE_VISUAL_MARGIN = 0.10
         private const val MAX_VIEWS_PER_SKU = 5
 
         private val priceDigitsRegex = Regex("""(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,6})""", RegexOption.IGNORE_CASE)
-        private val netContentRegex = Regex("""\b(\d+(?:[.,]\d+)?)\s*(ml|l|liter|g|gr|gram|kg)\b""", RegexOption.IGNORE_CASE)
+        private val netContentRegex = Regex("""\b(\d+(?:[.,]\d+)?)\s*(ml|l|liter|g|gr|gram|kg|lembar|lbr|sheets?|roll|rol|gulung)\b""", RegexOption.IGNORE_CASE)
         private val complexPromoKeywordRegex = Regex(
             """\b(member|tebus|gratis|free|beli\s*[234]|tambah\s*rp|hemat|diskon|potongan|khusus|special|coret|promo|paket|bundling|buy\s*[123])\b""",
             RegexOption.IGNORE_CASE
@@ -1112,6 +1178,7 @@ class OnDeviceHybridShelfRecognizer(
         }
 
         internal fun parseNetContentFromOcr(text: String): Pair<Double, NetUnit>? {
+            ShelfMathEngine.parseMultipackNetContent(text)?.let { return it }
             val match = netContentRegex.find(text) ?: return null
             val rawVal = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
             if (!rawVal.isFinite() || rawVal <= 0.0) return null
@@ -1120,6 +1187,8 @@ class OnDeviceHybridShelfRecognizer(
                 "l", "liter" -> (if (rawVal < 25.0) rawVal * 1000.0 else rawVal) to NetUnit.ML
                 "ml" -> rawVal to NetUnit.ML
                 "kg" -> (if (rawVal < 25.0) rawVal * 1000.0 else rawVal) to NetUnit.G
+                "lembar", "lbr", "sheet", "sheets" -> rawVal to NetUnit.SHEET
+                "roll", "rol", "gulung" -> rawVal to NetUnit.ROLL
                 else -> rawVal to NetUnit.G
             }
         }
@@ -1179,17 +1248,17 @@ class OnDeviceHybridShelfRecognizer(
         private val flavorGuardMarkers = setOf(
             "cokelat", "coklat", "chocolate", "choco", "dark",
             "stroberi", "strawberry", "vanila", "vanilla", "karamel", "caramel",
-            "original", "plain", "keju", "cheese", "velvet",
-            "sapi", "beef", "bbq", "ayam", "chicken", "goreng", "kuah", "rebus",
+            "original", "plain", "keju", "cheese", "velvet", "butter", "creamy",
+            "sapi", "beef", "bbq", "barbeque", "ayam", "chicken", "goreng", "kuah", "rebus",
             "rendang", "soto", "kari", "curry", "seafood", "jagung", "corn",
-            "pedas", "spicy", "balado", "seaweed", "nori", "rumput",
-            "matcha", "taro", "moka", "mocha", "kopi", "coffee",
+            "pedas", "spicy", "balado", "sambal", "geprek", "seaweed", "nori", "rumput",
+            "matcha", "taro", "moka", "mocha", "kopi", "coffee", "hazelnut", "aren", "gulaaren",
             "almond", "cashew", "mede", "peanut", "kacang",
             "lemon", "jeruk", "orange", "nipis", "lime", "leci", "lychee", "mangga", "mango",
-            "apel", "apple", "anggur", "grape", "jambu", "guava", "markisa",
+            "apel", "apple", "anggur", "grape", "blackcurrant", "blueberry", "jambu", "guava", "markisa",
             "pisang", "banana", "melon", "kelapa", "coconut", "pandan",
             "melati", "jasmine", "madu", "honey",
-            "lowfat", "less", "zero", "tawar", "lavender", "sereh", "mint"
+            "fullcream", "lowfat", "skim", "less", "zero", "tawar", "lavender", "sereh", "mint", "menthol"
         )
 
         internal fun hasConflictingFlavorToken(ocrTokens: Set<String>, skuTokens: Set<String>): Boolean {

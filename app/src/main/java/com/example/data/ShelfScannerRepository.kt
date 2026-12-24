@@ -12,11 +12,13 @@ import com.example.domain.ShelfProductPostProcessor
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
 import com.example.model.GeminiShelfResponse
+import com.example.model.AppLanguage
 import com.example.model.NetUnit
 import com.example.model.NutritionDetails
 import com.example.model.NutritionSource
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
+import com.example.model.RetailCurrency
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -54,18 +56,21 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val TAG = "ShelfScannerRepo"
-private const val PRIMARY_TIMEOUT_MS = 24_000L
-private const val SECONDARY_TIMEOUT_MS = 22_000L
-private const val FALLBACK_TIMEOUT_MS = 22_000L
-private const val RESCUE_TIMEOUT_MS = 18_000L
-private const val PRIMARY_RETRY_BACKOFF_MS = 1_600L
-private const val FALLBACK_RETRY_BACKOFF_MS = 2_500L
-private const val FINAL_OVERLOAD_RETRY_BACKOFF_MS = 3_500L
+private const val PRIMARY_TIMEOUT_MS = 20_000L
+private const val SECONDARY_TIMEOUT_MS = 20_000L
+private const val FALLBACK_TIMEOUT_MS = 15_000L
+private const val RESCUE_TIMEOUT_MS = 12_000L
+private const val PRIMARY_RETRY_BACKOFF_MS = 600L
+private const val FALLBACK_RETRY_BACKOFF_MS = 900L
+private const val FINAL_OVERLOAD_RETRY_BACKOFF_MS = 1_200L
+private const val MODEL_UNAVAILABLE_COOLDOWN_MS = 30 * 60 * 1_000L
+private const val MODEL_QUOTA_COOLDOWN_MS = 90 * 1_000L
+private const val MODEL_OVERLOAD_COOLDOWN_MS = 45 * 1_000L
 private const val MAX_SCAN_CACHE_ENTRIES = 12
-private const val FALLBACK_LOW_RECALL_RESCUE_THRESHOLD = 8
+private const val FALLBACK_LOW_RECALL_RESCUE_THRESHOLD = 5
 private const val PRIMARY_MAX_OUTPUT_TOKENS = 20_480
 private const val DEEP_MAX_OUTPUT_TOKENS = 24_576
-private const val FALLBACK_MAX_OUTPUT_TOKENS = 16_384
+private const val FALLBACK_MAX_OUTPUT_TOKENS = 8_192
 private const val DENSE_SHELF_DETECTOR_BOX_THRESHOLD = 14
 private const val DENSE_SHELF_OCR_HINT_THRESHOLD = 18
 
@@ -118,6 +123,23 @@ class ShelfScannerRepository(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, GeminiShelfResponse>?): Boolean {
             return size > MAX_SCAN_CACHE_ENTRIES
         }
+    }
+
+    // Per-model health cooldown so 404/unavailable or quota-limited tiers (e.g. unavailable helium or 429)
+    // skip instantaneously with 0ms delay to the next healthy tier instead of stalling every scan.
+    private val modelCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    internal fun isModelOnCooldown(modelName: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val until = modelCooldownUntilMs[modelName] ?: return false
+        if (nowMs >= until) {
+            modelCooldownUntilMs.remove(modelName)
+            return false
+        }
+        return true
+    }
+
+    internal fun markModelCooldown(modelName: String, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
+        modelCooldownUntilMs[modelName] = nowMs + durationMs
     }
 
     private val productItemSchema = Schema.obj(
@@ -205,9 +227,9 @@ class ShelfScannerRepository(
     }
 
     // 3-tier model chain via Firebase AI Logic (zero raw API keys bundled in APK):
-    // Tier #0: gemini-helium (newest fast refresh of Hydrogen, ~40% fewer output tokens)
-    // Tier #1: gemini-4-hydrogen (high-intelligence backup with separate quota pool)
-    // Tier #2: gemini-3.5-flash-lite (final lightweight safety net with MEDIUM thinking)
+    // Tier #0: gemini-helium (newest fast refresh of Hydrogen)
+    // Tier #1: gemini-4-hydrogen (high-intelligence primary/backup, fast on LOW thinking)
+    // Tier #2: gemini-3.5-flash-lite (emergency safety net only, kept on LOW thinking for fast fallback)
     private val heliumModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-helium",
@@ -219,8 +241,8 @@ class ShelfScannerRepository(
     private val heliumDeepModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-helium",
-            generationConfig = buildConfig(ThinkingLevel.MEDIUM, DEEP_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 32_000L)
+            generationConfig = buildConfig(ThinkingLevel.LOW, DEEP_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 34_000L)
         )
     }
 
@@ -228,23 +250,23 @@ class ShelfScannerRepository(
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
             generationConfig = buildConfig(ThinkingLevel.LOW, PRIMARY_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 28_000L)
+            requestOptions = RequestOptions(timeoutInMillis = 30_000L)
         )
     }
 
     private val hydrogenDeepModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = buildConfig(ThinkingLevel.MEDIUM, DEEP_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 30_000L)
+            generationConfig = buildConfig(ThinkingLevel.LOW, DEEP_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 34_000L)
         )
     }
 
     private val fallbackLiteModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MEDIUM, FALLBACK_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 26_000L)
+            generationConfig = buildConfig(ThinkingLevel.MINIMAL, FALLBACK_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 16_000L)
         )
     }
 
@@ -370,22 +392,31 @@ class ShelfScannerRepository(
     suspend fun analyzeShelfImage(
         bitmap: Bitmap,
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile> = emptyList(),
+        language: AppLanguage = AppLanguage.EN,
+        currencyOverride: RetailCurrency? = null,
         onStageText: (String) -> Unit
     ): GeminiShelfResponse {
         val optimizedBitmap = ImageUtils.compressForTransport(bitmap)
-        val fingerprint = computeBitmapFingerprint(optimizedBitmap)
+        val fingerprint = "${computeBitmapFingerprint(optimizedBitmap)}_${language.code}"
+        val isEn = language == AppLanguage.EN
 
         getCachedShelfResponse(fingerprint)?.let { cached ->
             Log.d(TAG, "Cache hit for shelf photo ($fingerprint); skipping API call to save quota.")
-            onStageText("Memuat hasil terverifikasi dari cache lokal...")
+            onStageText(if (isEn) "Loading verified results from local cache..." else "Memuat hasil terverifikasi dari cache lokal...")
             return cached.copy(
                 llmCallsMade = 0,
-                modelUsed = "local-cache"
+                modelUsed = "local-cache",
+                detectedCurrency = currencyOverride ?: cached.detectedCurrency
             )
         }
 
-        onStageText("Membaca teks harga & kemasan lokal (ML Kit OCR)...")
+        onStageText(if (isEn) "Reading shelf price tags & sizes locally (ML Kit OCR)..." else "Membaca teks harga & kemasan lokal (ML Kit OCR)...")
         val ocrHints = OnDeviceShelfMlAnalyzer.extractShelfOcrHints(bitmap)
+        val ocrCurrency = ocrHints.priceHints
+            .asSequence()
+            .mapNotNull { RetailCurrency.detectFromText(it.text) }
+            .firstOrNull()
+        val resolvedCurrency = currencyOverride ?: ocrCurrency ?: RetailCurrency.IDR
 
         // Phase 1-4: On-Device ML First Pass (Visual Embeddings + Detector + Optional Gemini Nano)
         val hybridPass = hybridRecognizer?.let { recognizer ->
@@ -549,18 +580,23 @@ class ShelfScannerRepository(
             ""
         }
 
+        val outputLangInstruction = if (isEn) {
+            "Write 'shelf_summary' and 'short_insight' in natural, concise English."
+        } else {
+            "Tulis 'shelf_summary' dan 'short_insight' dalam Bahasa Indonesia yang ringkas."
+        }
         val promptText = """
-            Auditor ritel & ahli gizi minimarket Indonesia. Tugas utama: DETEKSI 100% PRODUK UNIK YANG TERLIHAT TANPA ADA YANG TERLEWAT!
-            Lakukan SAPUAN MATRIKS SISTEMATIS pada seluruh foto:
-            - Sapu setiap tingkat rak satu per satu: RAK ATAS (kiri -> tengah -> kanan), RAK TENGAH (kiri -> tengah -> kanan), hingga RAK PALING BAWAH (kiri -> tengah -> kanan).
-            - Ekstrak SEMUA SKU unik (1-50 produk) yang terlihat di kamera, baik 'food_beverage' maupun 'non_food' (sampo/sabun/deterjen/pembersih/tisu/popok/skincare/baterai).
-            - DILARANG berhenti di tengah jalan atau melewati produk yang tampak kecil, miring, berada di pojok/tepi bingkai, atau di rak paling bawah!
-            Aturan Wajib:
-            1. Nol Produk Terlewat: Jika merek, bentuk kemasan, atau warna varian sebuah produk bisa dilihat mata manusia, WAJIB masukkan ke 'products'. JANGAN buang produk yang terlihat ke 'skipped_obscured_count' hanya karena tag harga tidak terlihat/terpotong (isi price_evidence: null, is_price_estimated: true, visibility_confidence: 'medium' atau 'low'). Isi 'skipped_obscured_count' HANYA untuk bayangan barang baris belakang yang tertutup >90% dan mustahil dikenali.
-            2. Anti-Duplikat Cerdas vs Varian Berbeda: Gabung jadi 1 entri + 'facing_count' HANYA jika merek, rasa/varian/warna kemasan, DAN ukuran bersih SAMA PERSIS 100%. Jika bersebelahan ada merek sama tetapi BEDA WARNA KEMASAN, BEDA RASA/VARIAN, atau BEDA UKURAN (mis. 250ml vs 1L, Cokelat vs Stroberi, Sapi Panggang vs Keju), itu BUKAN duplikat dan WAJIB dibuat entri terpisah!
-            3. Harga & Netto: Salin angka tag rak persis ke 'price_evidence' (gunakan harga promo/final jika ada coretan) + 'is_price_estimated': false; jika tag tidak terbaca, set null + true dengan estimasi harga pasar wajar. Konversi 1L=1000ml, 1kg=1000g.
-            4. Kategori & Gizi BPOM: 'non_food' wajib gula=0, protein=0, kalori=0, is_nutrition_estimated=false. 'food_beverage' isi gizi TOTAL 1 kemasan utuh (per sajian x jumlah sajian; air mineral=0).
-            5. Hemat Token & Presisi Kotak: 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 membungkus tepat 1 unit terdepan tiap SKU unik. Tulis 'short_insight' ekstra singkat (maks 4 kata atau null) agar seluruh kapasitas token fokus mendaftar semua produk unik.$detectorTargetSection$ocrHintSection$onDeviceAnchorSection
+            Global & Indonesian retail shelf auditor and nutritionist. Primary task: DETECT 100% OF VISIBLE UNIQUE PRODUCTS WITHOUT MISSING ANY!
+            Perform a SYSTEMATIC MATRIX SWEEP across the entire photo:
+            - Sweep each shelf row one by one: TOP ROW (left -> center -> right), MIDDLE ROW (left -> center -> right), to BOTTOM ROW (left -> center -> right).
+            - Extract ALL unique SKUs (1-50 products) visible in frame, both 'food_beverage' and 'non_food' (shampoo/soap/detergent/cleaner/tissue/diapers/skincare/pet_food/batteries).
+            - NEVER stop early or skip small, angled, corner/edge items, or bottom-shelf products!
+            Mandatory Rules:
+            1. Zero Missed Items: If a product's brand, shape, or variant color is visible to a human eye, ALWAYS include it in 'products'. NEVER drop a visible front item into 'skipped_obscured_count' just because its price tag is missing/cropped (set price_evidence: null, is_price_estimated: true, visibility_confidence: 'medium' or 'low'). Count 'skipped_obscured_count' ONLY for background silhouettes >90% blocked behind front items.
+            2. Smart Anti-Duplicate vs Distinct Variants: Merge into 1 entry + 'facing_count' ONLY when brand, flavor/variant/color, AND net size are 100% identical. Neighboring items of the same brand with DIFFERENT COLOR, FLAVOR, or SIZE (e.g. 250ml vs 1L, 12 fl oz vs 20 fl oz, Chocolate vs Strawberry) are DISTINCT SKUs!
+            3. Price, Currency & Net Content: Copy the exact shelf price tag into 'price_evidence' (including currency symbol like Rp, $, €, £, S$, ¥; use final promo price if crossed out) + 'is_price_estimated': false; if unreadable, set null + true. Support metric & imperial units (ml, L, fl oz, g, kg, oz, lb, pcs, sheets/lembar, roll) and multipacks (e.g. 6 x 200ml = 1200ml). Convert 1L=1000ml, 1kg=1000g.
+            4. Category & Nutrition: 'non_food' must have sugar=0, protein=0, calories=0, is_nutrition_estimated=false. 'food_beverage' must report TOTAL nutrition for 1 whole pack (per serving x servings_per_pack; plain water=0).
+            5. Token Efficiency & Box Precision: 'box_2d' [ymin, xmin, ymax, xmax] 0..1000 tightly wraps 1 front-facing unit of each unique SKU. Keep 'short_insight' <= 4 words or null. $outputLangInstruction$detectorTargetSection$ocrHintSection$onDeviceAnchorSection
         """.trimIndent()
 
         val inputContent = content {
@@ -630,10 +666,17 @@ class ShelfScannerRepository(
             detectedProducts = baseResponse.products,
             ocrHints = ocrHints
         )
+        // Do not let leftover empty ML detector boxes force a slow 2nd LLM call when the primary scan
+        // already returned a full shelf; trigger detector-based gap-fill only if recall looks genuinely low.
+        val meaningfulDetectorGapCount = if (baseResponse.products.size <= 8 && uncoveredDetectorRegions.size >= 3) {
+            uncoveredDetectorRegions.size
+        } else {
+            0
+        }
         val uncoveredSignalCount = maxOf(
             uncoveredHints.size,
             uncoveredPriceTags.size,
-            uncoveredDetectorRegions.size
+            meaningfulDetectorGapCount
         )
 
         val rescuedResponse = if (
@@ -663,12 +706,19 @@ class ShelfScannerRepository(
         // Cross-verify LLM prices & net content against full-resolution 1920px ML Kit OCR (with 10x zero-drop & pack-size auto-correction)
         val crossVerifiedProducts = crossVerifyProductsWithLocalOcr(rescuedResponse.products, ocrHints, cloudProfiles)
 
+        val evidenceCurrency = crossVerifiedProducts
+            .asSequence()
+            .mapNotNull { it.priceEvidence?.let(RetailCurrency::detectFromText) }
+            .firstOrNull()
+        val finalCurrency = currencyOverride ?: ocrCurrency ?: evidenceCurrency ?: RetailCurrency.IDR
+
         val finalResponse = rescuedResponse.copy(
             products = crossVerifiedProducts,
             onDeviceMatchedCount = hybridPass?.onDeviceProducts?.size ?: 0,
             llmCallsMade = totalLlmCalls,
             modelUsed = execution.modelLabel,
-            detectorBoxesFound = detectorBoxCount
+            detectorBoxesFound = detectorBoxCount,
+            detectedCurrency = finalCurrency
         )
 
         if (finalResponse.products.isNotEmpty()) {
@@ -987,15 +1037,19 @@ class ShelfScannerRepository(
             image(transportBitmap)
             text(prompt)
         }
-        val auditTiers = listOf(
-            "gemini-helium" to auditHeliumModel,
-            "gemini-3.5-flash-lite" to auditFallbackLiteModel,
-            "gemini-4-hydrogen" to auditHydrogenModel
+        val auditTiers = buildAuditTierOrder(
+            hasHelium = !isModelOnCooldown("gemini-helium"),
+            hasHydrogen = !isModelOnCooldown("gemini-4-hydrogen")
         )
         var lastErr: Exception? = null
-        for ((label, model) in auditTiers) {
+        for (label in auditTiers) {
+            val model = when (label) {
+                "gemini-helium" -> auditHeliumModel
+                "gemini-4-hydrogen" -> auditHydrogenModel
+                else -> auditFallbackLiteModel
+            }
             try {
-                val rawJson = withTimeout(20_000L) {
+                val rawJson = withTimeout(22_000L) {
                     model.generateContent(input).text.orEmpty()
                 }
                 if (rawJson.isNotBlank()) {
@@ -1010,6 +1064,11 @@ class ShelfScannerRepository(
                 throw e
             } catch (e: Exception) {
                 lastErr = e
+                if (isModelUnavailableFailure(e)) {
+                    markModelCooldown(label, MODEL_UNAVAILABLE_COOLDOWN_MS)
+                } else if (isQuotaLimitFailure(e)) {
+                    markModelCooldown(label, MODEL_QUOTA_COOLDOWN_MS)
+                }
                 Log.w(TAG, "ML Audit tier ($label) failed: ${e.message}")
             }
         }
@@ -1838,10 +1897,10 @@ class ShelfScannerRepository(
         uncoveredDetectorBoxes: List<BoundingBox> = emptyList(),
         cloudProfiles: List<IndonesianProductCatalog.NutritionProfile>
     ): GeminiShelfResponse {
-        val rescueModels = if (useFallbackModel) {
-            listOf(fallbackLiteModel, heliumModel, hydrogenModel)
-        } else {
-            listOf(heliumModel, fallbackLiteModel, hydrogenModel)
+        val rescueModels = buildList {
+            if (!isModelOnCooldown("gemini-helium")) add(heliumModel)
+            if (!isModelOnCooldown("gemini-4-hydrogen")) add(hydrogenModel)
+            add(fallbackLiteModel)
         }
         val focusedCropRegion = computeFocusedRescueCrop(uncoveredOcrHints, uncoveredDetectorBoxes, uncoveredPriceTags)
         val (targetBitmap, actualCropBox) = if (focusedCropRegion != null) {
@@ -2126,6 +2185,15 @@ class ShelfScannerRepository(
         }
     }
 
+    internal fun buildAuditTierOrder(
+        hasHelium: Boolean = true,
+        hasHydrogen: Boolean = true
+    ): List<String> = buildList {
+        if (hasHelium) add("gemini-helium")
+        if (hasHydrogen) add("gemini-4-hydrogen")
+        add("gemini-3.5-flash-lite")
+    }
+
     private data class ScanExecutionResult<T>(
         val value: T,
         val usedWeakFallback: Boolean,
@@ -2138,6 +2206,7 @@ class ShelfScannerRepository(
         block: suspend (GenerativeModel) -> T
     ): ScanExecutionResult<T> {
         data class ModelTier(
+            val baseModelName: String,
             val label: String,
             val model: GenerativeModel,
             val timeoutMs: Long,
@@ -2145,33 +2214,38 @@ class ShelfScannerRepository(
             val retryBackoffsMs: List<Long>
         )
 
-        val tiers = listOf(
+        val allTiers = listOf(
             ModelTier(
-                label = if (useDeepThinking) "gemini-helium-medium" else "gemini-helium",
+                baseModelName = "gemini-helium",
+                label = if (useDeepThinking) "gemini-helium-dense" else "gemini-helium",
                 model = if (useDeepThinking) heliumDeepModel else heliumModel,
-                timeoutMs = if (useDeepThinking) 28_000L else PRIMARY_TIMEOUT_MS,
+                timeoutMs = if (useDeepThinking) 24_000L else PRIMARY_TIMEOUT_MS,
                 isWeakFallback = false,
-                retryBackoffsMs = listOf(PRIMARY_RETRY_BACKOFF_MS)
+                retryBackoffsMs = emptyList()
             ),
             ModelTier(
-                label = if (useDeepThinking) "gemini-4-hydrogen-medium" else "gemini-4-hydrogen",
+                baseModelName = "gemini-4-hydrogen",
+                label = if (useDeepThinking) "gemini-4-hydrogen-dense" else "gemini-4-hydrogen",
                 model = if (useDeepThinking) hydrogenDeepModel else hydrogenModel,
-                timeoutMs = if (useDeepThinking) 26_000L else SECONDARY_TIMEOUT_MS,
+                timeoutMs = if (useDeepThinking) 24_000L else SECONDARY_TIMEOUT_MS,
                 isWeakFallback = false,
-                retryBackoffsMs = listOf(PRIMARY_RETRY_BACKOFF_MS)
+                retryBackoffsMs = emptyList()
             ),
             ModelTier(
+                baseModelName = "gemini-3.5-flash-lite",
                 label = "gemini-3.5-flash-lite",
                 model = fallbackLiteModel,
                 timeoutMs = FALLBACK_TIMEOUT_MS,
                 isWeakFallback = true,
-                retryBackoffsMs = listOf(FALLBACK_RETRY_BACKOFF_MS, FINAL_OVERLOAD_RETRY_BACKOFF_MS)
+                retryBackoffsMs = listOf(FALLBACK_RETRY_BACKOFF_MS)
             )
         )
 
+        // Never skip gemini-4-hydrogen before trying it; skip only tiers currently in cooldown,
+        // keeping gemini-3.5-flash-lite as safety net if every flagship tier is on cooldown.
+        val activeTiers = allTiers.filter { it.isWeakFallback || !isModelOnCooldown(it.baseModelName) }
+        val pendingTiers = ArrayDeque(activeTiers.ifEmpty { allTiers })
         var lastError: Exception? = null
-        val pendingTiers = ArrayDeque(tiers)
-        var prioritizedLiteAfterHeliumTimeout = false
 
         while (pendingTiers.isNotEmpty()) {
             val tier = pendingTiers.removeFirst()
@@ -2189,19 +2263,12 @@ class ShelfScannerRepository(
                 } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
                     lastError = e
-                    Log.w(TAG, "Model tier (${tier.label}) timed out after ${tier.timeoutMs}ms", e)
-                    // If primary helium timed out, try fast flash-lite BEFORE hydrogen for lower latency,
-                    // while KEEPING hydrogen in the queue as final lifeline if flash-lite hits 503 Overloaded!
-                    if (!prioritizedLiteAfterHeliumTimeout && pendingTiers.size >= 2) {
-                        prioritizedLiteAfterHeliumTimeout = true
-                        val hydrogenTier = pendingTiers.removeFirst()
-                        val liteTier = pendingTiers.removeFirst()
-                        pendingTiers.addFirst(hydrogenTier)
-                        pendingTiers.addFirst(liteTier)
-                        Log.i(TAG, "Reordered fallback after helium timeout: trying ${liteTier.label} first, keeping ${hydrogenTier.label} as final lifeline")
+                    if (!tier.isWeakFallback) {
+                        markModelCooldown(tier.baseModelName, MODEL_OVERLOAD_COOLDOWN_MS)
                     }
+                    Log.w(TAG, "Model tier (${tier.label}) timed out after ${tier.timeoutMs}ms", e)
                     if (pendingTiers.isNotEmpty()) {
-                        onStatus("${tier.label} butuh waktu lama, beralih cepat ke ${pendingTiers.first().label}...")
+                        onStatus("${tier.label} butuh waktu lama, beralih ke ${pendingTiers.first().label}...")
                     }
                     break
                 } catch (e: CancellationException) {
@@ -2209,7 +2276,16 @@ class ShelfScannerRepository(
                 } catch (e: Exception) {
                     if (!isTransientAiFailure(e)) throw e
                     lastError = e
-                    val skipRetry = isQuotaLimitFailure(e) || isModelUnavailableFailure(e)
+                    val isUnavailable = isModelUnavailableFailure(e)
+                    val isQuota = isQuotaLimitFailure(e)
+                    if (isUnavailable) {
+                        markModelCooldown(tier.baseModelName, MODEL_UNAVAILABLE_COOLDOWN_MS)
+                    } else if (isQuota) {
+                        markModelCooldown(tier.baseModelName, MODEL_QUOTA_COOLDOWN_MS)
+                    } else if (!tier.isWeakFallback) {
+                        markModelCooldown(tier.baseModelName, MODEL_OVERLOAD_COOLDOWN_MS)
+                    }
+                    val skipRetry = isQuota || isUnavailable
                     Log.w(
                         TAG,
                         "Model tier (${tier.label}) error (${e.javaClass.simpleName}, attempt ${attempt + 1}, skipRetry=$skipRetry) after ${System.currentTimeMillis() - tierStart}ms",
@@ -2218,8 +2294,8 @@ class ShelfScannerRepository(
                     if (skipRetry || attempt >= tier.retryBackoffsMs.size) {
                         if (hasNextTier) {
                             val reason = when {
-                                isQuotaLimitFailure(e) -> "Kuota ${tier.label} penuh"
-                                isModelUnavailableFailure(e) -> "Model ${tier.label} belum tersedia"
+                                isQuota -> "Kuota ${tier.label} penuh"
+                                isUnavailable -> "Model ${tier.label} belum tersedia"
                                 else -> "Server ${tier.label} sedang padat"
                             }
                             onStatus("$reason, beralih ke ${pendingTiers.first().label}...")

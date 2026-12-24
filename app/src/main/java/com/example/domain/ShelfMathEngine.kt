@@ -1,10 +1,12 @@
 package com.example.domain
 
 import com.example.model.AllergenDetector
+import com.example.model.AppLanguage
 import com.example.model.DietPreferences
 import com.example.model.NetUnit
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
+import com.example.model.RetailCurrency
 import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
 import java.text.DecimalFormat
@@ -49,9 +51,26 @@ object ShelfMathEngine {
         })
     }
 
-    fun formatIdr(amount: Double): String {
+    private val twoDecimalFormatter = ThreadLocal.withInitial {
+        DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
+    }
+
+    private val zeroDecimalUsFormatter = ThreadLocal.withInitial {
+        DecimalFormat("#,##0", DecimalFormatSymbols(Locale.US))
+    }
+
+    fun formatIdr(amount: Double): String = formatMoney(amount, RetailCurrency.IDR)
+
+    fun formatMoney(amount: Double, currency: RetailCurrency = RetailCurrency.IDR): String {
         val safe = if (amount.isFinite() && amount >= 0.0) amount else 0.0
-        return "Rp ${integerFormatter.get()!!.format(safe.roundToInt())}"
+        return when (currency) {
+            RetailCurrency.IDR -> "Rp ${integerFormatter.get()!!.format(safe.roundToInt())}"
+            RetailCurrency.JPY -> "¥${zeroDecimalUsFormatter.get()!!.format(safe.roundToInt())}"
+            RetailCurrency.USD -> "$${twoDecimalFormatter.get()!!.format(safe)}"
+            RetailCurrency.EUR -> "€${twoDecimalFormatter.get()!!.format(safe)}"
+            RetailCurrency.GBP -> "£${twoDecimalFormatter.get()!!.format(safe)}"
+            RetailCurrency.SGD -> "S$${twoDecimalFormatter.get()!!.format(safe)}"
+        }
     }
 
     fun formatDecimal(value: Double): String {
@@ -69,35 +88,99 @@ object ShelfMathEngine {
         unit: NetUnit
     ): Double {
         val safePrice = if (priceIdr.isFinite()) priceIdr.coerceAtLeast(0.0) else 0.0
-        val safeContent = if (netContentValue.isFinite()) netContentValue.coerceAtLeast(1.0) else 1.0
+        val safeContent = if (netContentValue.isFinite()) netContentValue.coerceAtLeast(0.1) else 1.0
         return when (unit) {
-            NetUnit.PCS -> safePrice / safeContent
-            NetUnit.ML, NetUnit.G -> (safePrice / safeContent) * 100.0
+            NetUnit.PCS, NetUnit.ROLL, NetUnit.FL_OZ, NetUnit.OZ, NetUnit.LB -> safePrice / safeContent
+            NetUnit.ML, NetUnit.G, NetUnit.SHEET -> (safePrice / safeContent) * 100.0
         }
     }
 
-    fun unitPriceDenominatorLabel(unit: NetUnit): String = when (unit) {
-        NetUnit.PCS -> "per 1 pcs"
+    fun unitPriceDenominatorLabel(unit: NetUnit, lang: AppLanguage = AppLanguage.ID): String = when (unit) {
+        NetUnit.PCS -> if (lang == AppLanguage.EN) "per 1 pc" else "per 1 pcs"
+        NetUnit.ROLL -> "per 1 roll"
+        NetUnit.SHEET -> if (lang == AppLanguage.EN) "per 100 sheets" else "per 100 lembar"
         NetUnit.ML -> "per 100ml"
         NetUnit.G -> "per 100g"
+        NetUnit.FL_OZ -> "per 1 fl oz"
+        NetUnit.OZ -> "per 1 oz"
+        NetUnit.LB -> "per 1 lb"
     }
 
-    fun unitPriceDenominatorLabel(unitSymbol: String): String =
-        unitPriceDenominatorLabel(NetUnit.fromRaw(unitSymbol))
+    fun unitPriceDenominatorLabel(unitSymbol: String, lang: AppLanguage = AppLanguage.ID): String =
+        unitPriceDenominatorLabel(NetUnit.fromRaw(unitSymbol), lang)
 
-    fun unitPriceShortSuffix(unit: NetUnit): String = when (unit) {
+    fun unitPriceShortSuffix(unit: NetUnit, lang: AppLanguage = AppLanguage.ID): String = when (unit) {
         NetUnit.PCS -> "/pcs"
+        NetUnit.ROLL -> "/roll"
+        NetUnit.SHEET -> if (lang == AppLanguage.EN) "/100 sht" else "/100 lbr"
         NetUnit.ML -> "/100ml"
         NetUnit.G -> "/100g"
+        NetUnit.FL_OZ -> "/fl oz"
+        NetUnit.OZ -> "/oz"
+        NetUnit.LB -> "/lb"
     }
 
-    fun unitPriceShortSuffix(unitSymbol: String): String =
-        unitPriceShortSuffix(NetUnit.fromRaw(unitSymbol))
+    fun unitPriceShortSuffix(unitSymbol: String, lang: AppLanguage = AppLanguage.ID): String =
+        unitPriceShortSuffix(NetUnit.fromRaw(unitSymbol), lang)
 
-    fun unitPriceColumnTitle(unit: NetUnit): String = when (unit) {
-        NetUnit.PCS -> "Harga / 1 pcs"
-        NetUnit.ML -> "Harga / 100ml"
-        NetUnit.G -> "Harga / 100g"
+    fun unitPriceColumnTitle(unit: NetUnit, lang: AppLanguage = AppLanguage.ID): String = when (unit) {
+        NetUnit.PCS -> if (lang == AppLanguage.EN) "Price / 1 pc" else "Harga / 1 pcs"
+        NetUnit.ROLL -> if (lang == AppLanguage.EN) "Price / 1 roll" else "Harga / 1 roll"
+        NetUnit.SHEET -> if (lang == AppLanguage.EN) "Price / 100 sht" else "Harga / 100 lbr"
+        NetUnit.ML -> if (lang == AppLanguage.EN) "Price / 100ml" else "Harga / 100ml"
+        NetUnit.G -> if (lang == AppLanguage.EN) "Price / 100g" else "Harga / 100g"
+        NetUnit.FL_OZ -> if (lang == AppLanguage.EN) "Price / 1 fl oz" else "Harga / 1 fl oz"
+        NetUnit.OZ -> if (lang == AppLanguage.EN) "Price / 1 oz" else "Harga / 1 oz"
+        NetUnit.LB -> if (lang == AppLanguage.EN) "Price / 1 lb" else "Harga / 1 lb"
+    }
+
+    private val multipackSizeRegex = Regex(
+        """\b([2-9]|[12]\d)\s*[xX×]\s*(\d+(?:[.,]\d+)?)\s*(fl\s*\.?\s*oz|oz|lb|lbs|ml|l|liter|g|gr|gram|kg|lembar|lbr|sheets?|roll|rol|rolls?|gulung|pcs|pc|ct|sachet)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val plyRegex = Regex("""\b([2-4])\s*-?\s*ply\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Parses multipack declarations like "6 x 200ml" -> (1200.0, ML), "12 x 12 fl oz" -> (144.0, FL_OZ),
+     * "5 x 85g" -> (425.0, G), or "2 x 180 sheets" -> (360.0, SHEET).
+     */
+    fun parseMultipackNetContent(text: String): Pair<Double, NetUnit>? {
+        val m = multipackSizeRegex.find(text) ?: return null
+        val count = m.groupValues[1].toIntOrNull() ?: return null
+        val perUnit = m.groupValues[2].replace(',', '.').toDoubleOrNull() ?: return null
+        if (count !in 2..30 || !perUnit.isFinite() || perUnit <= 0.0) return null
+        val rawUnit = m.groupValues[3].lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+        val (scaledPerUnit, unit) = when {
+            rawUnit == "l" || rawUnit == "liter" -> (if (perUnit < 25.0) perUnit * 1000.0 else perUnit) to NetUnit.ML
+            rawUnit == "ml" -> perUnit to NetUnit.ML
+            rawUnit == "kg" -> (if (perUnit < 25.0) perUnit * 1000.0 else perUnit) to NetUnit.G
+            rawUnit in setOf("g", "gr", "gram") -> perUnit to NetUnit.G
+            rawUnit.startsWith("fl") -> perUnit to NetUnit.FL_OZ
+            rawUnit == "oz" -> perUnit to NetUnit.OZ
+            rawUnit == "lb" || rawUnit == "lbs" -> perUnit to NetUnit.LB
+            rawUnit in setOf("lembar", "lbr", "sheet", "sheets") -> perUnit to NetUnit.SHEET
+            rawUnit in setOf("roll", "rol", "rolls", "gulung") -> perUnit to NetUnit.ROLL
+            else -> perUnit to NetUnit.PCS
+        }
+        return (count * scaledPerUnit) to unit
+    }
+
+    /** Infers transparent packaging format cues (Refill/Pouch, Botol/Pump, 2-Ply/3-Ply, Multipack, Sachet). */
+    fun inferPackFormatLabel(text: String): String? {
+        val low = text.lowercase(Locale.ROOT)
+        val plyMatch = plyRegex.find(low)
+        if (plyMatch != null) return "${plyMatch.groupValues[1]}-Ply"
+        if (multipackSizeRegex.containsMatchIn(low) || "multipack" in low || "isi 2" in low || "isi 3" in low || "banded" in low) {
+            return "Multipack"
+        }
+        return when {
+            "refill" in low || "isi ulang" in low || "pouch" in low -> "Refill / Pouch"
+            "pump" in low -> "Botol Pump"
+            "sachet" in low || "renceng" in low -> "Sachet"
+            "botol" in low || "bottle" in low -> "Botol"
+            "tube" in low -> "Tube"
+            else -> null
+        }
     }
 
     fun buildShareSummaryText(analysis: ShelfAnalysisResult): String {
@@ -300,7 +383,9 @@ object ShelfMathEngine {
         onDeviceMatchedCount: Int = 0,
         llmCallsMade: Int = 0,
         modelUsed: String = "",
-        dietPreferences: DietPreferences = DietPreferences()
+        dietPreferences: DietPreferences = DietPreferences(),
+        currency: RetailCurrency = RetailCurrency.IDR,
+        lang: AppLanguage = AppLanguage.ID
     ): ShelfAnalysisResult {
         if (products.isEmpty()) {
             return ShelfAnalysisResult(
@@ -323,7 +408,8 @@ object ShelfMathEngine {
                 skippedObscuredCount = skippedObscuredCount,
                 onDeviceMatchedCount = onDeviceMatchedCount,
                 llmCallsMade = llmCallsMade,
-                modelUsed = modelUsed
+                modelUsed = modelUsed,
+                currency = currency
             )
         }
 
@@ -336,11 +422,12 @@ object ShelfMathEngine {
 
         val metricsList = products.map { item ->
             val safeContent = if (item.netContentValue.isFinite()) {
-                item.netContentValue.coerceAtLeast(1.0)
+                item.netContentValue.coerceAtLeast(0.1)
             } else 1.0
+            val minPriceFloor = if (currency.decimals > 0) 0.05 else 100.0
             val safePrice = if (item.priceIdr.isFinite()) {
-                item.priceIdr.coerceAtLeast(100.0)
-            } else 100.0
+                item.priceIdr.coerceAtLeast(minPriceFloor)
+            } else minPriceFloor
             val safeSugar = if (item.sugarGPerPack.isFinite()) {
                 item.sugarGPerPack.coerceAtLeast(0.0)
             } else 0.0
@@ -350,8 +437,8 @@ object ShelfMathEngine {
 
             val pricePer100 = computeNormalizedUnitPrice(safePrice, safeContent, item.netContentUnit)
             val sugarPer100 = when (item.netContentUnit) {
-                NetUnit.PCS -> safeSugar / safeContent
-                NetUnit.ML, NetUnit.G -> (safeSugar / safeContent) * 100.0
+                NetUnit.PCS, NetUnit.ROLL, NetUnit.FL_OZ, NetUnit.OZ, NetUnit.LB -> safeSugar / safeContent
+                NetUnit.ML, NetUnit.G, NetUnit.SHEET -> (safeSugar / safeContent) * 100.0
             }
             val proteinPer10k = (safeProtein / safePrice) * 10_000.0
             RawMetrics(item, pricePer100, sugarPer100, proteinPer10k)
@@ -361,17 +448,19 @@ object ShelfMathEngine {
         val hasMixedUnits = distinctUnits.size > 1
         val nonFoodCount = metricsList.count { !it.product.category.supportsNutrition }
         val isAllNonFood = nonFoodCount == metricsList.size
+        val hasMixedCategories = nonFoodCount in 1 until metricsList.size
 
-        // Compare unit prices within each NetUnit cohort; compute sugar/protein normalization
-        // strictly from food & beverage items so non-food items (0g sugar/protein) never distort scores.
-        val cohortBoundsByUnit = metricsList.groupBy { it.product.netContentUnit }.mapValues { (_, group) ->
+        // Group price & sugar bounds by (ProductCategory, NetUnit) so Food 100g and Non-Food 100g
+        // (or tissue per 100 lembar vs body wash per 100ml) NEVER distort each other's scores or fake-promo flags.
+        val cohortBoundsByKey = metricsList.groupBy { it.product.category to it.product.netContentUnit }.mapValues { (_, group) ->
             val foodGroup = group.filter { it.product.category.supportsNutrition }
             val sugarSource = foodGroup.ifEmpty { group }
             UnitBounds(
                 minPrice = group.minOf { it.pricePer100 },
                 maxPrice = group.maxOf { it.pricePer100 },
                 minSugar = sugarSource.minOf { it.sugarPer100 },
-                maxSugar = sugarSource.maxOf { it.sugarPer100 }
+                maxSugar = sugarSource.maxOf { it.sugarPer100 },
+                cohortSize = group.size
             )
         }
 
@@ -391,7 +480,7 @@ object ShelfMathEngine {
         }
 
         val computed = metricsList.map { m ->
-            val bounds = cohortBoundsByUnit.getValue(m.product.netContentUnit)
+            val bounds = cohortBoundsByKey.getValue(m.product.category to m.product.netContentUnit)
             val supportsNutrition = m.product.category.supportsNutrition
             val promoBundle = analyzePromoBundle(m.product)
             val effectivePriceForPromoCheck = promoBundle?.effectivePricePer100Unit ?: m.pricePer100
@@ -429,7 +518,7 @@ object ShelfMathEngine {
             } else {
                 when (m.product.netContentUnit) {
                     NetUnit.ML, NetUnit.G -> m.product.sugarGPerPack > 20.0 || m.sugarPer100 > 10.0
-                    NetUnit.PCS -> m.product.sugarGPerPack > 20.0
+                    NetUnit.PCS, NetUnit.SHEET, NetUnit.ROLL, NetUnit.FL_OZ, NetUnit.OZ, NetUnit.LB -> m.product.sugarGPerPack > 20.0
                 }
             }
 
@@ -468,8 +557,16 @@ object ShelfMathEngine {
             computed.any { it.product.category.supportsNutrition && AllergenDetector.findMatches(it.product, dietPreferences.avoidedAllergens).isEmpty() }
 
         val comparator: Comparator<RankedProduct> = when (goal) {
-            ShoppingGoal.PALING_HEMAT -> compareBy<RankedProduct> { it.pricePer100Unit }
-                .thenBy { it.sugarPer100Unit }
+            ShoppingGoal.PALING_HEMAT -> if (hasMixedUnits || hasMixedCategories) {
+                // Fair mixed-shelf comparison: rank by within-cohort relative savings (%) and prefer
+                // larger comparable cohorts over 1-item outliers so Rp 60/lembar never unfairly crushes Rp 7.000/100ml!
+                compareBy<RankedProduct> { it.percentMoreExpensiveThanBest }
+                    .thenByDescending { cohortBoundsByKey[it.product.category to it.product.netContentUnit]?.cohortSize ?: 1 }
+                    .thenBy { it.pricePer100Unit }
+            } else {
+                compareBy<RankedProduct> { it.pricePer100Unit }
+                    .thenBy { it.sugarPer100Unit }
+            }
             ShoppingGoal.RENDAH_GULA -> if (isAllNonFood) {
                 compareBy<RankedProduct> { it.pricePer100Unit }
             } else {
@@ -502,7 +599,7 @@ object ShelfMathEngine {
         val winner = sorted.firstOrNull()
         val worstValue = sorted.maxByOrNull { it.pricePer100Unit }
 
-        val (heroBadge, heroReason) = buildHeroVerdictCopy(goal, winner, worstValue, sorted, isAllNonFood)
+        val (heroBadge, heroReason) = buildHeroVerdictCopy(goal, winner, worstValue, sorted, isAllNonFood, currency, lang)
 
         return ShelfAnalysisResult(
             goal = goal,
@@ -526,7 +623,8 @@ object ShelfMathEngine {
             isAllNonFood = isAllNonFood,
             onDeviceMatchedCount = onDeviceMatchedCount,
             llmCallsMade = llmCallsMade,
-            modelUsed = modelUsed
+            modelUsed = modelUsed,
+            currency = currency
         )
     }
 
@@ -534,7 +632,8 @@ object ShelfMathEngine {
         val minPrice: Double,
         val maxPrice: Double,
         val minSugar: Double,
-        val maxSugar: Double
+        val maxSugar: Double,
+        val cohortSize: Int = 1
     )
 
     private fun buildHeroVerdictCopy(
@@ -542,26 +641,37 @@ object ShelfMathEngine {
         winner: RankedProduct?,
         worstValue: RankedProduct?,
         sorted: List<RankedProduct>,
-        isAllNonFood: Boolean
+        isAllNonFood: Boolean,
+        currency: RetailCurrency = RetailCurrency.IDR,
+        lang: AppLanguage = AppLanguage.ID
     ): Pair<String, String> {
         if (winner == null) return "" to ""
         val unitEnum = winner.product.netContentUnit
-        val denom = unitPriceDenominatorLabel(unitEnum)
-        val suffix = unitPriceShortSuffix(unitEnum)
-        val sameUnitPeers = sorted.filter { it.product.netContentUnit == unitEnum }
+        val denom = unitPriceDenominatorLabel(unitEnum, lang)
+        val suffix = unitPriceShortSuffix(unitEnum, lang)
+        val sameUnitPeers = sorted.filter {
+            it.product.netContentUnit == unitEnum && it.product.category == winner.product.category
+        }
         val comparableWorst = sameUnitPeers.maxByOrNull { it.pricePer100Unit } ?: worstValue
         val foodPeers = sorted.filter { it.product.category.supportsNutrition }
         val sameUnitFoodPeers = foodPeers.filter { it.product.netContentUnit == unitEnum }
+        val isEn = lang == AppLanguage.EN
 
         if (isAllNonFood && (goal == ShoppingGoal.RENDAH_GULA || goal == ShoppingGoal.TINGGI_PROTEIN)) {
             val badge = if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
                 val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
                 val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
-                "Hemat ${formatIdr(savings)} $denom ($pct% lebih murah)"
+                if (isEn) "Save ${formatMoney(savings, currency)} $denom ($pct% cheaper)"
+                else "Hemat ${formatMoney(savings, currency)} $denom ($pct% lebih murah)"
             } else {
-                "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} $denom"
+                if (isEn) "Best unit price: ${formatMoney(winner.pricePer100Unit, currency)} $denom"
+                else "Harga unit terbaik: ${formatMoney(winner.pricePer100Unit, currency)} $denom"
             }
-            val reason = "Bukan makanan/minuman, sehingga gula & protein tidak berlaku. Peringkat otomatis difokuskan ke harga paling hemat $denom."
+            val reason = if (isEn) {
+                "Non-food items have no nutrition facts, so ranking automatically focuses on best unit price $denom."
+            } else {
+                "Bukan makanan/minuman, sehingga gula & protein tidak berlaku. Peringkat otomatis difokuskan ke harga paling hemat $denom."
+            }
             return badge to reason
         }
 
@@ -570,12 +680,16 @@ object ShelfMathEngine {
                 if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
                     val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
                     val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
-                    val badge = "Hemat ${formatIdr(savings)} $denom ($pct% lebih murah dari opsi termahal)"
-                    val reason = "${formatIdr(winner.pricePer100Unit)}$suffix vs ${formatIdr(comparableWorst.pricePer100Unit)}$suffix pada ${comparableWorst.product.name}."
+                    val badge = if (isEn) "Save ${formatMoney(savings, currency)} $denom ($pct% cheaper vs highest)"
+                    else "Hemat ${formatMoney(savings, currency)} $denom ($pct% lebih murah dari opsi termahal)"
+                    val reason = if (isEn) "${formatMoney(winner.pricePer100Unit, currency)}$suffix vs ${formatMoney(comparableWorst.pricePer100Unit, currency)}$suffix on ${comparableWorst.product.name}."
+                    else "${formatMoney(winner.pricePer100Unit, currency)}$suffix vs ${formatMoney(comparableWorst.pricePer100Unit, currency)}$suffix pada ${comparableWorst.product.name}."
                     badge to reason
                 } else {
-                    "Harga unit terbaik: ${formatIdr(winner.pricePer100Unit)} $denom" to
-                        "Paling hemat dibandingkan seluruh produk yang terdeteksi di rak."
+                    (if (isEn) "Best unit price: ${formatMoney(winner.pricePer100Unit, currency)} $denom"
+                    else "Harga unit terbaik: ${formatMoney(winner.pricePer100Unit, currency)} $denom") to
+                        (if (isEn) "Best unit value across all detected products on this shelf."
+                        else "Paling hemat dibandingkan seluruh produk yang terdeteksi di rak.")
                 }
             }
             ShoppingGoal.RENDAH_GULA -> {
@@ -584,24 +698,32 @@ object ShelfMathEngine {
                 if (highestSugar != null && highestSugar.product.id != winner.product.id && highestSugar.sugarPer100Unit > winner.sugarPer100Unit) {
                     val diff = highestSugar.sugarPer100Unit - winner.sugarPer100Unit
                     val pct = ((diff / highestSugar.sugarPer100Unit) * 100.0).roundToInt()
-                    val badge = "${formatDecimal(diff)}g lebih sedikit gula $denom ($pct% lebih rendah)"
-                    val reason = "Hanya ${formatDecimal(winner.sugarPer100Unit)}g gula$suffix vs ${formatDecimal(highestSugar.sugarPer100Unit)}g pada ${highestSugar.product.name}."
+                    val badge = if (isEn) "${formatDecimal(diff)}g less sugar $denom ($pct% lower)"
+                    else "${formatDecimal(diff)}g lebih sedikit gula $denom ($pct% lebih rendah)"
+                    val reason = if (isEn) "Only ${formatDecimal(winner.sugarPer100Unit)}g sugar$suffix vs ${formatDecimal(highestSugar.sugarPer100Unit)}g on ${highestSugar.product.name}."
+                    else "Hanya ${formatDecimal(winner.sugarPer100Unit)}g gula$suffix vs ${formatDecimal(highestSugar.sugarPer100Unit)}g pada ${highestSugar.product.name}."
                     badge to reason
                 } else {
-                    "Kadar gula terendah: ${formatDecimal(winner.sugarPer100Unit)}g $denom" to
-                        "Opsi paling aman untuk menjaga asupan gula harian."
+                    (if (isEn) "Lowest sugar: ${formatDecimal(winner.sugarPer100Unit)}g $denom"
+                    else "Kadar gula terendah: ${formatDecimal(winner.sugarPer100Unit)}g $denom") to
+                        (if (isEn) "Safest option for keeping daily sugar intake low."
+                        else "Opsi paling aman untuk menjaga asupan gula harian.")
                 }
             }
             ShoppingGoal.TINGGI_PROTEIN -> {
                 val lowestProt = foodPeers.minByOrNull { it.proteinPer10kIdr }
                 if (lowestProt != null && lowestProt.product.id != winner.product.id && winner.proteinPer10kIdr > lowestProt.proteinPer10kIdr) {
                     val diff = winner.proteinPer10kIdr - lowestProt.proteinPer10kIdr
-                    val badge = "+${formatDecimal(diff)}g protein lebih banyak per Rp 10.000"
-                    val reason = "Menghasilkan ${formatDecimal(winner.proteinPer10kIdr)}g protein/Rp 10rb (${formatDecimal(winner.product.proteinGPerPack)}g per kemasan)."
+                    val badge = if (isEn) "+${formatDecimal(diff)}g more protein per 10k spend"
+                    else "+${formatDecimal(diff)}g protein lebih banyak per Rp 10.000"
+                    val reason = if (isEn) "Delivers ${formatDecimal(winner.product.proteinGPerPack)}g protein/pack at ${formatMoney(winner.pricePer100Unit, currency)}$suffix."
+                    else "Menghasilkan ${formatDecimal(winner.proteinPer10kIdr)}g protein/Rp 10rb (${formatDecimal(winner.product.proteinGPerPack)}g per kemasan)."
                     badge to reason
                 } else {
-                    "Protein paling efisien: ${formatDecimal(winner.proteinPer10kIdr)}g per Rp 10.000" to
-                        "Mengandung ${formatDecimal(winner.product.proteinGPerPack)}g protein dengan harga ${formatIdr(winner.product.priceIdr)}."
+                    (if (isEn) "Top protein efficiency: ${formatDecimal(winner.product.proteinGPerPack)}g/pack"
+                    else "Protein paling efisien: ${formatDecimal(winner.proteinPer10kIdr)}g per Rp 10.000") to
+                        (if (isEn) "Contains ${formatDecimal(winner.product.proteinGPerPack)}g protein at ${formatMoney(winner.product.priceIdr, currency)}."
+                        else "Mengandung ${formatDecimal(winner.product.proteinGPerPack)}g protein dengan harga ${formatMoney(winner.product.priceIdr, currency)}.")
                 }
             }
             ShoppingGoal.PILIHAN_CERDAS -> {
@@ -609,15 +731,17 @@ object ShelfMathEngine {
                 val savingsPart = if (comparableWorst != null && comparableWorst.product.id != winner.product.id && comparableWorst.pricePer100Unit > winner.pricePer100Unit) {
                     val savings = comparableWorst.pricePer100Unit - winner.pricePer100Unit
                     val pct = ((savings / comparableWorst.pricePer100Unit) * 100.0).roundToInt()
-                    " • Hemat $pct% $denom"
+                    if (isEn) " • Save $pct% $denom" else " • Hemat $pct% $denom"
                 } else ""
                 if (!winner.product.category.supportsNutrition) {
-                    val badge = "Skor Hemat $pctScore/100$savingsPart"
-                    val reason = "Produk non-makanan: dinilai dari efisiensi harga (${formatIdr(winner.pricePer100Unit)}$suffix), tanpa perhitungan gizi."
+                    val badge = if (isEn) "Value Score $pctScore/100$savingsPart" else "Skor Hemat $pctScore/100$savingsPart"
+                    val reason = if (isEn) "Non-food product: ranked by unit-price efficiency (${formatMoney(winner.pricePer100Unit, currency)}$suffix)."
+                    else "Produk non-makanan: dinilai dari efisiensi harga (${formatMoney(winner.pricePer100Unit, currency)}$suffix), tanpa perhitungan gizi."
                     badge to reason
                 } else {
-                    val badge = "Skor Cerdas $pctScore/100$savingsPart"
-                    val reason = "${formatIdr(winner.pricePer100Unit)}$suffix, ${formatDecimal(winner.sugarPer100Unit)}g gula$suffix, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
+                    val badge = if (isEn) "Smart Score $pctScore/100$savingsPart" else "Skor Cerdas $pctScore/100$savingsPart"
+                    val reason = if (isEn) "${formatMoney(winner.pricePer100Unit, currency)}$suffix, ${formatDecimal(winner.sugarPer100Unit)}g sugar$suffix, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
+                    else "${formatMoney(winner.pricePer100Unit, currency)}$suffix, ${formatDecimal(winner.sugarPer100Unit)}g gula$suffix, ${formatDecimal(winner.product.proteinGPerPack)}g protein."
                     badge to reason
                 }
             }

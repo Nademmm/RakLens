@@ -105,9 +105,15 @@ class OnDeviceShelfDetector(
             }
         }
 
-        val tiledMlKitBoxes = runTiledMlKitDetection(bitmap, denseShelf = ocrHints.productHints.size >= 8 || ocrHints.priceHints.size >= 6)
+        val rowRailYs = extractShelfRailYCoordinates(ocrHints)
+        val tiledMlKitBoxes = runTiledMlKitDetection(
+            bitmap = bitmap,
+            denseShelf = ocrHints.productHints.size >= 8 || ocrHints.priceHints.size >= 6,
+            rowRailYs = rowRailYs
+        )
         val nmsBoxes = applyNms(tiledMlKitBoxes)
-        val combined = mergeWithOcrProposals(nmsBoxes, ocrHints)
+        val splitBoxes = splitWideMultiPackBoxes(bitmap, nmsBoxes, ocrHints)
+        val combined = mergeWithOcrProposals(splitBoxes, ocrHints)
         Log.i(TAG, "On-device detector ($ENGINE_MLKIT_TILED): raw=${tiledMlKitBoxes.size}, nms=${nmsBoxes.size}, final=${combined.size}")
         ShelfDetectionOutput(
             regions = combined.take(50),
@@ -152,23 +158,31 @@ class OnDeviceShelfDetector(
      */
     private suspend fun runTiledMlKitDetection(
         bitmap: Bitmap,
-        denseShelf: Boolean = false
+        denseShelf: Boolean = false,
+        rowRailYs: List<Int> = emptyList()
     ): List<DetectedShelfRegion> {
         val tiles = buildList {
             add(BoundingBox(0, 0, 1000, 1000))
-            add(BoundingBox(0, 0, 560, 560))
-            add(BoundingBox(0, 440, 560, 1000))
-            add(BoundingBox(440, 0, 1000, 560))
-            add(BoundingBox(440, 440, 1000, 1000))
+            // Row-Guided Shelf Strips aligned above detected Rp price rails prevent cutting bottles
+            // horizontally across blind 2x2 square quadrants!
+            if (rowRailYs.isNotEmpty()) {
+                for (railY in rowRailYs.take(3)) {
+                    val topY = (railY - 295).coerceIn(0, 820)
+                    val botY = (railY - 2).coerceIn(topY + 120, 1000)
+                    add(BoundingBox(topY, 0, botY, 580))
+                    add(BoundingBox(topY, 420, botY, 1000))
+                }
+            } else {
+                add(BoundingBox(0, 0, 560, 560))
+                add(BoundingBox(0, 440, 560, 1000))
+                add(BoundingBox(440, 0, 1000, 560))
+                add(BoundingBox(440, 440, 1000, 1000))
+            }
             if (denseShelf) {
-                // Overlapping middle horizontal bands + center column tiles so crowded multi-row
-                // shelves exceed ML Kit's 5-object-per-tile limit without missing edge/center packs
-                add(BoundingBox(240, 0, 740, 560))
-                add(BoundingBox(240, 440, 740, 1000))
                 add(BoundingBox(0, 260, 560, 760))
                 add(BoundingBox(440, 260, 1000, 760))
             }
-        }
+        }.take(11)
 
         val options = ObjectDetectorOptions.Builder()
             .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
@@ -252,6 +266,111 @@ class OnDeviceShelfDetector(
             // Filter out full-shelf giant background boxes (> 72% width AND > 65% height)
             if (w > 720 && h > 650) return false
             return true
+        }
+
+        internal fun extractShelfRailYCoordinates(ocrHints: ShelfOcrHints): List<Int> {
+            val rawYs = ocrHints.priceHints
+                .filter { hasValidIdrPriceText(it.text) && it.box2d.safeYmin >= 160 }
+                .map { it.box2d.safeYmin }
+                .sorted()
+            if (rawYs.isEmpty()) return emptyList()
+            val merged = mutableListOf<Int>()
+            for (y in rawYs) {
+                if (merged.isEmpty() || abs(y - merged.last()) > 95) {
+                    merged.add(y)
+                }
+            }
+            return merged
+        }
+
+        /**
+         * Vertical Gap Box Splitter:
+         * Splits overly wide detector boxes (width >= 260) along the sharpest vertical dark/shadow
+         * gap valley (or dual OCR cluster separation) so two neighboring sibling flavors aren't
+         * merged into a single crop.
+         */
+        internal fun splitWideMultiPackBoxes(
+            bitmap: Bitmap,
+            regions: List<DetectedShelfRegion>,
+            ocrHints: ShelfOcrHints
+        ): List<DetectedShelfRegion> {
+            if (regions.isEmpty() || bitmap.isRecycled || bitmap.width < 64 || bitmap.height < 64) {
+                return regions
+            }
+            val bw = bitmap.width
+            val bh = bitmap.height
+            val out = mutableListOf<DetectedShelfRegion>()
+
+            for (reg in regions) {
+                val b = reg.box2d
+                val wNorm = b.safeXmax - b.safeXmin
+                val hNorm = b.safeYmax - b.safeYmin
+                if (wNorm < 260 || hNorm < 80) {
+                    out.add(reg)
+                    continue
+                }
+
+                // Prefer splitting cleanly between two aligned Rp price tags beneath this wide box if present
+                val tagsBeneath = ocrHints.priceHints
+                    .filter { h ->
+                        hasValidIdrPriceText(h.text) &&
+                            (h.box2d.safeYmin - b.safeYmax) in -35..175 &&
+                            ((h.box2d.safeXmin + h.box2d.safeXmax) / 2) in b.safeXmin..b.safeXmax
+                    }
+                    .map { (it.box2d.safeXmin + it.box2d.safeXmax) / 2 }
+                    .sorted()
+
+                var splitXNorm: Int? = null
+                if (tagsBeneath.size >= 2 && (tagsBeneath.last() - tagsBeneath.first()) >= 95) {
+                    splitXNorm = (tagsBeneath[0] + tagsBeneath[1]) / 2
+                } else {
+                    // Fallback: scan vertical luminance + horizontal gradient valley across middle 30%..70%
+                    val pxLeft = ((b.safeXmin / 1000f) * bw).toInt().coerceIn(0, bw - 2)
+                    val pxRight = ((b.safeXmax / 1000f) * bw).toInt().coerceIn(pxLeft + 2, bw)
+                    val pxTop = ((b.safeYmin / 1000f) * bh).toInt().coerceIn(0, bh - 2)
+                    val pxBot = ((b.safeYmax / 1000f) * bh).toInt().coerceIn(pxTop + 2, bh)
+                    val boxPxW = pxRight - pxLeft
+                    val startCol = (boxPxW * 0.30f).toInt()
+                    val endCol = (boxPxW * 0.70f).toInt()
+                    if (endCol > startCol + 4) {
+                        val energies = DoubleArray(endCol - startCol)
+                        val rowStep = max(1, (pxBot - pxTop) / 24)
+                        for (c in startCol until endCol) {
+                            var sumLum = 0.0
+                            var cnt = 0
+                            var y = pxTop
+                            while (y < pxBot) {
+                                val pixel = bitmap.getPixel(pxLeft + c, y)
+                                val r = (pixel shr 16) and 0xFF
+                                val g = (pixel shr 8) and 0xFF
+                                val bl = pixel and 0xFF
+                                sumLum += (0.299 * r + 0.587 * g + 0.114 * bl)
+                                cnt++
+                                y += rowStep
+                            }
+                            energies[c - startCol] = sumLum / max(1, cnt)
+                        }
+                        val sortedE = energies.sorted()
+                        val medianE = sortedE[sortedE.size / 2]
+                        val minIdx = energies.indices.minByOrNull { energies[it] } ?: -1
+                        if (minIdx >= 0 && medianE > 15.0 && energies[minIdx] < medianE * 0.62) {
+                            splitXNorm = (((pxLeft + startCol + minIdx).toFloat() / bw) * 1000f).roundToInt()
+                        }
+                    }
+                }
+
+                if (splitXNorm != null && splitXNorm in (b.safeXmin + 55)..(b.safeXmax - 55)) {
+                    val leftBox = BoundingBox(b.safeYmin, b.safeXmin, b.safeYmax, (splitXNorm - 2).coerceAtLeast(b.safeXmin + 40))
+                    val rightBox = BoundingBox(b.safeYmin, (splitXNorm + 2).coerceAtMost(b.safeXmax - 40), b.safeYmax, b.safeXmax)
+                    if (isReasonableProductBox(leftBox) && isReasonableProductBox(rightBox)) {
+                        out.add(reg.copy(box2d = leftBox, source = "${reg.source}_split"))
+                        out.add(reg.copy(box2d = rightBox, source = "${reg.source}_split"))
+                        continue
+                    }
+                }
+                out.add(reg)
+            }
+            return out
         }
 
         internal fun computeIoU(a: BoundingBox, b: BoundingBox): Double {

@@ -5,6 +5,7 @@ import com.example.model.DetectionConfidence
 import com.example.model.NetUnit
 import com.example.model.NutritionSource
 import com.example.model.ProductCategory
+import com.example.model.ProductSubCategory
 import com.example.model.RawShelfProduct
 import kotlin.math.abs
 import kotlin.math.max
@@ -162,8 +163,8 @@ object ShelfProductPostProcessor {
         "yoghurt" to "yogurt"
     )
 
-    private val sizeTokenRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg|pcs)\b""")
-    private val priceCandidateRegex = Regex("""(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{3,7})""", RegexOption.IGNORE_CASE)
+    private val sizeTokenRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:fl\s*\.?\s*oz|oz|lb|lbs|ml|l|liter|g|gr|gram|kg|lembar|lbr|sheets?|roll|rol|rolls?|pcs)\b""")
+    private val priceCandidateRegex = Regex("""(?:rp\.?\s*|us\$\s*|s\$\s*|[\$€£¥]\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{1,7}(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
 
     // Deterministic safety net for common Indonesian minimarket non-food toiletries & household items.
     private val nonFoodTokens = setOf(
@@ -180,7 +181,8 @@ object ShelfProductPostProcessor {
         "pampers", "popok", "diapers", "pembalut", "laurier", "charm", "autan", "soffell",
         "stella", "glade", "bayfresh", "kispray", "rapika", "zwitsal", "cussons",
         "parfum", "cologne", "baterai", "alkaline", "energizer", "pulpen", "pensil",
-        "jaz1", "boom", "ekonomi", "sayang", "bagus", "swallow"
+        "jaz1", "boom", "ekonomi", "sayang", "bagus", "swallow",
+        "whiskas", "meo", "pedigree", "friskies", "felibite", "hanasui", "skintific", "glad2glow"
     )
 
     private val nonFoodPhrases = listOf(
@@ -190,7 +192,8 @@ object ShelfProductPostProcessor {
         "obat nyamuk", "body wash", "facial wash", "face wash", "head shoulders",
         "head & shoulders", "minyak kayu putih", "minyak telon", "sabun cair",
         "sabun mandi", "hand wash", "hand sanitizer", "tisu basah", "tisu wajah",
-        "pengharum ruangan", "pelicin pakaian"
+        "pengharum ruangan", "pelicin pakaian", "royal canin", "makanan kucing",
+        "makanan anjing", "cat food", "dog food", "me-o"
     )
 
     fun process(
@@ -210,7 +213,20 @@ object ShelfProductPostProcessor {
             val reconciledPrice = reconcilePriceWithEvidence(item)
             val categorized = classifyCategory(reconciledPrice)
             val calibratedNutrition = calibrateAndValidateNutrition(categorized, cloudProfiles)
-            filtered.add(calibratedNutrition)
+            val enrichedMeta = calibratedNutrition.copy(
+                subCategory = if (calibratedNutrition.subCategory == ProductSubCategory.OTHER) {
+                    ProductSubCategory.infer(
+                        calibratedNutrition.brand,
+                        calibratedNutrition.name,
+                        calibratedNutrition.category
+                    )
+                } else {
+                    calibratedNutrition.subCategory
+                },
+                packFormatLabel = calibratedNutrition.packFormatLabel
+                    ?: ShelfMathEngine.inferPackFormatLabel("${calibratedNutrition.brand} ${calibratedNutrition.name}")
+            )
+            filtered.add(enrichedMeta)
         }
 
         // Step 2: Multi-layer deduplication of identical SKU facings
@@ -263,20 +279,18 @@ object ShelfProductPostProcessor {
             .replace(sizeTokenRegex, " ")
 
         val parsedPrices = priceCandidateRegex.findAll(cleaned)
-            .mapNotNull { match -> parseIndonesianPriceToken(match.groupValues[1]) }
-            .filter { it in 500.0..2_000_000.0 }
+            .mapNotNull { match -> parsePriceToken(match.groupValues[1], evidence) }
+            .filter { it in 0.05..2_000_000.0 }
             .toList()
 
         if (parsedPrices.isEmpty()) return item
 
         // If model's price_idr already matches one of the evidence prices closely, keep it and mark verified.
-        val exactMatch = parsedPrices.firstOrNull { abs(it - item.priceIdr) <= 50.0 }
+        val exactMatch = parsedPrices.firstOrNull { abs(it - item.priceIdr) <= 0.05 }
         if (exactMatch != null) {
             return item.copy(priceIdr = exactMatch, isPriceEstimated = false)
         }
 
-        // Catch classic OCR decimal/zero-drop mistakes (e.g. "Rp 6.900" read as 6.9 or 690, or "19.500" as 1950).
-        // When multiple numbers exist (e.g. slashed original + discounted final price), pick the last/lowest final price.
         val resolvedFromEvidence = parsedPrices.last()
         return item.copy(
             priceIdr = resolvedFromEvidence,
@@ -284,12 +298,13 @@ object ShelfProductPostProcessor {
         )
     }
 
-    private fun parseIndonesianPriceToken(rawDigits: String): Double? {
+    private fun parsePriceToken(rawDigits: String, fullEvidence: String): Double? {
+        val isInternationalDecimal = Regex("""[\$€£]|USD|EUR|GBP|SGD""", RegexOption.IGNORE_CASE).containsMatchIn(fullEvidence)
         val normalized = when {
-            // Indonesian thousand separator pattern: 6.900, 19.500, 120.000 or 6,900
-            rawDigits.matches(Regex("""^\d{1,3}(?:\.\d{3})+$""")) -> rawDigits.replace(".", "")
+            rawDigits.matches(Regex("""^\d{1,3}(?:\.\d{3})+$""")) && !isInternationalDecimal -> rawDigits.replace(".", "")
             rawDigits.matches(Regex("""^\d{1,3}(?:,\d{3})+$""")) -> rawDigits.replace(",", "")
-            else -> rawDigits.replace(".", "").replace(",", "")
+            rawDigits.matches(Regex("""^\d+,\d{1,2}$""")) && isInternationalDecimal -> rawDigits.replace(",", ".")
+            else -> rawDigits
         }
         return normalized.toDoubleOrNull()
     }
@@ -463,6 +478,16 @@ object ShelfProductPostProcessor {
         var sugar = if (item.sugarGPerPack.isFinite()) item.sugarGPerPack.coerceAtLeast(0.0) else 0.0
         var protein = if (item.proteinGPerPack.isFinite()) item.proteinGPerPack.coerceAtLeast(0.0) else 0.0
         var calories = if (item.caloriesKcalPerPack.isFinite()) item.caloriesKcalPerPack.coerceAtLeast(0.0) else 0.0
+        var downgradedConfidence = item.confidence
+        var forcedEstimated = item.isNutritionEstimated
+
+        // Anti-hallucination physics check: if macros blatantly exceed reported calories before clamping,
+        // flag as estimated/low-confidence so users never mistake corrupted macros for verified data.
+        val rawMacroKcal = (sugar * 4.0) + (protein * 4.0)
+        if (calories > 0.0 && rawMacroKcal > (calories * 1.45 + 25.0)) {
+            downgradedConfidence = DetectionConfidence.LOW
+            forcedEstimated = true
+        }
 
         when (item.netContentUnit) {
             NetUnit.ML -> {
@@ -483,7 +508,7 @@ object ShelfProductPostProcessor {
                 }
                 calories = calories.coerceAtMost(safeContent * 9.0)
             }
-            NetUnit.PCS -> {
+            NetUnit.PCS, NetUnit.SHEET, NetUnit.ROLL, NetUnit.FL_OZ, NetUnit.OZ, NetUnit.LB -> {
                 val minKcal = (sugar * 4.0) + (protein * 4.0)
                 if (calories < minKcal * 0.85) {
                     calories = minKcal.roundToInt().toDouble()
@@ -495,6 +520,8 @@ object ShelfProductPostProcessor {
             sugarGPerPack = (sugar * 10.0).roundToInt() / 10.0,
             proteinGPerPack = (protein * 10.0).roundToInt() / 10.0,
             caloriesKcalPerPack = calories.roundToInt().toDouble(),
+            isNutritionEstimated = forcedEstimated,
+            confidence = downgradedConfidence,
             nutritionSource = NutritionSource.AI_ESTIMATE
         )
     }

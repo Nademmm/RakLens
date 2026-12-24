@@ -28,18 +28,26 @@ import com.example.data.ml.DetectedShelfRegion
 import com.example.data.ml.GeminiNanoAvailability
 import com.example.data.ml.HybridRecognitionResult
 import com.example.data.ml.HybridRouteStrategy
+import com.example.data.ml.MetricProjectionMatrix
 import com.example.data.ml.OnDeviceHybridShelfRecognizer
 import com.example.data.ml.OnDeviceShelfDetector
 import com.example.data.ml.OnDeviceVisualEmbedder
 import com.example.domain.IndonesianProductCatalog
 import com.example.domain.NonFoodIndonesianCatalog
 import com.example.domain.ShelfMathEngine
+import com.example.domain.ShelfProductPostProcessor
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import com.example.model.AllergenOption
 import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
 import com.example.model.DietPreferences
+import com.example.model.AppLanguage
 import com.example.model.NetUnit
+import com.example.model.NutritionSource
 import com.example.model.ProductCategory
+import com.example.model.ProductSubCategory
+import com.example.model.RetailCurrency
 import com.example.model.RawShelfProduct
 import com.example.model.ShoppingGoal
 import com.example.ui.components.HeroVerdictCard
@@ -1087,5 +1095,314 @@ class OnDeviceMlFirstPipelineTest {
             relaxedOfflineMode = false
         )
         assertNull("Conflicting flavor token in OCR must still reject pure visual match", blocked)
+    }
+
+    @Test
+    fun metricProjectionMatrix_projectsAndL2NormalizesCorrectly() {
+        val inDim = 64
+        val outDim = 32
+        val buf = ByteBuffer.allocate(12 + (inDim + outDim * inDim) * 4).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put('R'.code.toByte()); buf.put('M'.code.toByte()); buf.put('2'.code.toByte()); buf.put('5'.code.toByte())
+        buf.putInt(inDim)
+        buf.putInt(outDim)
+        repeat(inDim) { buf.putFloat(0f) } // zero mean
+        for (o in 0 until outDim) {
+            for (i in 0 until inDim) {
+                buf.putFloat(if (i == o) 1f else 0f)
+            }
+        }
+        val matrix = MetricProjectionMatrix.fromBytes(buf.array())
+        assertNotNull(matrix)
+        val input = FloatArray(inDim) { if (it == 0) 2f else if (it == 1) 2f else 0f }
+        val projected = matrix!!.project(input)
+        assertNotNull(projected)
+        assertEquals(outDim, projected!!.size)
+        val normSq = projected.sumOf { it.toDouble() * it.toDouble() }
+        assertEquals(1.0, normSq, 1e-4)
+        assertEquals(projected[0], projected[1], 1e-4f)
+    }
+
+    @Test
+    fun bundledCatalogForbiddenTokens_blocksSiblingVariantConfusion_andColorGuardWorks() {
+        val json = """
+            [
+              {
+                "barcode": "8990001112223",
+                "brand": "Indomie",
+                "canonicalName": "Indomie Mi Goreng Spesial",
+                "unit": "g",
+                "defaultNetValue": 85,
+                "requiredTokens": ["indomie", "goreng"],
+                "forbiddenTokens": ["soto", "rendang", "kari"],
+                "sugarPer100": 4.2,
+                "proteinPer100": 9.5,
+                "caloriesPer100": 440.0
+              }
+            ]
+        """.trimIndent()
+        val parsed = BundledMlSeedLoader.parseCatalogProfilesJson(json)
+        assertEquals(1, parsed.size)
+        assertEquals(listOf("soto", "rendang", "kari"), parsed.single().forbiddenTokens)
+
+        // Direct name matches, sibling variant name MUST be blocked!
+        assertNotNull(IndonesianProductCatalog.findMatch("Indomie", "Indomie Goreng 85g", NetUnit.G, parsed))
+        assertNull(IndonesianProductCatalog.findMatch("Indomie", "Indomie Goreng Soto 85g", NetUnit.G, parsed))
+
+        // HSV-12 Color signature & guard JSON parsing
+        val guardMap = BundledMlSeedLoader.parseVisualGuardsJson(
+            """{"indomie_goreng_85_g":{"hsv":[255,0,0,0,0,0,0,0,0,0,200,200],"strict":true}}"""
+        )
+        val guard = guardMap["indomie_goreng_85_g"]
+        assertNotNull(guard)
+        assertTrue(guard!!.strictMargin)
+        assertEquals(12, guard.hsv12!!.size)
+    }
+
+    @Test
+    fun wideDetectorBoxSplitter_andRailExtractor_separateAdjacentProducts() {
+        val bmp = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.WHITE)
+        for (x in 56..64) {
+            for (y in 10 until 110) {
+                bmp.setPixel(x, y, Color.rgb(12, 12, 12))
+            }
+        }
+        val wideBox = DetectedShelfRegion(BoundingBox(100, 100, 480, 500), score = 0.8f, source = "mlkit")
+        val split = OnDeviceShelfDetector.splitWideMultiPackBoxes(bmp, listOf(wideBox), ShelfOcrHints())
+        assertEquals("Wide box with vertical dark gap must split cleanly into 2 side-by-side boxes", 2, split.size)
+        assertTrue(split[0].box2d.safeXmax < split[1].box2d.safeXmin)
+
+        val railHints = ShelfOcrHints(
+            priceHints = listOf(
+                OcrTextHint("Rp 6.900", BoundingBox(320, 100, 355, 220), isPriceOrPromo = true),
+                OcrTextHint("Rp 7.500", BoundingBox(330, 450, 365, 570), isPriceOrPromo = true),
+                OcrTextHint("Rp 12.900", BoundingBox(710, 200, 745, 320), isPriceOrPromo = true)
+            )
+        )
+        val rails = OnDeviceShelfDetector.extractShelfRailYCoordinates(railHints)
+        assertEquals(listOf(320, 710), rails)
+    }
+
+    @Test
+    fun nutritionPhysicsGuard_downgradesImpossibleMacroHallucinations() {
+        val impossibleDrink = RawShelfProduct(
+            id = "bad_1",
+            brand = "MerekMisteri",
+            name = "MerekMisteri Minuman Aneh 250ml",
+            priceIdr = 7000.0,
+            isPriceEstimated = false,
+            netContentValue = 250.0,
+            netContentUnit = NetUnit.ML,
+            promoLabelSeen = null,
+            sugarGPerPack = 60.0,   // 60*4 + 15*4 = 300 kcal, blatantly contradicting caloriesKcalPerPack=100!
+            proteinGPerPack = 15.0,
+            caloriesKcalPerPack = 100.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 100, 400, 300),
+            shortInsight = "Minuman.",
+            confidence = DetectionConfidence.HIGH
+        )
+        val validated = ShelfProductPostProcessor.calibrateAndValidateNutrition(impossibleDrink)
+        assertEquals(DetectionConfidence.LOW, validated.confidence)
+        assertTrue(validated.isNutritionEstimated)
+    }
+
+    @Test
+    fun bundledNonFoodCatalog_parsesAndBlocksForbiddenVariantTokens() {
+        val json = """
+            [
+              {
+                "barcode": "8999999001122",
+                "brand": "Lifebuoy",
+                "canonicalName": "Lifebuoy Sabun Cair Lemon Fresh 400ml",
+                "unit": "ml",
+                "defaultNetValue": 400,
+                "requiredTokens": ["lifebuoy", "lemon", "fresh"],
+                "forbiddenTokens": ["charcoal", "matcha", "cool"]
+              }
+            ]
+        """.trimIndent()
+        val parsed = BundledMlSeedLoader.parseNonFoodCatalogJson(json)
+        assertEquals(1, parsed.size)
+        NonFoodIndonesianCatalog.registerBundledProfiles(parsed)
+        try {
+            val byCode = NonFoodIndonesianCatalog.findByBarcode("8999999001122")
+            assertNotNull(byCode)
+            assertEquals("Lifebuoy Sabun Cair Lemon Fresh 400ml", byCode!!.canonicalName)
+
+            val hit = NonFoodIndonesianCatalog.findMatch("Lifebuoy Sabun Cair Lemon Fresh")
+            assertNotNull(hit)
+            assertEquals("Lifebuoy Sabun Cair Lemon Fresh 400ml", hit!!.canonicalName)
+
+            // Forbidden variant token ("charcoal") blocks matching the Lemon Fresh bundled profile
+            val swapped = NonFoodIndonesianCatalog.findMatch("Lifebuoy Lemon Fresh Charcoal")
+            assertTrue(swapped == null || swapped.canonicalName != "Lifebuoy Sabun Cair Lemon Fresh 400ml")
+
+            // Non-food offline barcode draft builds a clean NON_FOOD RawShelfProduct with NOT_APPLICABLE nutrition
+            val draft = com.example.ui.buildBarcodeDraftFromNonFood("8999999001122", byCode)
+            val built = com.example.ui.buildBarcodeProduct(draft, 24500.0, 400.0, NetUnit.ML) { p, _ -> p }
+            assertNotNull(built)
+            assertEquals(ProductCategory.NON_FOOD, built!!.category)
+            assertEquals(NutritionSource.NOT_APPLICABLE, built.nutritionSource)
+            assertEquals(24500.0, built.priceIdr, 0.01)
+
+            // OCR catalog hit on canonicalName that already contains "400ml" must NOT duplicate "400ml 400ml"
+            val recognizer = OnDeviceHybridShelfRecognizer(OnDeviceVisualEmbedder(), OnDeviceShelfDetector())
+            val ocrHit = recognizer.tryMatchBoxViaOcrCatalog(
+                box2d = BoundingBox(100, 100, 500, 400),
+                index = 0,
+                ocrHints = ShelfOcrHints(
+                    priceHints = listOf(OcrTextHint("Rp 24.500", BoundingBox(515, 140, 560, 350), isPriceOrPromo = true)),
+                    productHints = listOf(OcrTextHint("Lifebuoy Lemon Fresh 400ml", BoundingBox(180, 130, 320, 370), isPriceOrPromo = false))
+                ),
+                cloudProfiles = emptyList()
+            )
+            assertNotNull(ocrHit)
+            assertEquals("Lifebuoy Sabun Cair Lemon Fresh 400ml", ocrHit!!.name)
+            assertEquals(NutritionSource.NOT_APPLICABLE, ocrHit.nutritionSource)
+        } finally {
+            NonFoodIndonesianCatalog.registerBundledProfiles(emptyList())
+        }
+    }
+
+    @Test
+    fun multiCategoryMathEngine_handlesSheetRollMultipackAndFairMixedUnitRanking() {
+        // 1. Multipack & Sheet/Roll parsing
+        val mpDrink = com.example.domain.ShelfMathEngine.parseMultipackNetContent("Ultra Milk 6 x 200ml")
+        assertEquals(1200.0 to NetUnit.ML, mpDrink)
+        val mpTissue = com.example.domain.ShelfMathEngine.parseMultipackNetContent("Paseo 2 x 200 lembar 2-Ply")
+        assertEquals(400.0 to NetUnit.SHEET, mpTissue)
+        assertEquals("2-Ply", com.example.domain.ShelfMathEngine.inferPackFormatLabel("Paseo 200 lembar 2-Ply"))
+        assertEquals("Refill / Pouch", com.example.domain.ShelfMathEngine.inferPackFormatLabel("Dettol Sabun Cair Refill 400ml"))
+
+        // 2. Sheet normalizes per 100 lembar (Rp 15.000 / 250 lembar = Rp 6.000 / 100 lembar)
+        assertEquals(6000.0, com.example.domain.ShelfMathEngine.computeNormalizedUnitPrice(15000.0, 250.0, NetUnit.SHEET), 0.01)
+        assertEquals("/100 lbr", com.example.domain.ShelfMathEngine.unitPriceShortSuffix(NetUnit.SHEET))
+        assertEquals("/roll", com.example.domain.ShelfMathEngine.unitPriceShortSuffix(NetUnit.ROLL))
+
+        // 3. Fair mixed-unit PALING_HEMAT: 2 comparable body washes (ml) + 1 standalone tissue (lembar).
+        // Even though tissue is Rp 6.000/100 lbr vs Rp 7.000/100ml, the dominant comparable ml cohort winner
+        // (Dettol Refill) MUST win rank #1 instead of being unfairly crushed by an incompatible unit outlier!
+        val products = listOf(
+            RawShelfProduct(
+                id = "bw_refill",
+                brand = "Dettol",
+                name = "Dettol Sabun Cair Refill 400ml",
+                priceIdr = 28000.0,
+                isPriceEstimated = false,
+                netContentValue = 400.0,
+                netContentUnit = NetUnit.ML,
+                promoLabelSeen = null,
+                sugarGPerPack = 0.0,
+                proteinGPerPack = 0.0,
+                caloriesKcalPerPack = 0.0,
+                isNutritionEstimated = false,
+                box2d = BoundingBox(100, 100, 400, 300),
+                shortInsight = "",
+                category = ProductCategory.NON_FOOD
+            ),
+            RawShelfProduct(
+                id = "bw_bottle",
+                brand = "Dettol",
+                name = "Dettol Sabun Cair Botol Pump 300ml",
+                priceIdr = 36000.0,
+                isPriceEstimated = false,
+                netContentValue = 300.0,
+                netContentUnit = NetUnit.ML,
+                promoLabelSeen = null,
+                sugarGPerPack = 0.0,
+                proteinGPerPack = 0.0,
+                caloriesKcalPerPack = 0.0,
+                isNutritionEstimated = false,
+                box2d = BoundingBox(100, 350, 400, 550),
+                shortInsight = "",
+                category = ProductCategory.NON_FOOD
+            ),
+            RawShelfProduct(
+                id = "tissue_1",
+                brand = "Paseo",
+                name = "Paseo Facial Tissue 250 lembar 2-Ply",
+                priceIdr = 15000.0,
+                isPriceEstimated = false,
+                netContentValue = 250.0,
+                netContentUnit = NetUnit.SHEET,
+                promoLabelSeen = null,
+                sugarGPerPack = 0.0,
+                proteinGPerPack = 0.0,
+                caloriesKcalPerPack = 0.0,
+                isNutritionEstimated = false,
+                box2d = BoundingBox(100, 600, 400, 850),
+                shortInsight = "",
+                category = ProductCategory.NON_FOOD
+            )
+        )
+        val processed = ShelfProductPostProcessor.process(products)
+        assertEquals(ProductSubCategory.HAIR_BODY, processed.products.first { it.id == "bw_refill" }.subCategory)
+        assertEquals(ProductSubCategory.TISSUE_HYGIENE, processed.products.first { it.id == "tissue_1" }.subCategory)
+
+        val analysis = com.example.domain.ShelfMathEngine.evaluate(
+            products = processed.products,
+            goal = com.example.model.ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = ""
+        )
+        assertTrue(analysis.hasMixedUnits)
+        assertTrue(analysis.isAllNonFood)
+        assertEquals("bw_refill", analysis.winner?.product?.id)
+        // Unit cohort filter slices strictly to SHEET items
+        val onlySheets = com.example.ui.components.filterRankedProducts(
+            items = analysis.rankedProducts,
+            filter = com.example.model.ProductFilter.SEMUA,
+            unitFilter = NetUnit.SHEET
+        )
+        assertEquals(1, onlySheets.size)
+        assertEquals("tissue_1", onlySheets.single().product.id)
+    }
+
+    @Test
+    fun internationalSupport_handlesMultiCurrencyDecimalPricesAndImperialUnits() {
+        // 1. Auto-detect currency from shelf OCR text
+        assertEquals(RetailCurrency.USD, RetailCurrency.detectFromText("$3.49"))
+        assertEquals(RetailCurrency.EUR, RetailCurrency.detectFromText("€2,99"))
+        assertEquals(RetailCurrency.GBP, RetailCurrency.detectFromText("£1.80"))
+        assertEquals(RetailCurrency.SGD, RetailCurrency.detectFromText("S$4.50"))
+        assertEquals(RetailCurrency.IDR, RetailCurrency.detectFromText("Rp 6.900"))
+
+        // 2. Imperial multipack & fl oz / oz / lb math
+        val mpSoda = com.example.domain.ShelfMathEngine.parseMultipackNetContent("Cola 12 x 12 fl oz")
+        assertEquals(144.0 to NetUnit.FL_OZ, mpSoda)
+        assertEquals("$1.25", com.example.domain.ShelfMathEngine.formatMoney(1.25, RetailCurrency.USD))
+        assertEquals("¥180", com.example.domain.ShelfMathEngine.formatMoney(180.0, RetailCurrency.JPY))
+
+        // 3. Reconcile international decimal price evidence cleanly without IDR integer truncation
+        val usdItem = RawShelfProduct(
+            id = "usd_1",
+            brand = "Coca-Cola",
+            name = "Coca-Cola Classic 12 fl oz",
+            priceIdr = 1.99,
+            isPriceEstimated = true,
+            priceEvidence = "$1.49",
+            netContentValue = 12.0,
+            netContentUnit = NetUnit.FL_OZ,
+            promoLabelSeen = null,
+            sugarGPerPack = 39.0,
+            proteinGPerPack = 0.0,
+            caloriesKcalPerPack = 140.0,
+            isNutritionEstimated = false,
+            box2d = BoundingBox(100, 100, 500, 400),
+            shortInsight = ""
+        )
+        val processed = ShelfProductPostProcessor.process(listOf(usdItem)).products.single()
+        assertEquals(1.49, processed.priceIdr, 0.001)
+        assertFalse(processed.isPriceEstimated)
+
+        val enAnalysis = com.example.domain.ShelfMathEngine.evaluate(
+            products = listOf(processed),
+            goal = com.example.model.ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = "",
+            currency = RetailCurrency.USD,
+            lang = AppLanguage.EN
+        )
+        assertEquals(RetailCurrency.USD, enAnalysis.currency)
+        assertTrue(enAnalysis.heroSavingsBadge.contains("$"))
     }
 }

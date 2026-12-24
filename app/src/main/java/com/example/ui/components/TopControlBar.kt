@@ -64,7 +64,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AppLanguage
+import com.example.model.RetailCurrency
 import com.example.model.ShoppingGoal
+import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
@@ -73,6 +76,7 @@ fun TopControlBar(
     selectedGoal: ShoppingGoal,
     onSelectGoal: (ShoppingGoal) -> Unit,
     showGoalBar: Boolean,
+    isAllNonFood: Boolean = false,
     showRescanButton: Boolean,
     onRescanClick: () -> Unit,
     onQuickBarcodeClick: (() -> Unit)? = null,
@@ -80,6 +84,10 @@ fun TopControlBar(
     userEmail: String?,
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
+    appLanguage: AppLanguage = AppLanguage.EN,
+    onChangeLanguage: (AppLanguage) -> Unit = {},
+    currencyOverride: RetailCurrency? = null,
+    onChangeCurrencyOverride: (RetailCurrency?) -> Unit = {},
     onSignOutClick: () -> Unit,
     isSignedIn: Boolean = true,
     onSignInClick: () -> Unit = {},
@@ -221,6 +229,31 @@ fun TopControlBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Instant 1-tap Bilingual Toggle (EN | ID) for global judges & Indonesian shoppers
+                    Surface(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onChangeLanguage(if (appLanguage == AppLanguage.EN) AppLanguage.ID else AppLanguage.EN)
+                        },
+                        shape = RakLensRadii.Pill,
+                        color = colors.headerRaised,
+                        border = BorderStroke(1.dp, colors.headerBorder),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("language_toggle_pill")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (appLanguage == AppLanguage.EN) "EN" else "ID",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = colors.onHeaderPrimary
+                            )
+                        }
+                    }
+
                     if (showRescanButton) {
                         Surface(
                             onClick = onRescanClick,
@@ -243,7 +276,7 @@ fun TopControlBar(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "Scan Ulang",
+                                    text = if (appLanguage == AppLanguage.EN) "New Scan" else "Scan Ulang",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.onHeaderPrimary
                                 )
@@ -322,8 +355,36 @@ fun TopControlBar(
                             HorizontalDivider(color = colors.borderHairline)
                             DropdownMenuItem(
                                 text = {
+                                    val curText = currencyOverride?.displayLabel ?: "Auto (OCR)"
                                     Text(
-                                        text = if (darkTheme) "Mode Terang" else "Mode Gelap",
+                                        text = if (appLanguage == AppLanguage.EN) "Currency: $curText" else "Mata Uang: $curText",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocalOffer,
+                                        contentDescription = null,
+                                        tint = colors.emeraldText,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    val cycle = listOf<RetailCurrency?>(null) + RetailCurrency.entries
+                                    val nextIdx = (cycle.indexOf(currencyOverride) + 1) % cycle.size
+                                    onChangeCurrencyOverride(cycle[nextIdx])
+                                },
+                                modifier = Modifier.testTag("currency_cycle_menu_item")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (darkTheme) {
+                                            if (appLanguage == AppLanguage.EN) "Light Mode" else "Mode Terang"
+                                        } else {
+                                            if (appLanguage == AppLanguage.EN) "Dark Mode" else "Mode Gelap"
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         color = colors.inkPrimary
                                     )
@@ -540,6 +601,11 @@ fun TopControlBar(
             }
 
             if (showGoalBar) {
+                val visibleGoals = if (isAllNonFood) {
+                    listOf(ShoppingGoal.PALING_HEMAT, ShoppingGoal.PILIHAN_CERDAS)
+                } else {
+                    ShoppingGoal.entries
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -548,9 +614,10 @@ fun TopControlBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ShoppingGoal.entries.forEach { goal ->
+                    visibleGoals.forEach { goal ->
                         GoalPill(
                             goal = goal,
+                            label = AppStrings.goalTitle(goal, appLanguage),
                             selected = goal == selectedGoal,
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -567,6 +634,7 @@ fun TopControlBar(
 @Composable
 private fun GoalPill(
     goal: ShoppingGoal,
+    label: String = goal.title,
     selected: Boolean,
     onClick: () -> Unit
 ) {
@@ -605,7 +673,7 @@ private fun GoalPill(
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = goal.title,
+                text = label,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),

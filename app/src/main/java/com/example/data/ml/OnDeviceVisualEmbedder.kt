@@ -19,6 +19,49 @@ import kotlin.math.sqrt
 
 private const val TAG = "VisualEmbedder"
 
+internal data class MetricProjectionMatrix(
+    val inDim: Int,
+    val outDim: Int,
+    val mean: FloatArray,
+    val weightsRowMajor: FloatArray
+) {
+    fun project(vec: FloatArray): FloatArray? {
+        if (vec.size != inDim || mean.size != inDim || weightsRowMajor.size != outDim * inDim) return null
+        val centered = FloatArray(inDim) { i -> vec[i] - mean[i] }
+        val out = FloatArray(outDim)
+        for (o in 0 until outDim) {
+            val rowOffset = o * inDim
+            var acc = 0.0
+            for (i in 0 until inDim) {
+                acc += centered[i].toDouble() * weightsRowMajor[rowOffset + i].toDouble()
+            }
+            out[o] = acc.toFloat()
+        }
+        return OnDeviceVisualEmbedder.l2Normalize(out)
+    }
+
+    companion object {
+        fun fromBytes(bytes: ByteArray): MetricProjectionMatrix? {
+            if (bytes.size < 16) return null
+            if (bytes[0] != 'R'.code.toByte() || bytes[1] != 'M'.code.toByte() ||
+                bytes[2] != '2'.code.toByte() || bytes[3] != '5'.code.toByte()
+            ) {
+                return null
+            }
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            buf.position(4)
+            val inDim = buf.int
+            val outDim = buf.int
+            if (inDim !in 64..4096 || outDim !in 32..1024) return null
+            val expectedBytes = 12 + (inDim + outDim * inDim) * 4
+            if (bytes.size < expectedBytes) return null
+            val mean = FloatArray(inDim) { buf.float }
+            val weights = FloatArray(outDim * inDim) { buf.float }
+            return MetricProjectionMatrix(inDim, outDim, mean, weights)
+        }
+    }
+}
+
 data class VisualEmbeddingVector(
     val modelName: String,
     val values: FloatArray
@@ -46,6 +89,9 @@ class OnDeviceVisualEmbedder(
     private var mediaPipeEmbedder: ImageEmbedder? = null
 
     @Volatile
+    private var metricProjection: MetricProjectionMatrix? = null
+
+    @Volatile
     private var initAttempted: Boolean = false
 
     val isUsingMediaPipe: Boolean
@@ -54,8 +100,18 @@ class OnDeviceVisualEmbedder(
             return mediaPipeEmbedder != null
         }
 
+    val isUsingMetricProjection: Boolean
+        get() {
+            ensureInitialized()
+            return mediaPipeEmbedder != null && metricProjection != null
+        }
+
     val activeModelName: String
-        get() = if (isUsingMediaPipe) MODEL_MOBILENET_V3_SMALL else MODEL_COLOR_SPATIAL_FALLBACK
+        get() = when {
+            isUsingMetricProjection -> MODEL_MOBILENET_V3_M256
+            isUsingMediaPipe -> MODEL_MOBILENET_V3_SMALL
+            else -> MODEL_COLOR_SPATIAL_FALLBACK
+        }
 
     private fun ensureInitialized() {
         if (initAttempted) return
@@ -64,8 +120,8 @@ class OnDeviceVisualEmbedder(
             initAttempted = true
             val appContext = context?.applicationContext ?: return
             try {
-                val hasAsset = appContext.assets.list("")?.contains(ASSET_MODEL_FILE) == true
-                if (!hasAsset) {
+                val assetList = appContext.assets.list("")?.toSet().orEmpty()
+                if (ASSET_MODEL_FILE !in assetList) {
                     Log.w(TAG, "Model asset $ASSET_MODEL_FILE not found; using fallback descriptor.")
                     return
                 }
@@ -78,10 +134,19 @@ class OnDeviceVisualEmbedder(
                     .setQuantize(false)
                     .build()
                 mediaPipeEmbedder = ImageEmbedder.createFromOptions(appContext, options)
-                Log.i(TAG, "MediaPipe ImageEmbedder initialized ($ASSET_MODEL_FILE)")
+
+                if (ASSET_METRIC_PROJ_FILE in assetList) {
+                    val projBytes = appContext.assets.open(ASSET_METRIC_PROJ_FILE).use { it.readBytes() }
+                    metricProjection = MetricProjectionMatrix.fromBytes(projBytes)
+                }
+                Log.i(
+                    TAG,
+                    "MediaPipe ImageEmbedder initialized ($ASSET_MODEL_FILE, metricProj=${metricProjection != null})"
+                )
             } catch (t: Throwable) {
                 Log.w(TAG, "MediaPipe ImageEmbedder unavailable (${t.javaClass.simpleName}): ${t.message}")
                 mediaPipeEmbedder = null
+                metricProjection = null
             }
         }
     }
@@ -102,10 +167,19 @@ class OnDeviceVisualEmbedder(
                     val result = embedder.embed(mpImage)
                     val vec = result.embeddingResult().embeddings().firstOrNull()?.floatEmbedding()
                     if (vec != null && vec.isNotEmpty()) {
-                        return@withContext VisualEmbeddingVector(
-                            modelName = MODEL_MOBILENET_V3_SMALL,
-                            values = l2Normalize(vec)
-                        )
+                        val normRaw = l2Normalize(vec)
+                        val proj = metricProjection?.project(normRaw)
+                        return@withContext if (proj != null) {
+                            VisualEmbeddingVector(
+                                modelName = MODEL_MOBILENET_V3_M256,
+                                values = proj
+                            )
+                        } else {
+                            VisualEmbeddingVector(
+                                modelName = MODEL_MOBILENET_V3_SMALL,
+                                values = normRaw
+                            )
+                        }
                     }
                 } finally {
                     if (argbBitmap !== cropBitmap && !argbBitmap.isRecycled) {
@@ -131,8 +205,47 @@ class OnDeviceVisualEmbedder(
 
     companion object {
         const val ASSET_MODEL_FILE = "mobilenet_v3_small.tflite"
+        const val ASSET_METRIC_PROJ_FILE = "raklens_metric_proj.bin"
+        const val MODEL_MOBILENET_V3_M256 = "mobilenet_v3_m256"
         const val MODEL_MOBILENET_V3_SMALL = "mobilenet_v3_small"
         const val MODEL_COLOR_SPATIAL_FALLBACK = "color_spatial_v1"
+
+        /**
+         * Computes a compact 12-bin center-weighted HSV signature matching Python
+         * `clean_and_enrich_dataset.py` so Android can verify packaging color family
+         * and prevent red/blue/green sibling flavor swaps.
+         */
+        fun computeHsv12Signature(bitmap: Bitmap): FloatArray {
+            val w = bitmap.width.coerceAtLeast(1)
+            val h = bitmap.height.coerceAtLeast(1)
+            val y1 = (h * 0.12f).toInt().coerceIn(0, h - 1)
+            val y2 = (h * 0.88f).toInt().coerceIn(y1 + 1, h)
+            val x1 = (w * 0.12f).toInt().coerceIn(0, w - 1)
+            val x2 = (w * 0.88f).toInt().coerceIn(x1 + 1, w)
+            val stepY = max(1, (y2 - y1) / 24)
+            val stepX = max(1, (x2 - x1) / 24)
+            val bins = FloatArray(12)
+            val hsv = FloatArray(3)
+            var y = y1
+            while (y < y2) {
+                var x = x1
+                while (x < x2) {
+                    val p = bitmap.getPixel(x, y)
+                    Color.colorToHSV(p, hsv)
+                    val hueBin = ((hsv[0] / 360f) * 8f).toInt().coerceIn(0, 7)
+                    val sat = hsv[1]
+                    val v = hsv[2]
+                    if (sat > 0.22f && v > 0.18f) bins[hueBin] += 1f
+                    if (sat <= 0.22f && v >= 0.72f) bins[8] += 1f
+                    if (sat <= 0.25f && v <= 0.28f) bins[9] += 1f
+                    if (v >= 0.65f) bins[10] += 1f
+                    if (sat >= 0.45f) bins[11] += 1f
+                    x += stepX
+                }
+                y += stepY
+            }
+            return l2Normalize(bins)
+        }
 
         fun cosineSimilarity(a: FloatArray, b: FloatArray): Double {
             if (a.isEmpty() || a.size != b.size) return 0.0

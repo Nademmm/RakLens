@@ -30,13 +30,23 @@ enum class ShoppingGoal(
 enum class NetUnit(val symbol: String) {
     ML("ml"),
     G("g"),
-    PCS("pcs");
+    PCS("pcs"),
+    SHEET("lembar"),
+    ROLL("roll"),
+    FL_OZ("fl oz"),
+    OZ("oz"),
+    LB("lb");
 
     companion object {
         fun fromRaw(raw: String?): NetUnit = when (raw?.trim()?.lowercase()) {
             "ml", "l", "liter" -> ML
             "g", "gr", "gram", "kg" -> G
-            "pcs", "buah", "biji", "sachet", "pak" -> PCS
+            "fl oz", "fl. oz", "floz", "fl_oz" -> FL_OZ
+            "oz", "ounce", "ounces" -> OZ
+            "lb", "lbs", "pound", "pounds" -> LB
+            "lembar", "lbr", "sheet", "sheets", "helai" -> SHEET
+            "roll", "rol", "rolls", "gulung" -> ROLL
+            "pcs", "pc", "buah", "biji", "sachet", "pak", "pack", "ct", "count" -> PCS
             else -> ML
         }
     }
@@ -113,6 +123,48 @@ enum class DetectionConfidence {
     }
 }
 
+enum class ProductSubCategory(val displayLabel: String) {
+    BEVERAGE("Minuman"),
+    DAIRY("Susu & Olahan"),
+    SNACK("Camilan"),
+    NOODLE("Mi & Instan"),
+    PANTRY("Bahan Masak"),
+    SKINCARE("Skincare"),
+    HAIR_BODY("Perawatan Tubuh & Rambut"),
+    ORAL_CARE("Perawatan Gigi"),
+    LAUNDRY_CLEANING("Deterjen & Kebersihan"),
+    TISSUE_HYGIENE("Tisu & Kebersihan Diri"),
+    BABY_DIAPERS("Bayi & Popok"),
+    PET_FOOD("Makanan Hewan"),
+    HOUSEHOLD("Rumah Tangga"),
+    OTHER("Lainnya");
+
+    companion object {
+        fun infer(brand: String, name: String, category: ProductCategory): ProductSubCategory {
+            val text = "$brand $name".lowercase()
+            if (category == ProductCategory.NON_FOOD) {
+                return when {
+                    listOf("whiskas", "me-o", "meo", "pedigree", "royal canin", "royalcanin", "friskies", "felibite", "kucing", "anjing", "cat food", "dog food", "pet").any { it in text } -> PET_FOOD
+                    listOf("paseo", "nice", "jolly", "tessa", "montiss", "livi", "mitu", "tisu", "tissue", "pembalut", "laurier", "charm", "softex", "protex").any { it in text } -> TISSUE_HYGIENE
+                    listOf("mamypoko", "sweety", "merries", "pampers", "makuku", "baby happy", "popok", "diaper", "zwitsal", "cussons", "my baby", "telon").any { it in text } -> BABY_DIAPERS
+                    listOf("pepsodent", "sensodyne", "closeup", "close up", "ciptadent", "formula", "listerine", "oral-b", "oral b", "pasta gigi", "sikat gigi", "odol").any { it in text } -> ORAL_CARE
+                    listOf("wardah", "garnier", "skintific", "glad2glow", "emina", "hanasui", "kahf", "ponds", "pond's", "scarlett", "sunscreen", "serum", "micellar", "facial", "face wash", "toner", "moisturizer").any { it in text } -> SKINCARE
+                    listOf("pantene", "sunsilk", "clear", "head & shoulders", "zinc", "rejoice", "tresemme", "serasoft", "emeron", "ellips", "lifebuoy", "dettol", "biore", "nuvo", "shinzui", "lux", "giv", "dove", "rexona", "nivea", "vaseline", "citra", "marina", "axe", "posh", "gatsby", "shampoo", "sampo", "sabun", "body wash", "lotion", "deodorant").any { it in text } -> HAIR_BODY
+                    listOf("rinso", "attack", "jaz1", "daia", "soklin", "so klin", "molto", "downy", "kispray", "rapika", "sunlight", "mama lemon", "mama lime", "wipol", "super pell", "vixal", "harpic", "porstex", "mr muscle", "cling", "sos", "gentle gen", "sayang", "boom", "royale", "deterjen", "pelembut", "pewangi", "cuci piring", "pembersih").any { it in text } -> LAUNDRY_CLEANING
+                    else -> HOUSEHOLD
+                }
+            }
+            return when {
+                listOf("susu", "milk", "uht", "yogurt", "yoghurt", "yakult", "cimory", "ultra", "frisian", "indomilk", "greenfields", "bear brand", "dancow", "oatside", "keju", "cheese").any { it in text } -> DAIRY
+                listOf("indomie", "sedaap", "pop mie", "sarimi", "supermi", "lemonilo", "samyang", "nongshim", "mie", "mi goreng", "bihun").any { it in text } -> NOODLE
+                listOf("teh", "tea", "kopi", "coffee", "air mineral", "aqua", "le minerale", "cleo", "pocari", "mizone", "isoplus", "hydro coco", "buavita", "floridina", "coca", "sprite", "fanta", "jus", "juice", "minuman", "soda", "sirup").any { it in text } -> BEVERAGE
+                listOf("kecap", "sambal", "saos", "saus", "minyak goreng", "bimoli", "sania", "tropical", "sunco", "bango", "royco", "masako", "saori", "sajiku", "tepung", "gula pasir", "beras", "margarin", "blue band").any { it in text } -> PANTRY
+                else -> SNACK
+            }
+        }
+    }
+}
+
 data class RawShelfProduct(
     val id: String,
     val name: String,
@@ -135,7 +187,9 @@ data class RawShelfProduct(
     val confidence: DetectionConfidence = DetectionConfidence.HIGH,
     val category: ProductCategory = ProductCategory.FOOD_BEVERAGE,
     val nutritionSource: NutritionSource = NutritionSource.AI_ESTIMATE,
-    val nutritionDetails: NutritionDetails = NutritionDetails()
+    val nutritionDetails: NutritionDetails = NutritionDetails(),
+    val subCategory: ProductSubCategory = ProductSubCategory.OTHER,
+    val packFormatLabel: String? = null
 )
 
 data class GeminiShelfResponse(
@@ -146,7 +200,8 @@ data class GeminiShelfResponse(
     val onDeviceMatchedCount: Int = 0,
     val llmCallsMade: Int = 0,
     val modelUsed: String = "",
-    val detectorBoxesFound: Int = 0
+    val detectorBoxesFound: Int = 0,
+    val detectedCurrency: RetailCurrency? = null
 )
 
 data class RankedProduct(
@@ -188,7 +243,8 @@ data class ShelfAnalysisResult(
     val isAllNonFood: Boolean = false,
     val onDeviceMatchedCount: Int = 0,
     val llmCallsMade: Int = 0,
-    val modelUsed: String = ""
+    val modelUsed: String = "",
+    val currency: RetailCurrency = RetailCurrency.IDR
 )
 
 enum class ComparisonViewMode {
