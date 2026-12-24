@@ -745,6 +745,7 @@ fun HistoryDetailView(
                 left = left,
                 right = right,
                 dietPreferences = dietPreferences,
+                currency = analysis.currency,
                 onDismiss = {
                     compareProductIds = emptyList()
                     isCompareMode = false
@@ -776,7 +777,14 @@ fun EditFavoriteSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var nameInput by remember(item.id) { mutableStateOf(item.productName) }
-    var priceInput by remember(item.id) { mutableStateOf(item.priceIdr.roundToInt().toString()) }
+    var priceInput by remember(item.id) {
+        val clean = if (item.priceIdr % 1.0 == 0.0) {
+            item.priceIdr.roundToInt().toString()
+        } else {
+            String.format(java.util.Locale.US, "%.2f", item.priceIdr)
+        }
+        mutableStateOf(clean)
+    }
     var netInput by remember(item.id) {
         val clean = if (item.netContentValue % 1.0 == 0.0) {
             item.netContentValue.toInt().toString()
@@ -791,7 +799,7 @@ fun EditFavoriteSheet(
     var quantity by remember(item.id) { mutableIntStateOf(item.quantity.coerceIn(1, 99)) }
     var showDeleteConfirm by remember(item.id) { mutableStateOf(false) }
 
-    val validPrice = priceInput.replace(".", "").replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 100.0 }
+    val validPrice = priceInput.replace(",", ".").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
     val validNet = netInput.replace(",", ".").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
     val validName = nameInput.trim().takeIf { it.isNotEmpty() }
     val isValid = validPrice != null && validNet != null && validName != null

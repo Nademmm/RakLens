@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.NetUnit
 import com.example.model.AppLanguage
 import com.example.model.ProductCategory
+import com.example.model.RetailCurrency
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
@@ -46,7 +47,8 @@ import com.example.ui.theme.RakLensThemeTokens
 @Composable
 fun ManualAddProductSheet(
     onDismiss: () -> Unit,
-    onAdd: (name: String, priceIdr: Double, netValue: Double, unit: NetUnit, category: ProductCategory) -> Unit
+    onAdd: (name: String, priceIdr: Double, netValue: Double, unit: NetUnit, category: ProductCategory) -> Unit,
+    currency: RetailCurrency = RetailCurrency.IDR
 ) {
     val colors = RakLensThemeTokens.colors
     val lang = LocalAppLanguage.current
@@ -111,13 +113,19 @@ fun ManualAddProductSheet(
                 OutlinedTextField(
                     value = priceText,
                     onValueChange = {
-                        priceText = it.filter(Char::isDigit).take(9)
+                        priceText = if (currency.decimals > 0) {
+                            it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(10)
+                        } else {
+                            it.filter(Char::isDigit).take(9)
+                        }
                         errorMsg = null
                     },
-                    label = { Text(tr("Price (Rp)", "Harga (Rp)")) },
+                    label = { Text(tr("Price (${currency.symbol})", "Harga (${currency.symbol})")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (currency.decimals > 0) KeyboardType.Decimal else KeyboardType.Number
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("manual_price_input")
@@ -200,7 +208,11 @@ fun ManualAddProductSheet(
                 Button(
                     onClick = {
                         val cleanName = nameText.trim()
-                        val price = priceText.toDoubleOrNull()
+                        val price = if (currency.decimals > 0) {
+                            priceText.replace(',', '.').toDoubleOrNull()
+                        } else {
+                            priceText.replace(".", "").replace(",", "").toDoubleOrNull()
+                        }
                         val net = netText.replace(',', '.').toDoubleOrNull()
                         when {
                             cleanName.length < 2 -> errorMsg = if (lang == AppLanguage.EN) {

@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.NetUnit
+import com.example.model.RetailCurrency
 import com.example.ui.BarcodeDraft
 import com.example.model.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
@@ -42,7 +43,8 @@ private fun formatInitialNet(value: Double?): String = when {
 fun BarcodeInputDialog(
     draft: BarcodeDraft,
     onConfirm: (priceIdr: Double, netValue: Double, unit: NetUnit) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    currency: RetailCurrency = RetailCurrency.IDR
 ) {
     val colors = RakLensThemeTokens.colors
     var priceText by remember(draft.barcode) { mutableStateOf("") }
@@ -68,11 +70,19 @@ fun BarcodeInputDialog(
                 )
                 OutlinedTextField(
                     value = priceText,
-                    onValueChange = { priceText = it.filter(Char::isDigit).take(9) },
-                    label = { Text(tr("Shelf price (Rp)", "Harga di rak (Rp)")) },
+                    onValueChange = {
+                        priceText = if (currency.decimals > 0) {
+                            it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(10)
+                        } else {
+                            it.filter(Char::isDigit).take(9)
+                        }
+                    },
+                    label = { Text(tr("Shelf price (${currency.symbol})", "Harga di rak (${currency.symbol})")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (currency.decimals > 0) KeyboardType.Decimal else KeyboardType.Number
+                    ),
                     modifier = Modifier.fillMaxWidth().testTag("barcode_price_input")
                 )
                 OutlinedTextField(
@@ -115,7 +125,11 @@ fun BarcodeInputDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val price = priceText.toDoubleOrNull()
+                    val price = if (currency.decimals > 0) {
+                        priceText.replace(',', '.').toDoubleOrNull()
+                    } else {
+                        priceText.replace(".", "").replace(",", "").toDoubleOrNull()
+                    }
                     val net = netText.replace(',', '.').toDoubleOrNull()
                     if (price == null || price <= 0.0 || net == null || net <= 0.0) {
                         showError = true

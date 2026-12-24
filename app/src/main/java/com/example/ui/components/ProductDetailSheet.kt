@@ -698,7 +698,7 @@ fun ProductDetailContent(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Salah Kenali? Koreksi & Reset ML",
+                    text = tr("Wrong Match? Correct & Reset ML", "Salah Kenali? Koreksi & Reset ML"),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.inkSecondary
                 )
@@ -714,10 +714,17 @@ fun ProductDetailContent(
         if (substituteRec != null) {
             val sub = substituteRec.substitute
             val suffix = ShelfMathEngine.unitPriceShortSuffix(sub.product.netContentUnit)
+            val diffThreshold = if (analysis.currency.decimals > 0) 0.05 else 100.0
             val priceNote = when {
-                substituteRec.priceDiffPer100 <= -100.0 -> "dan lebih hemat ${ShelfMathEngine.formatIdr(-substituteRec.priceDiffPer100)}$suffix"
-                substituteRec.priceDiffPer100 >= 100.0 -> "selisih +${ShelfMathEngine.formatIdr(substituteRec.priceDiffPer100)}$suffix"
-                else -> "harga hampir sama"
+                substituteRec.priceDiffPer100 <= -diffThreshold -> tr(
+                    "and saves ${ShelfMathEngine.formatMoney(-substituteRec.priceDiffPer100, analysis.currency)}$suffix",
+                    "dan lebih hemat ${ShelfMathEngine.formatMoney(-substituteRec.priceDiffPer100, analysis.currency)}$suffix"
+                )
+                substituteRec.priceDiffPer100 >= diffThreshold -> tr(
+                    "diff +${ShelfMathEngine.formatMoney(substituteRec.priceDiffPer100, analysis.currency)}$suffix",
+                    "selisih +${ShelfMathEngine.formatMoney(substituteRec.priceDiffPer100, analysis.currency)}$suffix"
+                )
+                else -> tr("nearly same price", "harga hampir sama")
             }
             Surface(
                 onClick = { onSelectSubstitute?.invoke(sub.product.id) },
@@ -734,7 +741,7 @@ fun ProductDetailContent(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Alternatif Lebih Rendah Gula di Rak Ini",
+                        text = tr("Lower-Sugar Alternative on This Shelf", "Alternatif Lebih Rendah Gula di Rak Ini"),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = colors.emeraldText
                     )

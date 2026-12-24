@@ -83,6 +83,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.AppLanguage
 import com.example.model.BoundingBox
 import com.example.model.RankedProduct
+import com.example.model.RetailCurrency
 import com.example.model.ShoppingGoal
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppLanguage
@@ -111,6 +112,7 @@ fun SpatialShelfViewer(
     duplicateMergedCount: Int = 0,
     skippedObscuredCount: Int = 0,
     isAllNonFood: Boolean = false,
+    currency: RetailCurrency = RetailCurrency.IDR,
     photoQualityAdvice: String? = null,
     isRescanningRegion: Boolean = false,
     onRescanRegion: ((BoundingBox) -> Unit)? = null,
@@ -417,14 +419,14 @@ fun SpatialShelfViewer(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             Text(
-                                text = ShelfMathEngine.formatIdr(peek.product.priceIdr),
+                                text = ShelfMathEngine.formatMoney(peek.product.priceIdr, currency),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = Color(0xFF86EFAC),
                                 maxLines = 1
                             )
                             Icon(
                                 imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = "Buka detail",
+                                contentDescription = tr("Open details", "Buka detail"),
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp)
                             )

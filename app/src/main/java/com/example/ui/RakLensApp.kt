@@ -388,7 +388,7 @@ private fun RakLensMainShell(
     }
 
     fun shareAnalysisVerdict(bitmap: Bitmap?, analysis: ShelfAnalysisResult) {
-        val summaryText = ShelfMathEngine.buildShareSummaryText(analysis)
+        val summaryText = ShelfMathEngine.buildShareSummaryText(analysis, appLanguage)
         scope.launch {
             val imageUri = if (bitmap != null) {
                 runCatching { ShareCardRenderer.renderAndSaveShareCard(context, bitmap, analysis) }.getOrNull()
@@ -964,7 +964,7 @@ private fun RakLensMainShell(
                         },
                         onShareAnalysis = { analysis ->
                             sharePlainText(
-                                text = ShelfMathEngine.buildShareSummaryText(analysis),
+                                text = ShelfMathEngine.buildShareSummaryText(analysis, appLanguage),
                                 chooserTitle = "Bagikan Hasil Riwayat RakLens"
                             )
                         },
@@ -1153,6 +1153,7 @@ private fun RakLensMainShell(
                                             duplicateMergedCount = analysis.duplicateMergedCount,
                                             skippedObscuredCount = analysis.skippedObscuredCount,
                                             isAllNonFood = analysis.isAllNonFood,
+                                            currency = analysis.currency,
                                             photoQualityAdvice = uiState.photoQualityAdvice,
                                             isRescanningRegion = uiState.isRescanningRegion,
                                             onRescanRegion = { region ->
@@ -1296,6 +1297,7 @@ private fun RakLensMainShell(
                                             duplicateMergedCount = analysis.duplicateMergedCount,
                                             skippedObscuredCount = analysis.skippedObscuredCount,
                                             isAllNonFood = analysis.isAllNonFood,
+                                            currency = analysis.currency,
                                             photoQualityAdvice = uiState.photoQualityAdvice,
                                             isRescanningRegion = uiState.isRescanningRegion,
                                             onRescanRegion = { region ->
@@ -1519,6 +1521,7 @@ private fun RakLensMainShell(
                 left = leftItem,
                 right = rightItem,
                 dietPreferences = dietPreferences,
+                currency = successScreen.analysis.currency,
                 onDismiss = scannerViewModel::clearCompareSelection
             )
         }
@@ -1680,6 +1683,9 @@ private fun RakLensMainShell(
     }
 
     if (uiState.showManualAddSheet) {
+        val activeCurrency = (uiState.screenState as? ScanScreenState.Success)?.analysis?.currency
+            ?: currencyOverride
+            ?: RetailCurrency.IDR
         ManualAddProductSheet(
             onDismiss = scannerViewModel::dismissManualAddSheet,
             onAdd = { name, price, net, unit, category ->
@@ -1692,7 +1698,8 @@ private fun RakLensMainShell(
                 ) { msg ->
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 }
-            }
+            },
+            currency = activeCurrency
         )
     }
 
@@ -1702,11 +1709,17 @@ private fun RakLensMainShell(
             code = barcodeState.code,
             onDismiss = scannerViewModel::dismissBarcodeFlow
         )
-        is BarcodeUiState.NeedsInput -> BarcodeInputDialog(
-            draft = barcodeState.draft,
-            onConfirm = scannerViewModel::confirmBarcodeProduct,
-            onDismiss = scannerViewModel::dismissBarcodeFlow
-        )
+        is BarcodeUiState.NeedsInput -> {
+            val activeCurrency = (uiState.screenState as? ScanScreenState.Success)?.analysis?.currency
+                ?: currencyOverride
+                ?: RetailCurrency.IDR
+            BarcodeInputDialog(
+                draft = barcodeState.draft,
+                currency = activeCurrency,
+                onConfirm = scannerViewModel::confirmBarcodeProduct,
+                onDismiss = scannerViewModel::dismissBarcodeFlow
+            )
+        }
         is BarcodeUiState.Message -> BarcodeMessageDialog(
             title = barcodeState.title,
             body = barcodeState.body,

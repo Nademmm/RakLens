@@ -34,6 +34,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenDetector
 import com.example.model.DietPreferences
 import com.example.model.RankedProduct
+import com.example.model.RetailCurrency
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
@@ -45,6 +46,7 @@ fun CompareProductsSheet(
     left: RankedProduct,
     right: RankedProduct,
     dietPreferences: DietPreferences = DietPreferences(),
+    currency: RetailCurrency = RetailCurrency.IDR,
     onDismiss: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
@@ -97,13 +99,13 @@ fun CompareProductsSheet(
                 CompareHeaderCard(
                     rank = left.rank,
                     name = leftP.name,
-                    sub = "${ShelfMathEngine.formatIdr(leftP.priceIdr)} • ${ShelfMathEngine.formatNetContent(leftP.netContentValue, leftP.netContentUnit.symbol)}",
+                    sub = "${ShelfMathEngine.formatMoney(leftP.priceIdr, currency)} • ${ShelfMathEngine.formatNetContent(leftP.netContentValue, leftP.netContentUnit.symbol)}",
                     modifier = Modifier.weight(1f)
                 )
                 CompareHeaderCard(
                     rank = right.rank,
                     name = rightP.name,
-                    sub = "${ShelfMathEngine.formatIdr(rightP.priceIdr)} • ${ShelfMathEngine.formatNetContent(rightP.netContentValue, rightP.netContentUnit.symbol)}",
+                    sub = "${ShelfMathEngine.formatMoney(rightP.priceIdr, currency)} • ${ShelfMathEngine.formatNetContent(rightP.netContentValue, rightP.netContentUnit.symbol)}",
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -117,8 +119,8 @@ fun CompareProductsSheet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     CompareMetricRow(
                         label = tr("Unit Price", "Harga / Satuan"),
-                        leftValue = "${ShelfMathEngine.formatIdr(left.pricePer100Unit)} ${ShelfMathEngine.unitPriceShortSuffix(leftP.netContentUnit)}",
-                        rightValue = "${ShelfMathEngine.formatIdr(right.pricePer100Unit)} ${ShelfMathEngine.unitPriceShortSuffix(rightP.netContentUnit)}",
+                        leftValue = "${ShelfMathEngine.formatMoney(left.pricePer100Unit, currency)} ${ShelfMathEngine.unitPriceShortSuffix(leftP.netContentUnit)}",
+                        rightValue = "${ShelfMathEngine.formatMoney(right.pricePer100Unit, currency)} ${ShelfMathEngine.unitPriceShortSuffix(rightP.netContentUnit)}",
                         winnerSide = when {
                             !sameUnit -> 0
                             left.pricePer100Unit < right.pricePer100Unit -> -1

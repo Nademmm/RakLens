@@ -183,38 +183,61 @@ object ShelfMathEngine {
         }
     }
 
-    fun buildShareSummaryText(analysis: ShelfAnalysisResult): String {
-        val winner = analysis.winner ?: return "Hasil scan RakLens belum tersedia."
+    fun buildShareSummaryText(
+        analysis: ShelfAnalysisResult,
+        lang: AppLanguage = AppLanguage.ID
+    ): String {
+        val isEn = lang == AppLanguage.EN
+        val cur = analysis.currency
+        val winner = analysis.winner ?: return if (isEn) {
+            "RakLens scan results are not available yet."
+        } else {
+            "Hasil scan RakLens belum tersedia."
+        }
         val unit = winner.product.netContentUnit
         val suffix = unitPriceShortSuffix(unit)
+        val goalLabel = when (analysis.goal) {
+            ShoppingGoal.PALING_HEMAT -> if (isEn) "Best Value" else "Paling Hemat"
+            ShoppingGoal.RENDAH_GULA -> if (isEn) "Low Sugar" else "Rendah Gula"
+            ShoppingGoal.TINGGI_PROTEIN -> if (isEn) "High Protein" else "Tinggi Protein"
+            ShoppingGoal.PILIHAN_CERDAS -> if (isEn) "Smart Pick" else "Pilihan Cerdas"
+        }
         return buildString {
-            appendLine("Hasil Scan RakLens (${analysis.goal.title})")
-            appendLine("Rekomendasi #1: ${winner.product.name}")
+            appendLine(if (isEn) "RakLens Scan Result ($goalLabel)" else "Hasil Scan RakLens ($goalLabel)")
+            appendLine(if (isEn) "#1 Pick: ${winner.product.name}" else "Rekomendasi #1: ${winner.product.name}")
             appendLine(
-                "Harga: ${formatIdr(winner.product.priceIdr)} (${formatNetContent(winner.product.netContentValue, unit.symbol)}) = ${formatIdr(winner.pricePer100Unit)}$suffix"
+                (if (isEn) "Price: " else "Harga: ") +
+                    "${formatMoney(winner.product.priceIdr, cur)} (${formatNetContent(winner.product.netContentValue, unit.symbol)}) = ${formatMoney(winner.pricePer100Unit, cur)}$suffix"
             )
             if (analysis.heroSavingsBadge.isNotBlank()) {
-                appendLine("Keunggulan: ${analysis.heroSavingsBadge}")
+                appendLine((if (isEn) "Highlight: " else "Keunggulan: ") + analysis.heroSavingsBadge)
             }
             if (analysis.fakePromoCount > 0 || analysis.highSugarCount > 0) {
                 val warnings = buildList {
-                    if (analysis.fakePromoCount > 0) add("${analysis.fakePromoCount} Promo Jebakan")
-                    if (analysis.highSugarCount > 0) add("${analysis.highSugarCount} Gula Tinggi")
+                    if (analysis.fakePromoCount > 0) {
+                        add(if (isEn) "${analysis.fakePromoCount} Promo Traps" else "${analysis.fakePromoCount} Promo Jebakan")
+                    }
+                    if (analysis.highSugarCount > 0) {
+                        add(if (isEn) "${analysis.highSugarCount} High Sugar" else "${analysis.highSugarCount} Gula Tinggi")
+                    }
                 }.joinToString(", ")
-                appendLine("Peringatan di rak: $warnings")
+                appendLine((if (isEn) "Shelf alerts: " else "Peringatan di rak: ") + warnings)
             }
             appendLine()
-            appendLine("Ringkasan ${analysis.rankedProducts.size} produk di rak:")
+            appendLine(
+                if (isEn) "Summary of ${analysis.rankedProducts.size} shelf items:"
+                else "Ringkasan ${analysis.rankedProducts.size} produk di rak:"
+            )
             analysis.rankedProducts.take(6).forEach { item ->
                 val itemSuffix = unitPriceShortSuffix(item.product.netContentUnit)
                 val flags = buildList {
-                    if (item.isFakePromo) add("Promo Jebakan")
-                    if (item.isHighSugar) add("Gula Tinggi")
-                    if (!item.product.category.supportsNutrition) add("Non-Makanan")
+                    if (item.isFakePromo) add(if (isEn) "Promo Trap" else "Promo Jebakan")
+                    if (item.isHighSugar) add(if (isEn) "High Sugar" else "Gula Tinggi")
+                    if (!item.product.category.supportsNutrition) add(if (isEn) "Non-Food" else "Non-Makanan")
                 }.joinToString(", ")
                 val flagText = if (flags.isNotBlank()) " [$flags]" else ""
                 appendLine(
-                    "#${item.rank} ${item.product.name}: ${formatIdr(item.product.priceIdr)} (${formatIdr(item.pricePer100Unit)}$itemSuffix)$flagText"
+                    "#${item.rank} ${item.product.name}: ${formatMoney(item.product.priceIdr, cur)} (${formatMoney(item.pricePer100Unit, cur)}$itemSuffix)$flagText"
                 )
             }
         }.trim()
@@ -232,13 +255,21 @@ object ShelfMathEngine {
         """(?:beli\s*)?([2-6])\s*(?:pcs|buah|botol|pack|pak|bungkus)?\s*(?:lebih\s*hemat\s*)?(?:hanya\s*)?rp\.?\s*(\d{1,3}(?:[.,]\d{3})+|\d{4,6})\b""",
         RegexOption.IGNORE_CASE
     )
+    private val intlBuyNForTotalRegex = Regex(
+        """\b([2-6])\s*for\s*(?:us\$|s\$|[\$€£¥])\s*(\d{1,4}(?:[.,]\d{1,2})?)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
-     * Step 3.1: Evaluates real Indonesian minimarket multi-buy promos (Beli X Gratis Y,
-     * Tambah Rp K Dapat 2, Beli N Rp Total) into effective per-pack and per-100ml/g prices.
+     * Step 3.1: Evaluates real multi-buy promos (Beli X Gratis Y, Buy X Get Y,
+     * Tambah Rp K Dapat 2, Beli N Rp Total, 2 for $5) into effective per-pack and normalized unit prices.
      * Returns null if no multi-buy bundle rule is present or if math is not genuinely cheaper.
      */
-    fun analyzePromoBundle(product: RawShelfProduct): PromoBundleAnalysis? {
+    fun analyzePromoBundle(
+        product: RawShelfProduct,
+        currency: RetailCurrency = RetailCurrency.IDR,
+        lang: AppLanguage = AppLanguage.ID
+    ): PromoBundleAnalysis? {
         val text = listOfNotNull(product.promoLabelSeen, product.priceEvidence)
             .joinToString(" ")
             .trim()
@@ -281,15 +312,32 @@ object ShelfMathEngine {
             }
         }
 
+        if (effectivePack == null) {
+            val intlBundle = intlBuyNForTotalRegex.find(text)
+            if (intlBundle != null) {
+                val n = intlBundle.groupValues[1].toIntOrNull()
+                val total = intlBundle.groupValues[2].replace(",", ".").toDoubleOrNull()
+                if (n != null && total != null && n in 2..6 && total > unitPrice * 1.05 && total < unitPrice * n * 0.98) {
+                    qty = n
+                    effectivePack = total / n.toDouble()
+                }
+            }
+        }
+
         val resolvedPack = effectivePack ?: return null
         if (!resolvedPack.isFinite() || resolvedPack <= 0.0 || resolvedPack >= unitPrice * 0.98) return null
         val effPer100 = computeNormalizedUnitPrice(resolvedPack, product.netContentValue, product.netContentUnit)
         val suffix = unitPriceShortSuffix(product.netContentUnit)
+        val isEn = lang == AppLanguage.EN
         return PromoBundleAnalysis(
             effectivePackPriceIdr = resolvedPack,
             effectivePricePer100Unit = effPer100,
             requiredQuantity = qty,
-            summaryLabel = "Promo paket ($qty pcs): jatuh ${formatIdr(resolvedPack)}/pcs (${formatIdr(effPer100)}$suffix)"
+            summaryLabel = if (isEn) {
+                "Bundle promo ($qty pcs): ${formatMoney(resolvedPack, currency)}/ea (${formatMoney(effPer100, currency)}$suffix)"
+            } else {
+                "Promo paket ($qty pcs): jatuh ${formatMoney(resolvedPack, currency)}/pcs (${formatMoney(effPer100, currency)}$suffix)"
+            }
         )
     }
 
@@ -335,8 +383,11 @@ object ShelfMathEngine {
      */
     fun buildWinnerFactReasons(
         analysis: ShelfAnalysisResult,
-        dietPreferences: DietPreferences = DietPreferences()
+        dietPreferences: DietPreferences = DietPreferences(),
+        lang: AppLanguage = AppLanguage.ID
     ): List<String> {
+        val isEn = lang == AppLanguage.EN
+        val cur = analysis.currency
         val winner = analysis.winner ?: return emptyList()
         val unit = winner.product.netContentUnit
         val suffix = unitPriceShortSuffix(unit)
@@ -347,28 +398,52 @@ object ShelfMathEngine {
             val avgPrice = sameUnitPeers.map { it.pricePer100Unit }.average()
             if (avgPrice > 0.0 && winner.pricePer100Unit < avgPrice * 0.97) {
                 val cheaperPct = (((avgPrice - winner.pricePer100Unit) / avgPrice) * 100.0).roundToInt()
-                reasons.add("Harga ${formatIdr(winner.pricePer100Unit)}$suffix ($cheaperPct% lebih murah dari rata-rata rak)")
+                reasons.add(
+                    if (isEn) "Unit price ${formatMoney(winner.pricePer100Unit, cur)}$suffix ($cheaperPct% below shelf average)"
+                    else "Harga ${formatMoney(winner.pricePer100Unit, cur)}$suffix ($cheaperPct% lebih murah dari rata-rata rak)"
+                )
             } else {
-                reasons.add("Harga satuan ${formatIdr(winner.pricePer100Unit)}$suffix dari ${sameUnitPeers.size} produk sejenis")
+                reasons.add(
+                    if (isEn) "Unit price ${formatMoney(winner.pricePer100Unit, cur)}$suffix across ${sameUnitPeers.size} comparable items"
+                    else "Harga satuan ${formatMoney(winner.pricePer100Unit, cur)}$suffix dari ${sameUnitPeers.size} produk sejenis"
+                )
             }
         } else {
-            reasons.add("Harga satuan ${formatIdr(winner.pricePer100Unit)}$suffix")
+            reasons.add(
+                if (isEn) "Unit price ${formatMoney(winner.pricePer100Unit, cur)}$suffix"
+                else "Harga satuan ${formatMoney(winner.pricePer100Unit, cur)}$suffix"
+            )
         }
 
         if (winner.product.category.supportsNutrition) {
+            val sugarSuffix = when (unit) {
+                NetUnit.FL_OZ -> "/100ml"
+                NetUnit.OZ, NetUnit.LB -> "/100g"
+                else -> suffix
+            }
             reasons.add(
-                "Gula ${formatDecimal(winner.sugarPer100Unit)}g$suffix • Protein ${formatDecimal(winner.product.proteinGPerPack)}g/kemasan"
+                if (isEn) {
+                    "Sugar ${formatDecimal(winner.sugarPer100Unit)}g$sugarSuffix • Protein ${formatDecimal(winner.product.proteinGPerPack)}g/pack"
+                } else {
+                    "Gula ${formatDecimal(winner.sugarPer100Unit)}g$sugarSuffix • Protein ${formatDecimal(winner.product.proteinGPerPack)}g/kemasan"
+                }
             )
             if (dietPreferences.avoidedAllergens.isNotEmpty() &&
                 AllergenDetector.findMatches(winner.product, dietPreferences.avoidedAllergens).isEmpty()
             ) {
-                reasons.add("Bebas dari alergen yang kamu hindari")
+                reasons.add(
+                    if (isEn) "Free from your avoided allergens"
+                    else "Bebas dari alergen yang kamu hindari"
+                )
             }
         } else {
-            reasons.add("Produk non-makanan dinilai murni dari efisiensi harga $suffix")
+            reasons.add(
+                if (isEn) "Non-food product ranked purely by unit price efficiency $suffix"
+                else "Produk non-makanan dinilai murni dari efisiensi harga $suffix"
+            )
         }
 
-        analyzePromoBundle(winner.product)?.let { bundle ->
+        analyzePromoBundle(winner.product, cur, lang)?.let { bundle ->
             reasons.add(bundle.summaryLabel)
         }
         return reasons.take(3)
@@ -437,7 +512,11 @@ object ShelfMathEngine {
 
             val pricePer100 = computeNormalizedUnitPrice(safePrice, safeContent, item.netContentUnit)
             val sugarPer100 = when (item.netContentUnit) {
-                NetUnit.PCS, NetUnit.ROLL, NetUnit.FL_OZ, NetUnit.OZ, NetUnit.LB -> safeSugar / safeContent
+                NetUnit.PCS, NetUnit.ROLL -> safeSugar / safeContent
+                NetUnit.FL_OZ, NetUnit.OZ, NetUnit.LB -> {
+                    val metricContent = item.netContentUnit.toMetricMlOrG(safeContent).coerceAtLeast(1.0)
+                    (safeSugar / metricContent) * 100.0
+                }
                 NetUnit.ML, NetUnit.G, NetUnit.SHEET -> (safeSugar / safeContent) * 100.0
             }
             val proteinPer10k = (safeProtein / safePrice) * 10_000.0

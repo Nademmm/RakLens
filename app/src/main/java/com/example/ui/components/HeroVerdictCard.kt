@@ -303,7 +303,7 @@ fun HeroVerdictCard(
                 }
 
                 // Smart Progressive Disclosure: Compact expandable "Kenapa #1?" row
-                val factReasons = ShelfMathEngine.buildWinnerFactReasons(analysis, dietPreferences)
+                val factReasons = ShelfMathEngine.buildWinnerFactReasons(analysis, dietPreferences, lang)
                 val hasExtraReasoning = factReasons.isNotEmpty() || analysis.heroReasonDetail.isNotBlank() || analysis.aiShelfSummary.isNotBlank()
                 if (hasExtraReasoning) {
                     Surface(

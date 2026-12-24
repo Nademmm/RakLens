@@ -1495,5 +1495,22 @@ class OnDeviceMlFirstPipelineTest {
         )
         assertNotNull(usdFallbackItem)
         assertTrue("USD fallback price must not be 15000, got ${usdFallbackItem!!.priceIdr}", usdFallbackItem.priceIdr < 20.0)
+
+        // 5. Imperial High-Sugar detection (12 fl oz Coca-Cola with 39g sugar = 11g/100ml -> isHighSugar=true)
+        //    and international "2 for $5" bundle promo + USD/EN winner reasons & share summary
+        val sugarySoda = calibratedCoke.copy(priceIdr = 2.99, promoLabelSeen = "2 for $5")
+        val usdEval = ShelfMathEngine.evaluate(
+            products = listOf(sugarySoda),
+            goal = com.example.model.ShoppingGoal.PALING_HEMAT,
+            aiShelfSummary = "US beverage shelf.",
+            currency = RetailCurrency.USD,
+            lang = AppLanguage.EN
+        )
+        assertTrue("12 fl oz soda with ~38g sugar must trigger High Sugar", usdEval.rankedProducts.single().isHighSugar)
+        val reasonsEn = ShelfMathEngine.buildWinnerFactReasons(usdEval, DietPreferences(), AppLanguage.EN)
+        assertTrue("Winner reasons must format in USD ($), got $reasonsEn", reasonsEn.any { it.contains("$") })
+        assertTrue("2 for $5 bundle must appear in reasons, got $reasonsEn", reasonsEn.any { it.contains("$2.50") })
+        val shareEn = ShelfMathEngine.buildShareSummaryText(usdEval, AppLanguage.EN)
+        assertTrue("Share text must be English & USD, got $shareEn", shareEn.contains("#1 Pick") && shareEn.contains("$2.99"))
     }
 }

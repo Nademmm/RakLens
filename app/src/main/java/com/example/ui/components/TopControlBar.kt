@@ -237,7 +237,7 @@ fun TopControlBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Instant 1-tap Bilingual Segmented Toggle (EN | ID)
+                    // Instant 1-tap Bilingual Toggle (EN / ID)
                     Surface(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -247,35 +247,20 @@ fun TopControlBar(
                         color = colors.headerRaised,
                         border = BorderStroke(1.dp, colors.headerBorder),
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .height(38.dp)
+                            .height(36.dp)
                             .testTag("language_toggle_pill")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        Box(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            listOf(AppLanguage.EN to "EN", AppLanguage.ID to "ID").forEach { (langOption, codeLabel) ->
-                                val isSelected = appLanguage == langOption
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RakLensRadii.Pill)
-                                        .background(if (isSelected) colors.ctaContainer else Color.Transparent)
-                                        .padding(horizontal = 7.dp, vertical = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = codeLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (isSelected) Color.White else colors.onHeaderPrimary.copy(alpha = 0.65f),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (appLanguage == AppLanguage.EN) "EN" else "ID",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = colors.onHeaderPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
