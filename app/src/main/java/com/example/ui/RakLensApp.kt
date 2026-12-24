@@ -405,14 +405,24 @@ private fun RakLensMainShell(
             } else {
                 Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Hasil Perbandingan RakLens")
+                    putExtra(
+                        Intent.EXTRA_SUBJECT,
+                        if (appLanguage == AppLanguage.EN) "RakLens Shelf Comparison" else "Hasil Perbandingan RakLens"
+                    )
                     putExtra(Intent.EXTRA_TEXT, summaryText)
                 }
             }
             try {
-                context.startActivity(Intent.createChooser(sendIntent, "Bagikan hasil scan RakLens"))
+                context.startActivity(
+                    Intent.createChooser(
+                        sendIntent,
+                        if (appLanguage == AppLanguage.EN) "Share RakLens scan result" else "Bagikan hasil scan RakLens"
+                    )
+                )
             } catch (e: ActivityNotFoundException) {
-                snackbarHostState.showSnackbar("Tidak ada aplikasi berbagi yang tersedia.")
+                snackbarHostState.showSnackbar(
+                    if (appLanguage == AppLanguage.EN) "No sharing app available." else "Tidak ada aplikasi berbagi yang tersedia."
+                )
             }
         }
     }
@@ -456,7 +466,10 @@ private fun RakLensMainShell(
                     if (user != null) {
                         cloudRepository.saveNutritionSubmission(verifiedProduct)
                     }
-                    snackbarHostState.showSnackbar("Tabel gizi berhasil diverifikasi dari foto kemasan.")
+                    snackbarHostState.showSnackbar(
+                        if (appLanguage == AppLanguage.EN) "Nutrition label verified from package photo."
+                        else "Tabel gizi berhasil diverifikasi dari foto kemasan."
+                    )
                 }
             }
         } else {
@@ -645,7 +658,10 @@ private fun RakLensMainShell(
                     scannerViewModel.onBarcodeDetected(raw)
                 } else {
                     scope.launch {
-                        snackbarHostState.showSnackbar("Barcode tidak terbaca. Coba arahkan ulang ke kode batang.")
+                        snackbarHostState.showSnackbar(
+                            if (appLanguage == AppLanguage.EN) "Barcode unreadable. Point camera steadily at the barcode."
+                            else "Barcode tidak terbaca. Coba arahkan ulang ke kode batang."
+                        )
                     }
                 }
             }
@@ -653,7 +669,11 @@ private fun RakLensMainShell(
                 Log.w("RakLensApp", "ML Kit Barcode Scanner unavailable/failed: ${e.message}")
                 scope.launch {
                     snackbarHostState.showSnackbar(
-                        "Scanner barcode belum siap (${e.localizedMessage ?: "cek Google Play Services"})."
+                        if (appLanguage == AppLanguage.EN) {
+                            "Barcode scanner not ready (${e.localizedMessage ?: "check Google Play Services"})."
+                        } else {
+                            "Scanner barcode belum siap (${e.localizedMessage ?: "cek Google Play Services"})."
+                        }
                     )
                 }
             }
@@ -668,7 +688,10 @@ private fun RakLensMainShell(
             context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
         }.onFailure {
             scope.launch {
-                snackbarHostState.showSnackbar("Tidak ada aplikasi untuk membagikan teks.")
+                snackbarHostState.showSnackbar(
+                    if (appLanguage == AppLanguage.EN) "No app available to share text."
+                    else "Tidak ada aplikasi untuk membagikan teks."
+                )
             }
         }
     }
@@ -815,13 +838,15 @@ private fun RakLensMainShell(
                         icon = {
                             Icon(
                                 imageVector = if (selectedTab == RakLensTab.SCAN) Icons.Filled.CenterFocusStrong else Icons.Outlined.CenterFocusWeak,
-                                contentDescription = "Tab Scan Rak"
+                                contentDescription = AppStrings.tabScan(appLanguage)
                             )
                         },
                         label = {
                             Text(
                                 text = AppStrings.tabScan(appLanguage),
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         },
                         colors = navColors,
@@ -840,13 +865,15 @@ private fun RakLensMainShell(
                         icon = {
                             Icon(
                                 imageVector = if (selectedTab == RakLensTab.HISTORY) Icons.Filled.History else Icons.Outlined.History,
-                                contentDescription = "Tab Riwayat Scan"
+                                contentDescription = AppStrings.tabHistory(appLanguage)
                             )
                         },
                         label = {
                             Text(
                                 text = AppStrings.tabHistory(appLanguage),
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         },
                         colors = navColors,
@@ -880,14 +907,16 @@ private fun RakLensMainShell(
                             ) {
                                 Icon(
                                     imageVector = if (selectedTab == RakLensTab.FAVORITES) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                    contentDescription = "Tab Daftar Favorit"
+                                    contentDescription = AppStrings.tabFavorites(appLanguage)
                                 )
                             }
                         },
                         label = {
                             Text(
                                 text = AppStrings.tabFavorites(appLanguage),
-                                style = MaterialTheme.typography.labelMedium
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         },
                         colors = navColors,
@@ -1011,7 +1040,10 @@ private fun RakLensMainShell(
                                         } else {
                                             cloudViewModel.removeOfflineQueueItem(queued)
                                             scope.launch {
-                                                snackbarHostState.showSnackbar("File foto antrean sudah tidak ditemukan.")
+                                                snackbarHostState.showSnackbar(
+                                                    if (appLanguage == AppLanguage.EN) "Queued photo file is no longer available."
+                                                    else "File foto antrean sudah tidak ditemukan."
+                                                )
                                             }
                                         }
                                     },
@@ -1201,8 +1233,8 @@ private fun RakLensMainShell(
                                                 key = { _, item -> item.product.id }
                                             ) { _, item ->
                                                 val isFav = item.product.name.trim().lowercase() in favoriteNames
-                                                val trendNote = remember(item.product.id, item.product.priceIdr, priceHistory) {
-                                                    PriceHistoryAnalyzer.computeTrendNote(item.product, priceHistory)
+                                                val trendNote = remember(item.product.id, item.product.priceIdr, priceHistory, appLanguage) {
+                                                    PriceHistoryAnalyzer.computeTrendNote(item.product, priceHistory, appLanguage)
                                                 }
                                                 RankedProductCard(
                                                     item = item,
@@ -1344,8 +1376,8 @@ private fun RakLensMainShell(
                                             key = { _, item -> item.product.id }
                                         ) { _, item ->
                                             val isFav = item.product.name.trim().lowercase() in favoriteNames
-                                            val trendNote = remember(item.product.id, item.product.priceIdr, priceHistory) {
-                                                PriceHistoryAnalyzer.computeTrendNote(item.product, priceHistory)
+                                            val trendNote = remember(item.product.id, item.product.priceIdr, priceHistory, appLanguage) {
+                                                PriceHistoryAnalyzer.computeTrendNote(item.product, priceHistory, appLanguage)
                                             }
                                             RankedProductCard(
                                                 item = item,
@@ -1500,7 +1532,10 @@ private fun RakLensMainShell(
                 onUpdateDietPreferences(updated)
                 showDietPrefsSheet = false
                 scope.launch {
-                    snackbarHostState.showSnackbar("Preferensi gizi & alergen tersimpan.")
+                    snackbarHostState.showSnackbar(
+                        if (appLanguage == AppLanguage.EN) "Diet & allergen preferences saved."
+                        else "Preferensi gizi & alergen tersimpan."
+                    )
                 }
             }
         )
@@ -1553,7 +1588,11 @@ private fun RakLensMainShell(
                             allowOptInUpload = shareVisualEmbeddingsOptIn && user != null
                         )
                         snackbarHostState.showSnackbar(
-                            "Sinkronisasi selesai: ${summary.downloadedCount} diunduh, ${summary.uploadedCount} dibagikan."
+                            if (appLanguage == AppLanguage.EN) {
+                                "Sync complete: ${summary.downloadedCount} downloaded, ${summary.uploadedCount} shared."
+                            } else {
+                                "Sinkronisasi selesai: ${summary.downloadedCount} diunduh, ${summary.uploadedCount} dibagikan."
+                            }
                         )
                     } finally {
                         isSyncingVisualIndex = false
@@ -1563,7 +1602,10 @@ private fun RakLensMainShell(
             onClearVisualIndex = {
                 scope.launch {
                     localRepository.clearAllVisualEmbeddings()
-                    snackbarHostState.showSnackbar("Indeks visual lokal telah direset.")
+                    snackbarHostState.showSnackbar(
+                        if (appLanguage == AppLanguage.EN) "Local visual index reset."
+                        else "Indeks visual lokal telah direset."
+                    )
                 }
             },
             onDismiss = { showMlDiagnosticsSheet = false }
@@ -1596,10 +1638,17 @@ private fun RakLensMainShell(
                             showDeleteAccountDialog = false
                             if (deleteAuthResult.isFailure) {
                                 snackbarHostState.showSnackbar(
-                                    "Data cloud & lokal dihapus. Untuk hapus akun Google Auth, masuk ulang lalu ulangi."
+                                    if (appLanguage == AppLanguage.EN) {
+                                        "Cloud & local data deleted. Sign in again to delete your Google Auth account."
+                                    } else {
+                                        "Data cloud & lokal dihapus. Untuk hapus akun Google Auth, masuk ulang lalu ulangi."
+                                    }
                                 )
                             } else {
-                                snackbarHostState.showSnackbar("Akun dan seluruh data berhasil dihapus.")
+                                snackbarHostState.showSnackbar(
+                                    if (appLanguage == AppLanguage.EN) "Account and all data deleted."
+                                    else "Akun dan seluruh data berhasil dihapus."
+                                )
                             }
                         } else {
                             showDeleteAccountDialog = false

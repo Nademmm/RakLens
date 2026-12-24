@@ -63,6 +63,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AppLanguage
 import com.example.model.RetailCurrency
@@ -122,7 +123,7 @@ fun TopControlBar(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 // Interactive Top-Left Identity + Live Goal Switcher when goal bar is tucked away
-                Box {
+                Box(modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -149,7 +150,7 @@ fun TopControlBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.CenterFocusStrong,
-                                contentDescription = "Ikon RakLens",
+                                contentDescription = AppStrings.str(appLanguage, "RakLens icon", "Ikon RakLens"),
                                 tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -158,7 +159,8 @@ fun TopControlBar(
                             Text(
                                 text = "RakLens",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.onHeaderPrimary
+                                color = colors.onHeaderPrimary,
+                                maxLines = 1
                             )
                             if (!showGoalBar) {
                                 Row(
@@ -168,11 +170,17 @@ fun TopControlBar(
                                     Text(
                                         text = AppStrings.goalTitle(selectedGoal, appLanguage),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onHeaderAccent
+                                        color = colors.onHeaderAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Icon(
                                         imageVector = Icons.Filled.ExpandMore,
-                                        contentDescription = "Ubah prioritas belanja",
+                                        contentDescription = AppStrings.str(
+                                            appLanguage,
+                                            "Change shopping priority",
+                                            "Ubah prioritas belanja"
+                                        ),
                                         tint = colors.onHeaderAccent,
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -227,9 +235,9 @@ fun TopControlBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Instant 1-tap Bilingual Toggle (EN | ID) for global judges & Indonesian shoppers
+                    // Instant 1-tap Bilingual Segmented Toggle (EN | ID)
                     Surface(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -239,18 +247,35 @@ fun TopControlBar(
                         color = colors.headerRaised,
                         border = BorderStroke(1.dp, colors.headerBorder),
                         modifier = Modifier
-                            .height(36.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(38.dp)
                             .testTag("language_toggle_pill")
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 11.dp),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
-                                text = if (appLanguage == AppLanguage.EN) "EN" else "ID",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.onHeaderPrimary
-                            )
+                            listOf(AppLanguage.EN to "EN", AppLanguage.ID to "ID").forEach { (langOption, codeLabel) ->
+                                val isSelected = appLanguage == langOption
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RakLensRadii.Pill)
+                                        .background(if (isSelected) colors.ctaContainer else Color.Transparent)
+                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = codeLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) Color.White else colors.onHeaderPrimary.copy(alpha = 0.65f),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -261,24 +286,27 @@ fun TopControlBar(
                             color = colors.headerRaised,
                             border = BorderStroke(1.dp, colors.headerBorder),
                             modifier = Modifier
-                                .height(44.dp)
+                                .minimumInteractiveComponentSize()
+                                .height(40.dp)
                                 .testTag("rescan_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Scan rak baru",
+                                    contentDescription = AppStrings.str(appLanguage, "New shelf scan", "Scan rak baru"),
                                     tint = colors.onHeaderPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = if (appLanguage == AppLanguage.EN) "New Scan" else "Scan Ulang",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = colors.onHeaderPrimary
+                                    color = colors.onHeaderPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -294,7 +322,7 @@ fun TopControlBar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.QrCodeScanner,
-                                    contentDescription = "Scan barcode cepat",
+                                    contentDescription = AppStrings.str(appLanguage, "Quick barcode scan", "Scan barcode cepat"),
                                     tint = colors.onHeaderPrimary,
                                     modifier = Modifier.size(21.dp)
                                 )

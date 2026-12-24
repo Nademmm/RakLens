@@ -160,7 +160,10 @@ fun ComparisonSectionHeader(
                     Text(
                         text = AppStrings.compareTwoLabel(isCompareMode, selectedCompareCount, lang),
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isCompareMode) colors.emeraldText else colors.inkPrimary
+                        color = if (isCompareMode) colors.emeraldText else colors.inkPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -201,7 +204,9 @@ private fun ViewToggleButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) Color.White else colors.inkSecondary
+                color = if (selected) Color.White else colors.inkSecondary,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

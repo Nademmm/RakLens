@@ -235,7 +235,9 @@ fun CaptureHomeView(
                             Text(
                                 text = AppStrings.scanShelfBtn(lang),
                                 style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -269,7 +271,9 @@ fun CaptureHomeView(
                             Text(
                                 text = AppStrings.galleryBtn(lang),
                                 style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -355,6 +359,8 @@ fun CaptureHomeView(
                                     text = if (lang == AppLanguage.EN) "Open Scanner" else "Buka Scanner",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                                 )
                             }
