@@ -72,6 +72,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.ImageUtils
+import com.example.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -92,6 +95,7 @@ fun InAppShelfCameraDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val lang = LocalAppLanguage.current
     val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -291,7 +295,7 @@ fun InAppShelfCameraDialog(
                     modifier = Modifier.size(44.dp).testTag("close_in_app_camera_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Close, contentDescription = "Tutup kamera", tint = Color.White)
+                        Icon(Icons.Filled.Close, contentDescription = tr("Close camera", "Tutup kamera"), tint = Color.White)
                     }
                 }
 
@@ -301,9 +305,13 @@ fun InAppShelfCameraDialog(
                 ) {
                     Text(
                         text = if (zoomRatio > 1.05f) {
-                            String.format(Locale.US, "Zoom %.1fx • Ketuk untuk fokus", zoomRatio)
+                            String.format(
+                                Locale.US,
+                                tr("Zoom %.1fx • Tap to focus", "Zoom %.1fx • Ketuk untuk fokus"),
+                                zoomRatio
+                            )
                         } else {
-                            "Ketuk untuk fokus • Cubit untuk zoom"
+                            tr("Tap to focus • Pinch to zoom", "Ketuk untuk fokus • Cubit untuk zoom")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
@@ -324,7 +332,7 @@ fun InAppShelfCameraDialog(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (torchEnabled) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                            contentDescription = "Lampu flash",
+                            contentDescription = tr("Flashlight", "Lampu flash"),
                             tint = Color.White
                         )
                     }
@@ -354,7 +362,10 @@ fun InAppShelfCameraDialog(
                         ) {
                             Icon(Icons.Filled.LightMode, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "Cahaya agak gelap, nyalakan flash di kanan atas",
+                                text = tr(
+                                    "Low light, turn on flash at top right",
+                                    "Cahaya agak gelap, nyalakan flash di kanan atas"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White
                             )
@@ -412,7 +423,7 @@ fun InAppShelfCameraDialog(
                         },
                         modifier = Modifier.testTag("fallback_system_camera_button")
                     ) {
-                        Text("Kamera HP", color = Color(0xFFCBD5E1))
+                        Text(tr("System Camera", "Kamera HP"), color = Color(0xFFCBD5E1))
                     }
 
                     // Shutter Button with Haptic Feedback
@@ -441,7 +452,11 @@ fun InAppShelfCameraDialog(
                                     override fun onError(exception: ImageCaptureException) {
                                         isCapturing = false
                                         Log.e(CAM_TAG, "Capture failed", exception)
-                                        cameraError = "Gagal mengambil foto. Coba lagi atau pakai Kamera HP."
+                                        cameraError = if (lang == AppLanguage.EN) {
+                                            "Failed to capture photo. Try again or use System Camera."
+                                        } else {
+                                            "Gagal mengambil foto. Coba lagi atau pakai Kamera HP."
+                                        }
                                     }
                                 }
                             )
@@ -461,7 +476,7 @@ fun InAppShelfCameraDialog(
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.CameraAlt,
-                                    contentDescription = "Ambil foto rak",
+                                    contentDescription = tr("Capture shelf photo", "Ambil foto rak"),
                                     tint = Color(0xFF101820),
                                     modifier = Modifier.size(30.dp)
                                 )

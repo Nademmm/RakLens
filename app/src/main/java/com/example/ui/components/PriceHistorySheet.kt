@@ -42,7 +42,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.PriceHistoryRow
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
 import com.example.model.RawShelfProduct
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularSmallStyle
@@ -56,7 +58,11 @@ object PriceHistoryAnalyzer {
      * Compares a product's current verified price against previously recorded prices in local Room DB.
      * Returns null if current price is estimated or no prior record exists.
      */
-    fun computeTrendNote(product: RawShelfProduct, history: List<PriceHistoryRow>): String? {
+    fun computeTrendNote(
+        product: RawShelfProduct,
+        history: List<PriceHistoryRow>,
+        language: AppLanguage = AppLanguage.ID
+    ): String? {
         if (product.isPriceEstimated || history.isEmpty()) return null
         val key = LocalRakLensRepository.buildProductKey(
             product.brand,
@@ -70,9 +76,17 @@ object PriceHistoryAnalyzer {
         val diff = product.priceIdr - latest.priceIdr
         if (abs(diff) < 100.0) return null
         return if (diff < 0) {
-            "Lebih murah ${ShelfMathEngine.formatIdr(abs(diff))} vs ${latest.storeName}"
+            if (language == AppLanguage.EN) {
+                "${ShelfMathEngine.formatIdr(abs(diff))} cheaper vs ${latest.storeName}"
+            } else {
+                "Lebih murah ${ShelfMathEngine.formatIdr(abs(diff))} vs ${latest.storeName}"
+            }
         } else {
-            "Naik ${ShelfMathEngine.formatIdr(diff)} vs ${latest.storeName}"
+            if (language == AppLanguage.EN) {
+                "${ShelfMathEngine.formatIdr(diff)} pricier vs ${latest.storeName}"
+            } else {
+                "Naik ${ShelfMathEngine.formatIdr(diff)} vs ${latest.storeName}"
+            }
         }
     }
 }
@@ -109,12 +123,15 @@ fun PriceHistorySheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Pelacak Riwayat Harga Toko",
+                text = tr("Store Price History Tracker", "Pelacak Riwayat Harga Toko"),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.inkPrimary
             )
             Text(
-                text = "Hanya mencatat harga terverifikasi dari tag rak atau edit manual untuk perbandingan antar toko.",
+                text = tr(
+                    "Records only verified prices from shelf tags or manual edits for cross-store comparison.",
+                    "Hanya mencatat harga terverifikasi dari tag rak atau edit manual untuk perbandingan antar toko."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
@@ -137,12 +154,15 @@ fun PriceHistorySheet(
                             modifier = Modifier.size(28.dp)
                         )
                         Text(
-                            text = "Belum ada catatan harga terverifikasi",
+                            text = tr("No verified price records yet", "Belum ada catatan harga terverifikasi"),
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.inkPrimary
                         )
                         Text(
-                            text = "Simpan hasil scan sambil memilih nama toko (mis. Indomaret atau Alfamart) untuk mulai melacak perubahan harga.",
+                            text = tr(
+                                "Save a scan while selecting a store name (e.g., Indomaret or Alfamart) to start tracking price changes.",
+                                "Simpan hasil scan sambil memilih nama toko (mis. Indomaret atau Alfamart) untuk mulai melacak perubahan harga."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.inkSecondary
                         )
@@ -168,7 +188,10 @@ fun PriceHistorySheet(
                                 color = colors.inkPrimary
                             )
                             Text(
-                                text = "Termurah tercatat: ${ShelfMathEngine.formatIdr(lowest.priceIdr)} di ${lowest.storeName}",
+                                text = tr(
+                                    "Lowest recorded: ${ShelfMathEngine.formatIdr(lowest.priceIdr)} at ${lowest.storeName}",
+                                    "Termurah tercatat: ${ShelfMathEngine.formatIdr(lowest.priceIdr)} di ${lowest.storeName}"
+                                ),
                                 style = TabularSmallStyle,
                                 color = colors.emeraldText
                             )
@@ -206,7 +229,7 @@ fun PriceHistorySheet(
                                     IconButton(onClick = { onDeleteRow(row.id) }) {
                                         Icon(
                                             imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Hapus catatan harga",
+                                            contentDescription = tr("Delete price record", "Hapus catatan harga"),
                                             tint = colors.inkMuted
                                         )
                                     }
@@ -235,11 +258,14 @@ fun SaveWithStoreDialog(
         shape = RakLensRadii.Card,
         containerColor = colors.surfaceCard,
         modifier = Modifier.testTag("save_store_dialog"),
-        title = { Text("Simpan Riwayat & Catat Toko", color = colors.inkPrimary) },
+        title = { Text(tr("Save History & Record Store", "Simpan Riwayat & Catat Toko"), color = colors.inkPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Pilih nama toko agar RakLens bisa membandingkan harga produk ini di kunjungan berikutnya.",
+                    text = tr(
+                        "Choose a store name so RakLens can compare this product's price on your next visit.",
+                        "Pilih nama toko agar RakLens bisa membandingkan harga produk ini di kunjungan berikutnya."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.inkSecondary
                 )
@@ -272,7 +298,7 @@ fun SaveWithStoreDialog(
                 OutlinedTextField(
                     value = storeText,
                     onValueChange = { storeText = it.take(40) },
-                    label = { Text("Nama toko (opsional)") },
+                    label = { Text(tr("Store name (optional)", "Nama toko (opsional)")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
                     modifier = Modifier.fillMaxWidth()
@@ -283,10 +309,10 @@ fun SaveWithStoreDialog(
             TextButton(
                 onClick = { onConfirm(storeText.trim()) },
                 modifier = Modifier.testTag("confirm_save_store_button")
-            ) { Text("Simpan") }
+            ) { Text(tr("Save", "Simpan")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
+            TextButton(onClick = onDismiss) { Text(tr("Cancel", "Batal")) }
         }
     )
 }

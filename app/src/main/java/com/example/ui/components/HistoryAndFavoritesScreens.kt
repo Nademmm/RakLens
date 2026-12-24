@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
 import com.example.model.DietPreferences
 import com.example.model.FavoriteProductEntity
 import com.example.model.NetUnit
@@ -94,6 +95,8 @@ import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
 import com.example.model.ShelfAnalysisResult
 import com.example.ui.CloudUiState
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
@@ -144,6 +147,7 @@ fun HistoryTabScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val isEn = LocalAppLanguage.current == AppLanguage.EN
     var pendingDeleteEntry by remember { mutableStateOf<ScanHistoryEntity?>(null) }
     var selectedHistoryId by remember { mutableStateOf<String?>(null) }
 
@@ -159,8 +163,11 @@ fun HistoryTabScreen(
     if (!isSignedIn && loadedItems.isNullOrEmpty()) {
         CloudGuestBox(
             icon = Icons.Filled.History,
-            title = "Riwayat Scan",
-            description = "Setiap hasil scan rak otomatis tersimpan di HP ini, atau masuk Google untuk sinkronisasi cloud.",
+            title = tr("Scan History", "Riwayat Scan"),
+            description = tr(
+                "Every shelf scan is saved locally on this phone, or sign in with Google to sync to the cloud.",
+                "Setiap hasil scan rak otomatis tersimpan di HP ini, atau masuk Google untuk sinkronisasi cloud."
+            ),
             onSignInClick = onSignInClick,
             onGoToScan = onGoToScan,
             testTag = "history_guest_state",
@@ -175,7 +182,7 @@ fun HistoryTabScreen(
     ) {
         when (state) {
             is CloudUiState.Loading -> {
-                CloudLoadingBox(label = "Memuat riwayat scan dari cloud...")
+                CloudLoadingBox(label = tr("Loading scan history...", "Memuat riwayat scan dari cloud..."))
             }
             is CloudUiState.Error -> {
                 CloudErrorBox(message = state.message, onRetry = onRetry)
@@ -217,9 +224,12 @@ fun HistoryTabScreen(
                         if (items.isEmpty()) {
                             CloudEmptyBox(
                                 icon = Icons.Filled.History,
-                                title = "Belum Ada Riwayat",
-                                description = "Setiap hasil scan rak otomatis tercatat dan tampil di sini.",
-                                actionLabel = "Scan Rak",
+                                title = tr("No Scan History Yet", "Belum Ada Riwayat"),
+                                description = tr(
+                                    "Every completed shelf scan is automatically recorded here.",
+                                    "Setiap hasil scan rak otomatis tercatat dan tampil di sini."
+                                ),
+                                actionLabel = tr("Scan Shelf", "Scan Rak"),
                                 onAction = onGoToScan,
                                 testTag = "history_empty_state"
                             )
@@ -241,12 +251,16 @@ fun HistoryTabScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "Riwayat Scan Rak (${visibleHistory.size})",
+                                                    text = if (isEn) "Shelf Scan History (${visibleHistory.size})" else "Riwayat Scan Rak (${visibleHistory.size})",
                                                     style = MaterialTheme.typography.titleMedium,
                                                     color = colors.inkPrimary
                                                 )
                                                 Text(
-                                                    text = if (isSignedIn) "Ketuk kartu untuk ganti tujuan, detail gizi & edit" else "Tersimpan lokal • Ketuk kartu untuk cek ulang",
+                                                    text = if (isSignedIn) {
+                                                        tr("Tap a card to switch goals, inspect nutrition & edit", "Ketuk kartu untuk ganti tujuan, detail gizi & edit")
+                                                    } else {
+                                                        tr("Saved locally • Tap a card to re-check", "Tersimpan lokal • Ketuk kartu untuk cek ulang")
+                                                    },
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = colors.inkSecondary
                                                 )
@@ -271,7 +285,7 @@ fun HistoryTabScreen(
                                                         modifier = Modifier.size(16.dp)
                                                     )
                                                     Spacer(modifier = Modifier.size(4.dp))
-                                                    Text("Harga Toko", style = MaterialTheme.typography.labelMedium, color = colors.emeraldText)
+                                                    Text(tr("Price Log", "Harga Toko"), style = MaterialTheme.typography.labelMedium, color = colors.emeraldText)
                                                 }
                                             }
                                         }
@@ -283,7 +297,7 @@ fun HistoryTabScreen(
                                                 shape = RakLensRadii.Pill,
                                                 placeholder = {
                                                     Text(
-                                                        text = "Cari riwayat produk atau nama toko...",
+                                                        text = tr("Search product or store name...", "Cari riwayat produk atau nama toko..."),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = colors.inkSecondary
                                                     )
@@ -343,11 +357,15 @@ fun HistoryTabScreen(
 
     val entryToDelete = pendingDeleteEntry
     if (entryToDelete != null) {
-        val targetStorage = if (isSignedIn) "dari cloud" else "dari perangkat ini"
+        val targetStorage = if (isSignedIn) tr("from cloud", "dari cloud") else tr("from this device", "dari perangkat ini")
         ConfirmDeleteDialog(
-            title = "Hapus Riwayat Scan?",
-            message = "Riwayat \"${entryToDelete.winnerName}\" (${entryToDelete.itemCount} produk) akan dihapus permanen $targetStorage.",
-            confirmLabel = "Hapus",
+            title = tr("Delete Scan History?", "Hapus Riwayat Scan?"),
+            message = if (isEn) {
+                "\"${entryToDelete.winnerName}\" (${entryToDelete.itemCount} items) will be permanently removed $targetStorage."
+            } else {
+                "Riwayat \"${entryToDelete.winnerName}\" (${entryToDelete.itemCount} produk) akan dihapus permanen $targetStorage."
+            },
+            confirmLabel = tr("Delete", "Hapus"),
             onDismiss = { pendingDeleteEntry = null },
             onConfirm = {
                 if (selectedHistoryId == entryToDelete.id) {
@@ -538,6 +556,7 @@ fun FavoritesTabScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val isEn = LocalAppLanguage.current == AppLanguage.EN
     var pendingDeleteFav by remember { mutableStateOf<FavoriteProductEntity?>(null) }
     var detailFavorite by remember { mutableStateOf<FavoriteProductEntity?>(null) }
     var editingFavorite by remember { mutableStateOf<FavoriteProductEntity?>(null) }
@@ -551,8 +570,11 @@ fun FavoritesTabScreen(
     if (!isSignedIn && loadedFavs.isNullOrEmpty()) {
         CloudGuestBox(
             icon = Icons.Filled.BookmarkBorder,
-            title = "Daftar Belanja",
-            description = "Simpan produk favorit di HP ini, atau masuk Google untuk sinkronisasi cloud.",
+            title = tr("Shopping List", "Daftar Belanja"),
+            description = tr(
+                "Save favorite products locally on this phone, or sign in with Google to sync.",
+                "Simpan produk favorit di HP ini, atau masuk Google untuk sinkronisasi cloud."
+            ),
             onSignInClick = onSignInClick,
             onGoToScan = onGoToScan,
             testTag = "favorites_guest_state",
@@ -567,7 +589,7 @@ fun FavoritesTabScreen(
     ) {
         when (state) {
             is CloudUiState.Loading -> {
-                CloudLoadingBox(label = "Memuat daftar belanja favorit...")
+                CloudLoadingBox(label = tr("Loading favorites...", "Memuat daftar belanja favorit..."))
             }
             is CloudUiState.Error -> {
                 CloudErrorBox(message = state.message, onRetry = onRetry)
@@ -577,9 +599,12 @@ fun FavoritesTabScreen(
                 if (items.isEmpty()) {
                     CloudEmptyBox(
                         icon = Icons.Filled.BookmarkBorder,
-                        title = "Daftar Belanja Kosong",
-                        description = "Ketuk ikon simpan pada produk hasil scan untuk membuat checklist belanja.",
-                        actionLabel = "Scan Rak",
+                        title = tr("Shopping List is Empty", "Daftar Belanja Kosong"),
+                        description = tr(
+                            "Tap the bookmark icon on any scanned product to build your shopping checklist.",
+                            "Ketuk ikon simpan pada produk hasil scan untuk membuat checklist belanja."
+                        ),
+                        actionLabel = tr("Scan Shelf", "Scan Rak"),
                         onAction = onGoToScan,
                         testTag = "favorites_empty_state"
                     )
@@ -664,14 +689,17 @@ fun FavoritesTabScreen(
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                                 Text(
-                                                    text = "Checklist Belanja (${items.size})",
+                                                    text = if (isEn) "Shopping List (${items.size})" else "Checklist Belanja (${items.size})",
                                                     style = MaterialTheme.typography.titleMedium,
                                                     color = colors.onHeaderPrimary
                                                 )
                                             }
                                             Text(
-                                                text = "$purchasedCount sudah dibeli • ${remainingItems.size} belum dibeli" +
-                                                    if (!isSignedIn) " • Lokal" else "",
+                                                text = if (isEn) {
+                                                    "$purchasedCount bought • ${remainingItems.size} left" + if (!isSignedIn) " • Local" else ""
+                                                } else {
+                                                    "$purchasedCount sudah dibeli • ${remainingItems.size} belum dibeli" + if (!isSignedIn) " • Lokal" else ""
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.onHeaderSecondary
                                             )
@@ -679,7 +707,7 @@ fun FavoritesTabScreen(
 
                                         Column(horizontalAlignment = Alignment.End) {
                                             Text(
-                                                text = "Sisa Estimasi",
+                                                text = tr("Remaining Est.", "Sisa Estimasi"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = colors.onHeaderSecondary
                                             )
@@ -706,9 +734,9 @@ fun FavoritesTabScreen(
                                             ) {
                                                 Text(
                                                     text = if (budgetIdr > 0.0) {
-                                                        "Target Budget: ${ShelfMathEngine.formatIdr(budgetIdr)}"
+                                                        tr("Budget: ${ShelfMathEngine.formatIdr(budgetIdr)}", "Target Budget: ${ShelfMathEngine.formatIdr(budgetIdr)}")
                                                     } else {
-                                                        "Target Budget belum diatur"
+                                                        tr("No budget target set", "Target Budget belum diatur")
                                                     },
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = colors.inkPrimary
@@ -718,7 +746,10 @@ fun FavoritesTabScreen(
                                                     shape = RakLensRadii.Pill,
                                                     modifier = Modifier.testTag("set_budget_button")
                                                 ) {
-                                                    Text(if (budgetIdr > 0.0) "Ubah" else "Atur Budget", color = colors.emeraldText)
+                                                    Text(
+                                                        if (budgetIdr > 0.0) tr("Edit", "Ubah") else tr("Set Budget", "Atur Budget"),
+                                                        color = colors.emeraldText
+                                                    )
                                                 }
                                             }
                                             if (budgetIdr > 0.0) {
@@ -779,7 +810,7 @@ fun FavoritesTabScreen(
                                                     )
                                                     Spacer(modifier = Modifier.size(6.dp))
                                                     Text(
-                                                        text = "Bagikan Daftar",
+                                                        text = tr("Share List", "Bagikan Daftar"),
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = colors.emeraldText
                                                     )
@@ -801,7 +832,7 @@ fun FavoritesTabScreen(
                                                     )
                                                     Spacer(modifier = Modifier.size(6.dp))
                                                     Text(
-                                                        text = "Hapus $purchasedCount Dibeli",
+                                                        text = if (isEn) "Clear $purchasedCount Bought" else "Hapus $purchasedCount Dibeli",
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = colors.redText
                                                     )
@@ -869,25 +900,25 @@ fun FavoritesTabScreen(
                                     selected = categoryFilter == "ALL",
                                     onClick = { categoryFilter = "ALL" },
                                     shape = RakLensRadii.Pill,
-                                    label = { Text("Semua (${items.size})") }
+                                    label = { Text(if (isEn) "All (${items.size})" else "Semua (${items.size})") }
                                 )
                                 FilterChip(
                                     selected = categoryFilter == "REMAINING",
                                     onClick = { categoryFilter = "REMAINING" },
                                     shape = RakLensRadii.Pill,
-                                    label = { Text("Belum Dibeli (${remainingItems.size})") }
+                                    label = { Text(if (isEn) "To Buy (${remainingItems.size})" else "Belum Dibeli (${remainingItems.size})") }
                                 )
                                 FilterChip(
                                     selected = categoryFilter == "FOOD",
                                     onClick = { categoryFilter = "FOOD" },
                                     shape = RakLensRadii.Pill,
-                                    label = { Text("Makanan & Minuman (${items.count { !it.isNonFood() }})") }
+                                    label = { Text(if (isEn) "Food & Drinks (${items.count { !it.isNonFood() }})" else "Makanan & Minuman (${items.count { !it.isNonFood() }})") }
                                 )
                                 FilterChip(
                                     selected = categoryFilter == "NON_FOOD",
                                     onClick = { categoryFilter = "NON_FOOD" },
                                     shape = RakLensRadii.Pill,
-                                    label = { Text("Non-Makanan (${items.count { it.isNonFood() }})") }
+                                    label = { Text(if (isEn) "Non-Food (${items.count { it.isNonFood() }})" else "Non-Makanan (${items.count { it.isNonFood() }})") }
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
@@ -904,12 +935,19 @@ fun FavoritesTabScreen(
                             ) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Urutkan:",
+                                    text = tr("Sort:", "Urutkan:"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.inkMuted
                                 )
                                 FavoriteSortMode.entries.forEach { mode ->
                                     val active = mode == sortMode
+                                    val modeLabel = when (mode) {
+                                        FavoriteSortMode.DEFAULT -> tr("Newest", "Terbaru")
+                                        FavoriteSortMode.PALING_HEMAT -> tr("Best Value", "Paling Hemat")
+                                        FavoriteSortMode.RENDAH_GULA -> tr("Low Sugar", "Rendah Gula")
+                                        FavoriteSortMode.TINGGI_PROTEIN -> tr("High Protein", "Tinggi Protein")
+                                        FavoriteSortMode.TERMURAH -> tr("Lowest Price", "Harga Termurah")
+                                    }
                                     Surface(
                                         onClick = {
                                             if (sortMode != mode) {
@@ -932,7 +970,7 @@ fun FavoritesTabScreen(
                                             modifier = Modifier.padding(horizontal = 12.dp)
                                         ) {
                                             Text(
-                                                text = mode.label,
+                                                text = modeLabel,
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                                 ),

@@ -34,6 +34,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenDetector
 import com.example.model.DietPreferences
 import com.example.model.RankedProduct
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularSmallStyle
@@ -75,12 +76,15 @@ fun CompareProductsSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Bandingkan 2 Produk",
+                text = tr("Compare 2 Products", "Bandingkan 2 Produk"),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.inkPrimary
             )
             Text(
-                text = "Nilai hijau menandai pemenang pada setiap metrik perbandingan.",
+                text = tr(
+                    "Green values mark the winner on each comparison metric.",
+                    "Nilai hijau menandai pemenang pada setiap metrik perbandingan."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
@@ -112,7 +116,7 @@ fun CompareProductsSheet(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     CompareMetricRow(
-                        label = "Harga / Satuan",
+                        label = tr("Unit Price", "Harga / Satuan"),
                         leftValue = "${ShelfMathEngine.formatIdr(left.pricePer100Unit)} ${ShelfMathEngine.unitPriceShortSuffix(leftP.netContentUnit)}",
                         rightValue = "${ShelfMathEngine.formatIdr(right.pricePer100Unit)} ${ShelfMathEngine.unitPriceShortSuffix(rightP.netContentUnit)}",
                         winnerSide = when {
@@ -124,7 +128,7 @@ fun CompareProductsSheet(
                     )
                     HorizontalDivider(color = colors.borderHairline)
                     CompareMetricRow(
-                        label = "Skor GGL",
+                        label = tr("Nutri-Score Grade", "Skor GGL"),
                         leftValue = leftGrade.grade.shortTitle,
                         rightValue = rightGrade.grade.shortTitle,
                         winnerSide = when {
@@ -137,7 +141,7 @@ fun CompareProductsSheet(
                     if (bothFood) {
                         HorizontalDivider(color = colors.borderHairline)
                         CompareMetricRow(
-                            label = "Gula / Kemasan",
+                            label = tr("Sugar / Pack", "Gula / Kemasan"),
                             leftValue = "${ShelfMathEngine.formatDecimal(leftP.sugarGPerPack)} g",
                             rightValue = "${ShelfMathEngine.formatDecimal(rightP.sugarGPerPack)} g",
                             winnerSide = when {
@@ -148,7 +152,7 @@ fun CompareProductsSheet(
                         )
                         HorizontalDivider(color = colors.borderHairline)
                         CompareMetricRow(
-                            label = "Protein / Kemasan",
+                            label = tr("Protein / Pack", "Protein / Kemasan"),
                             leftValue = "${ShelfMathEngine.formatDecimal(leftP.proteinGPerPack)} g",
                             rightValue = "${ShelfMathEngine.formatDecimal(rightP.proteinGPerPack)} g",
                             winnerSide = when {
@@ -159,9 +163,9 @@ fun CompareProductsSheet(
                         )
                         HorizontalDivider(color = colors.borderHairline)
                         CompareMetricRow(
-                            label = "Energi / Kemasan",
-                            leftValue = "${leftP.caloriesKcalPerPack.toInt()} kkal",
-                            rightValue = "${rightP.caloriesKcalPerPack.toInt()} kkal",
+                            label = tr("Energy / Pack", "Energi / Kemasan"),
+                            leftValue = "${leftP.caloriesKcalPerPack.toInt()} ${tr("kcal", "kkal")}",
+                            rightValue = "${rightP.caloriesKcalPerPack.toInt()} ${tr("kcal", "kkal")}",
                             winnerSide = 0
                         )
                         val leftSod = leftP.nutritionDetails.sodiumMgPerPack
@@ -169,7 +173,7 @@ fun CompareProductsSheet(
                         if (leftSod != null || rightSod != null) {
                             HorizontalDivider(color = colors.borderHairline)
                             CompareMetricRow(
-                                label = "Natrium",
+                                label = tr("Sodium", "Natrium"),
                                 leftValue = leftSod?.let { "${it.toInt()} mg" } ?: "-",
                                 rightValue = rightSod?.let { "${it.toInt()} mg" } ?: "-",
                                 winnerSide = when {
@@ -182,7 +186,7 @@ fun CompareProductsSheet(
                     }
                     HorizontalDivider(color = colors.borderHairline)
                     CompareMetricRow(
-                        label = "Sumber Gizi",
+                        label = tr("Nutrition Source", "Sumber Gizi"),
                         leftValue = leftP.nutritionSource.displayLabel,
                         rightValue = rightP.nutritionSource.displayLabel,
                         winnerSide = 0
@@ -190,9 +194,9 @@ fun CompareProductsSheet(
                     if (dietPreferences.avoidedAllergens.isNotEmpty()) {
                         HorizontalDivider(color = colors.borderHairline)
                         CompareMetricRow(
-                            label = "Alergen Dihindari",
-                            leftValue = if (leftAllergens.isEmpty()) "Aman" else leftAllergens.joinToString { it.allergen.label },
-                            rightValue = if (rightAllergens.isEmpty()) "Aman" else rightAllergens.joinToString { it.allergen.label },
+                            label = tr("Avoided Allergens", "Alergen Dihindari"),
+                            leftValue = if (leftAllergens.isEmpty()) tr("Safe", "Aman") else leftAllergens.joinToString { it.allergen.label },
+                            rightValue = if (rightAllergens.isEmpty()) tr("Safe", "Aman") else rightAllergens.joinToString { it.allergen.label },
                             winnerSide = when {
                                 leftAllergens.isEmpty() && rightAllergens.isNotEmpty() -> -1
                                 rightAllergens.isEmpty() && leftAllergens.isNotEmpty() -> 1
@@ -217,7 +221,7 @@ fun CompareProductsSheet(
                     .height(48.dp)
                     .testTag("close_compare_sheet_button")
             ) {
-                Text("Tutup Perbandingan")
+                Text(tr("Close Comparison", "Tutup Perbandingan"))
             }
         }
     }

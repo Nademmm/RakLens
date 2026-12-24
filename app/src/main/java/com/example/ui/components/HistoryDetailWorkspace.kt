@@ -78,7 +78,11 @@ import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
 import com.example.model.ShelfAnalysisResult
+import com.example.model.AppLanguage
 import com.example.model.ShoppingGoal
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -190,16 +194,32 @@ fun hydrateFavoriteToDetail(
     return analysis.rankedProducts.first() to analysis
 }
 
-fun buildFavoritesShareText(items: List<FavoriteProductEntity>, budgetIdr: Double = 0.0): String {
-    if (items.isEmpty()) return "Daftar belanja RakLens masih kosong."
+fun buildFavoritesShareText(
+    items: List<FavoriteProductEntity>,
+    budgetIdr: Double = 0.0,
+    language: AppLanguage = AppLanguage.ID
+): String {
+    if (items.isEmpty()) {
+        return if (language == AppLanguage.EN) {
+            "RakLens shopping list is still empty."
+        } else {
+            "Daftar belanja RakLens masih kosong."
+        }
+    }
     val remaining = items.filter { !it.purchased }
     val purchased = items.filter { it.purchased }
     val remainingTotal = remaining.sumOf { it.priceIdr * it.quantity.coerceAtLeast(1) }
     return buildString {
-        appendLine("Daftar Belanja RakLens (${items.size} produk)")
+        appendLine(
+            if (language == AppLanguage.EN) {
+                "RakLens Shopping List (${items.size} items)"
+            } else {
+                "Daftar Belanja RakLens (${items.size} produk)"
+            }
+        )
         if (remaining.isNotEmpty()) {
             appendLine()
-            appendLine("Belum dibeli:")
+            appendLine(if (language == AppLanguage.EN) "To buy:" else "Belum dibeli:")
             remaining.forEach { item ->
                 val qty = item.quantity.coerceAtLeast(1)
                 val lineTotal = ShelfMathEngine.formatIdr(item.priceIdr * qty)
@@ -211,7 +231,7 @@ fun buildFavoritesShareText(items: List<FavoriteProductEntity>, budgetIdr: Doubl
         }
         if (purchased.isNotEmpty()) {
             appendLine()
-            appendLine("Sudah dibeli:")
+            appendLine(if (language == AppLanguage.EN) "Purchased:" else "Sudah dibeli:")
             purchased.forEach { item ->
                 val qty = item.quantity.coerceAtLeast(1)
                 val qtyText = if (qty > 1) "${qty}x " else ""
@@ -219,11 +239,23 @@ fun buildFavoritesShareText(items: List<FavoriteProductEntity>, budgetIdr: Doubl
             }
         }
         appendLine()
-        appendLine("Estimasi sisa belanja: ${ShelfMathEngine.formatIdr(remainingTotal)}")
+        appendLine(
+            if (language == AppLanguage.EN) {
+                "Estimated remaining total: ${ShelfMathEngine.formatIdr(remainingTotal)}"
+            } else {
+                "Estimasi sisa belanja: ${ShelfMathEngine.formatIdr(remainingTotal)}"
+            }
+        )
         if (budgetIdr > 0.0) {
-            appendLine("Target budget: ${ShelfMathEngine.formatIdr(budgetIdr)}")
+            appendLine(
+                if (language == AppLanguage.EN) {
+                    "Target budget: ${ShelfMathEngine.formatIdr(budgetIdr)}"
+                } else {
+                    "Target budget: ${ShelfMathEngine.formatIdr(budgetIdr)}"
+                }
+            )
         }
-        append("Dibuat dengan RakLens")
+        append(if (language == AppLanguage.EN) "Created with RakLens" else "Dibuat dengan RakLens")
     }
 }
 
@@ -243,6 +275,7 @@ fun HistoryDetailView(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val haptics = LocalHapticFeedback.current
 
     var rawProducts by remember(entry.id) { mutableStateOf(hydrateHistoryEntryToProducts(entry)) }
@@ -341,7 +374,7 @@ fun HistoryDetailView(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Kembali ke daftar riwayat",
+                                    contentDescription = tr("Back to history list", "Kembali ke daftar riwayat"),
                                     tint = colors.inkPrimary,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -350,14 +383,14 @@ fun HistoryDetailView(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = entry.storeName.ifBlank { "Detail Riwayat Scan" },
+                                text = entry.storeName.ifBlank { tr("Scan History Details", "Detail Riwayat Scan") },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = colors.inkPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$timestampLabel • ${rawProducts.size} produk",
+                                text = "$timestampLabel • ${rawProducts.size} ${tr("items", "produk")}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.inkSecondary,
                                 maxLines = 1,
@@ -384,7 +417,7 @@ fun HistoryDetailView(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Filled.Share,
-                                        contentDescription = "Bagikan hasil riwayat",
+                                        contentDescription = tr("Share history result", "Bagikan hasil riwayat"),
                                         tint = colors.inkPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -404,7 +437,7 @@ fun HistoryDetailView(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Hapus riwayat ini",
+                                    contentDescription = tr("Delete this history", "Hapus riwayat ini"),
                                     tint = colors.inkSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -456,7 +489,7 @@ fun HistoryDetailView(
                                 modifier = Modifier.padding(horizontal = 14.dp)
                             ) {
                                 Text(
-                                    text = goal.title,
+                                    text = AppStrings.goalTitle(goal, lang),
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     ),
@@ -543,7 +576,10 @@ fun HistoryDetailView(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Tidak ada produk yang cocok dengan filter ini.",
+                                text = tr(
+                                    "No products match this filter.",
+                                    "Tidak ada produk yang cocok dengan filter ini."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.inkSecondary,
                                 modifier = Modifier.weight(1f)
@@ -735,6 +771,7 @@ fun EditFavoriteSheet(
     onDelete: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val haptics = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -788,7 +825,7 @@ fun EditFavoriteSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Edit Produk Favorit",
+                text = tr("Edit Favorite Product", "Edit Produk Favorit"),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.inkPrimary
             )
@@ -796,7 +833,7 @@ fun EditFavoriteSheet(
             OutlinedTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it.take(140) },
-                label = { Text("Nama produk") },
+                label = { Text(tr("Product name", "Nama produk")) },
                 singleLine = true,
                 shape = RakLensRadii.Input,
                 colors = fieldColors,
@@ -812,7 +849,7 @@ fun EditFavoriteSheet(
                 OutlinedTextField(
                     value = priceInput,
                     onValueChange = { priceInput = it.filter(Char::isDigit).take(9) },
-                    label = { Text("Harga (Rp)") },
+                    label = { Text(tr("Price (Rp)", "Harga (Rp)")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
                     colors = fieldColors,
@@ -824,7 +861,7 @@ fun EditFavoriteSheet(
                 OutlinedTextField(
                     value = netInput,
                     onValueChange = { netInput = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(8) },
-                    label = { Text("Takaran (${selectedUnit.symbol})") },
+                    label = { Text(tr("Amount (${selectedUnit.symbol})", "Takaran (${selectedUnit.symbol})")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
                     colors = fieldColors,
@@ -907,7 +944,7 @@ fun EditFavoriteSheet(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Jumlah Beli",
+                            text = tr("Quantity", "Jumlah Beli"),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.inkPrimary
                         )
@@ -937,7 +974,7 @@ fun EditFavoriteSheet(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Remove, contentDescription = "Kurangi", tint = colors.inkPrimary, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Remove, contentDescription = tr("Decrease", "Kurangi"), tint = colors.inkPrimary, modifier = Modifier.size(16.dp))
                             }
                         }
                         Text(
@@ -955,7 +992,7 @@ fun EditFavoriteSheet(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Add, contentDescription = "Tambah", tint = Color.White, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Add, contentDescription = tr("Increase", "Tambah"), tint = Color.White, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -965,8 +1002,8 @@ fun EditFavoriteSheet(
             OutlinedTextField(
                 value = noteInput,
                 onValueChange = { noteInput = it.take(200) },
-                label = { Text("Catatan / nama toko (opsional)") },
-                placeholder = { Text("Contoh: Beli di Indomaret, varian plain") },
+                label = { Text(tr("Notes / store name (optional)", "Catatan / nama toko (opsional)")) },
+                placeholder = { Text(tr("e.g., Bought at Indomaret, plain variant", "Contoh: Beli di Indomaret, varian plain")) },
                 maxLines = 2,
                 shape = RakLensRadii.Input,
                 colors = fieldColors,
@@ -987,7 +1024,7 @@ fun EditFavoriteSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Hapus favorit",
+                        contentDescription = tr("Delete favorite", "Hapus favorit"),
                         tint = colors.redText,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1018,7 +1055,7 @@ fun EditFavoriteSheet(
                         .height(48.dp)
                         .testTag("save_favorite_edit_button")
                 ) {
-                    Text("Simpan Perubahan", style = MaterialTheme.typography.labelLarge)
+                    Text(tr("Save Changes", "Simpan Perubahan"), style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -1031,10 +1068,17 @@ fun EditFavoriteSheet(
             onDismissRequest = { showDeleteConfirm = false },
             shape = RakLensRadii.Card,
             containerColor = colors.surfaceCard,
-            title = { Text("Hapus dari Favorit?") },
-            text = { Text("\"${item.productName}\" akan dihapus dari daftar belanja favorit.") },
+            title = { Text(tr("Remove from Favorites?", "Hapus dari Favorit?")) },
+            text = {
+                Text(
+                    tr(
+                        "\"${item.productName}\" will be removed from your favorite shopping list.",
+                        "\"${item.productName}\" akan dihapus dari daftar belanja favorit."
+                    )
+                )
+            },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Batal") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(tr("Cancel", "Batal")) }
             },
             confirmButton = {
                 TextButton(
@@ -1043,7 +1087,7 @@ fun EditFavoriteSheet(
                         onDelete()
                     }
                 ) {
-                    Text("Hapus", color = colors.redText, fontWeight = FontWeight.Bold)
+                    Text(tr("Delete", "Hapus"), color = colors.redText, fontWeight = FontWeight.Bold)
                 }
             }
         )

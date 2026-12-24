@@ -25,6 +25,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.NetUnit
 import com.example.ui.BarcodeDraft
+import com.example.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
@@ -56,14 +59,17 @@ fun BarcodeInputDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Data gizi dari ${draft.sourceLabel}. Isi harga di rak dan isi bersih supaya harga per satuan bisa dihitung.",
+                    text = tr(
+                        "Nutrition from ${draft.sourceLabel}. Enter shelf price and net content so unit price can be calculated.",
+                        "Data gizi dari ${draft.sourceLabel}. Isi harga di rak dan isi bersih supaya harga per satuan bisa dihitung."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.inkSecondary
                 )
                 OutlinedTextField(
                     value = priceText,
                     onValueChange = { priceText = it.filter(Char::isDigit).take(9) },
-                    label = { Text("Harga di rak (Rp)") },
+                    label = { Text(tr("Shelf price (Rp)", "Harga di rak (Rp)")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -72,7 +78,7 @@ fun BarcodeInputDialog(
                 OutlinedTextField(
                     value = netText,
                     onValueChange = { netText = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(8) },
-                    label = { Text("Isi bersih") },
+                    label = { Text(tr("Net content", "Isi bersih")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
                     suffix = if (draft.allowedUnits.size == 1) {
@@ -96,7 +102,10 @@ fun BarcodeInputDialog(
                 }
                 if (showError) {
                     Text(
-                        text = "Isi harga dan isi bersih dengan angka lebih dari 0.",
+                        text = tr(
+                            "Enter price and net content greater than 0.",
+                            "Isi harga dan isi bersih dengan angka lebih dari 0."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.redText
                     )
@@ -115,10 +124,10 @@ fun BarcodeInputDialog(
                     }
                 },
                 modifier = Modifier.testTag("barcode_confirm_button")
-            ) { Text("Lihat Detail") }
+            ) { Text(tr("View Details", "Lihat Detail")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
+            TextButton(onClick = onDismiss) { Text(tr("Cancel", "Batal")) }
         }
     )
 }
@@ -131,7 +140,7 @@ fun BarcodeLookingDialog(code: String, onDismiss: () -> Unit) {
         shape = RakLensRadii.Card,
         containerColor = colors.surfaceCard,
         modifier = Modifier.testTag("barcode_looking_dialog"),
-        title = { Text("Mencari produk...", color = colors.inkPrimary) },
+        title = { Text(tr("Looking up product...", "Mencari produk..."), color = colors.inkPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(color = colors.brandGreen)
@@ -139,7 +148,7 @@ fun BarcodeLookingDialog(code: String, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = colors.inkSecondary) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancel", "Batal"), color = colors.inkSecondary) } }
     )
 }
 
@@ -153,6 +162,6 @@ fun BarcodeMessageDialog(title: String, body: String, onDismiss: () -> Unit) {
         modifier = Modifier.testTag("barcode_message_dialog"),
         title = { Text(title, color = colors.inkPrimary) },
         text = { Text(body, style = MaterialTheme.typography.bodyMedium, color = colors.inkSecondary) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Mengerti", color = colors.emeraldText) } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Got It", "Mengerti"), color = colors.emeraldText) } }
     )
 }

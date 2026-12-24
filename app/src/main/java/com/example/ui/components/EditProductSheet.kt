@@ -53,6 +53,7 @@ import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
 import com.example.model.RetailCurrency
 import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -137,13 +138,16 @@ fun EditProductSheet(
                 .padding(bottom = 20.dp)
         ) {
             Text(
-                text = "Edit Data Produk",
+                text = tr("Edit Product Data", "Edit Data Produk"),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.inkPrimary
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Koreksi nama, harga, takaran bersih, atau kategori jika perlu.",
+                text = tr(
+                    "Adjust product name, price, net size, or category if needed.",
+                    "Koreksi nama, harga, takaran bersih, atau kategori jika perlu."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
@@ -153,10 +157,10 @@ fun EditProductSheet(
             OutlinedTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it.take(120) },
-                label = { Text("Nama Produk") },
+                label = { Text(tr("Product Name", "Nama Produk")) },
                 isError = validName == null,
                 supportingText = if (validName == null) {
-                    { Text("Nama produk tidak boleh kosong", color = colors.redText) }
+                    { Text(tr("Product name cannot be empty", "Nama produk tidak boleh kosong"), color = colors.redText) }
                 } else null,
                 singleLine = true,
                 shape = RakLensRadii.Input,
@@ -206,10 +210,10 @@ fun EditProductSheet(
                     onValueChange = { input ->
                         netInput = input.filter { it.isDigit() || it == '.' || it == ',' }.take(9)
                     },
-                    label = { Text("Isi Bersih") },
+                    label = { Text(tr("Net Size", "Isi Bersih")) },
                     isError = validNet == null,
                     supportingText = if (validNet == null) {
-                        { Text("Isi bersih harus > 0", color = colors.redText) }
+                        { Text(tr("Net size must be > 0", "Isi bersih harus > 0"), color = colors.redText) }
                     } else null,
                     singleLine = true,
                     shape = RakLensRadii.Input,
@@ -262,7 +266,7 @@ fun EditProductSheet(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Kategori Produk",
+                text = tr("Product Category", "Kategori Produk"),
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.inkSecondary
             )
@@ -289,7 +293,10 @@ fun EditProductSheet(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = cat.displayLabel,
+                                text = when (cat) {
+                                    ProductCategory.FOOD_BEVERAGE -> tr("Food & Beverage", "Makanan & Minuman")
+                                    ProductCategory.NON_FOOD -> tr("Non-Food", "Non-Makanan")
+                                },
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
@@ -316,12 +323,16 @@ fun EditProductSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Estimasi harga ${ShelfMathEngine.unitPriceDenominatorLabel(selectedUnit)}:",
+                            text = if (isEn) {
+                                "Estimated ${ShelfMathEngine.unitPriceDenominatorLabel(selectedUnit, lang)}:"
+                            } else {
+                                "Estimasi harga ${ShelfMathEngine.unitPriceDenominatorLabel(selectedUnit, lang)}:"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.emeraldText
                         )
                         Text(
-                            text = ShelfMathEngine.formatIdr(previewNormalizedPrice),
+                            text = ShelfMathEngine.formatMoney(previewNormalizedPrice, currency),
                             style = TabularMetricStyle,
                             color = colors.emeraldText
                         )
@@ -342,7 +353,7 @@ fun EditProductSheet(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("Batal", color = colors.inkSecondary)
+                    Text(tr("Cancel", "Batal"), color = colors.inkSecondary)
                 }
 
                 Button(
@@ -366,7 +377,7 @@ fun EditProductSheet(
                         .height(48.dp)
                         .testTag("save_edit_button")
                 ) {
-                    Text("Simpan & Hitung Ulang")
+                    Text(tr("Save & Recalculate", "Simpan & Hitung Ulang"))
                 }
             }
 
@@ -389,7 +400,7 @@ fun EditProductSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Hapus Produk dari Hasil Scan",
+                        text = tr("Remove from Scan Results", "Hapus Produk dari Hasil Scan"),
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.redText
                     )
@@ -405,16 +416,20 @@ fun EditProductSheet(
             containerColor = colors.surfaceCard,
             titleContentColor = colors.inkPrimary,
             textContentColor = colors.inkSecondary,
-            title = { Text("Hapus Produk dari Hasil Scan?", style = MaterialTheme.typography.titleLarge) },
+            title = { Text(tr("Remove Product?", "Hapus Produk dari Hasil Scan?"), style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    text = "\"${product.name}\" akan dihapus dari perbandingan rak saat ini dan peringkat akan dihitung ulang.",
+                    text = if (isEn) {
+                        "\"${product.name}\" will be removed from this shelf comparison and rankings will recalculate."
+                    } else {
+                        "\"${product.name}\" akan dihapus dari perbandingan rak saat ini dan peringkat akan dihitung ulang."
+                    },
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Batal", color = colors.inkSecondary)
+                    Text(tr("Cancel", "Batal"), color = colors.inkSecondary)
                 }
             },
             confirmButton = {
@@ -425,7 +440,7 @@ fun EditProductSheet(
                     },
                     modifier = Modifier.testTag("confirm_delete_product_button")
                 ) {
-                    Text("Hapus", color = colors.redText, fontWeight = FontWeight.Bold)
+                    Text(tr("Remove", "Hapus"), color = colors.redText, fontWeight = FontWeight.Bold)
                 }
             }
         )

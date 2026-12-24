@@ -33,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
@@ -47,25 +50,47 @@ fun OnboardingDialog(
     onFinish: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
+    val isEn = lang == AppLanguage.EN
     var pageIndex by remember { mutableIntStateOf(0) }
-    val pages = remember {
-        listOf(
-            OnboardingPage(
-                icon = Icons.Filled.CameraAlt,
-                title = "1. Foto 1 Rak Sekaligus",
-                body = "Sejajarkan kamera dengan rak dan label harga. RakLens otomatis menghitung harga per 100ml/100g/pcs, mendeteksi promo jebakan, dan menampilkan skor GGL A sampai D."
-            ),
-            OnboardingPage(
-                icon = Icons.Filled.QrCodeScanner,
-                title = "2. Scan Barcode Instan (0 Kuota AI)",
-                body = "Ingin cek cepat 1 kemasan tanpa memakai kuota AI? Ketuk Scan Barcode untuk langsung mengambil data gizi terverifikasi dari katalog BPOM dan Open Food Facts."
-            ),
-            OnboardingPage(
-                icon = Icons.Filled.CropFree,
-                title = "3. Tandai Terlewat & Diary Gula",
-                body = "Jika ada produk terlewat di sudut rak, seret kotak untuk memindai ulang area tersebut atau tambah manual. Semua riwayat, daftar belanja, dan diary gula tersimpan lokal meski tanpa login."
+    val pages = remember(isEn) {
+        if (isEn) {
+            listOf(
+                OnboardingPage(
+                    icon = Icons.Filled.CameraAlt,
+                    title = "1. Scan an Entire Shelf at Once",
+                    body = "Frame the shelf and price tags. RakLens automatically normalizes unit prices (/100ml, /100g, /fl oz, /pcs, /100 sheets), catches fake promos, and shows verified nutrition."
+                ),
+                OnboardingPage(
+                    icon = Icons.Filled.QrCodeScanner,
+                    title = "2. Instant Barcode Scan (0 AI Quota)",
+                    body = "Want to check a single pack offline without using cloud AI quota? Tap Scan Barcode to pull verified nutrition from bundled & Open Facts catalogs."
+                ),
+                OnboardingPage(
+                    icon = Icons.Filled.CropFree,
+                    title = "3. Mark Missed Items & Sugar Diary",
+                    body = "If any corner item was missed, drag a box to rescan that region or add manually. History, shopping lists, and your daily sugar diary are saved locally even without signing in."
+                )
             )
-        )
+        } else {
+            listOf(
+                OnboardingPage(
+                    icon = Icons.Filled.CameraAlt,
+                    title = "1. Foto 1 Rak Sekaligus",
+                    body = "Sejajarkan kamera dengan rak dan label harga. RakLens otomatis menghitung harga per 100ml/100g/pcs, mendeteksi promo jebakan, dan menampilkan skor GGL A sampai D."
+                ),
+                OnboardingPage(
+                    icon = Icons.Filled.QrCodeScanner,
+                    title = "2. Scan Barcode Instan (0 Kuota AI)",
+                    body = "Ingin cek cepat 1 kemasan tanpa memakai kuota AI? Ketuk Scan Barcode untuk langsung mengambil data gizi terverifikasi dari katalog BPOM dan Open Food Facts."
+                ),
+                OnboardingPage(
+                    icon = Icons.Filled.CropFree,
+                    title = "3. Tandai Terlewat & Diary Gula",
+                    body = "Jika ada produk terlewat di sudut rak, seret kotak untuk memindai ulang area tersebut atau tambah manual. Semua riwayat, daftar belanja, dan diary gula tersimpan lokal meski tanpa login."
+                )
+            )
+        }
     }
     val page = pages[pageIndex]
 
@@ -107,7 +132,7 @@ fun OnboardingDialog(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Langkah ${pageIndex + 1} dari ${pages.size}",
+                    text = if (isEn) "Step ${pageIndex + 1} of ${pages.size}" else "Langkah ${pageIndex + 1} dari ${pages.size}",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.inkMuted
                 )
@@ -129,7 +154,7 @@ fun OnboardingDialog(
                 ),
                 modifier = Modifier.testTag("onboarding_next_button")
             ) {
-                Text(if (pageIndex < pages.lastIndex) "Lanjut" else "Mulai Pakai")
+                Text(if (pageIndex < pages.lastIndex) tr("Next", "Lanjut") else tr("Get Started", "Mulai Pakai"))
             }
         },
         dismissButton = {
@@ -137,7 +162,7 @@ fun OnboardingDialog(
                 onClick = onFinish,
                 modifier = Modifier.testTag("onboarding_skip_button")
             ) {
-                Text("Lewati", color = colors.inkSecondary)
+                Text(tr("Skip", "Lewati"), color = colors.inkSecondary)
             }
         }
     )

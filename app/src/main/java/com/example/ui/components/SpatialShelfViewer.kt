@@ -80,9 +80,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
 import com.example.model.BoundingBox
 import com.example.model.RankedProduct
 import com.example.model.ShoppingGoal
+import com.example.ui.i18n.AppStrings
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -115,6 +119,7 @@ fun SpatialShelfViewer(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val haptics = LocalHapticFeedback.current
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val aspectRatio = remember(bitmap) {
@@ -151,7 +156,7 @@ fun SpatialShelfViewer(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Foto Rak • ${rankedProducts.size} produk",
+                        text = if (lang == AppLanguage.EN) "Shelf Photo • ${rankedProducts.size} items" else "Foto Rak • ${rankedProducts.size} produk",
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.inkPrimary,
                         maxLines = 1,
@@ -202,7 +207,7 @@ fun SpatialShelfViewer(
                         .testTag("region_select_instruction_banner")
                 ) {
                     Text(
-                        text = "Seret kotak pada produk yang terlewat.",
+                        text = tr("Drag a box over any missed product.", "Seret kotak pada produk yang terlewat."),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.cobaltText,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -271,10 +276,10 @@ fun SpatialShelfViewer(
                                 "#${item.rank}"
                             } else {
                                 when {
-                                    item.isWinnerForGoal -> if (isAllNonFood && isNutritionGoal) "#1 TERHEMAT" else goal.winnerBadge
-                                    item.isFakePromo -> "#${item.rank} JEBAKAN"
-                                    item.isOverpriced -> "#${item.rank} KURANG HEMAT"
-                                    item.isHighSugar -> "#${item.rank} GULA TINGGI"
+                                    item.isWinnerForGoal -> AppStrings.goalWinnerBadge(goal, isAllNonFood, lang)
+                                    item.isFakePromo -> "#${item.rank} ${if (lang == AppLanguage.EN) "TRAP" else "JEBAKAN"}"
+                                    item.isOverpriced -> "#${item.rank} ${if (lang == AppLanguage.EN) "PRICIER" else "KURANG HEMAT"}"
+                                    item.isHighSugar -> "#${item.rank} ${if (lang == AppLanguage.EN) "HIGH SUGAR" else "GULA TINGGI"}"
                                     else -> "#${item.rank}"
                                 }
                             }
@@ -447,7 +452,7 @@ fun SpatialShelfViewer(
                             .height(46.dp)
                             .testTag("cancel_region_rescan_button")
                     ) {
-                        Text("Batal", color = colors.inkPrimary)
+                        Text(tr("Cancel", "Batal"), color = colors.inkPrimary)
                     }
                     Button(
                         onClick = {
@@ -467,7 +472,7 @@ fun SpatialShelfViewer(
                             .height(46.dp)
                             .testTag("confirm_region_rescan_button")
                     ) {
-                        Text("Pindai Area Ini")
+                        Text(tr("Scan This Area", "Pindai Area Ini"))
                     }
                 }
             }
@@ -480,15 +485,19 @@ fun SpatialShelfViewer(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                LegendDot(color = colors.emeraldAccent, textColor = colors.emeraldText, label = "Terbaik")
-                LegendDot(color = colors.amberAccent, textColor = colors.amberText, label = "Mahal")
-                LegendDot(color = colors.redAccent, textColor = colors.redText, label = "Jebakan / Gula")
+                LegendDot(color = colors.emeraldAccent, textColor = colors.emeraldText, label = tr("Best Pick", "Terbaik"))
+                LegendDot(color = colors.amberAccent, textColor = colors.amberText, label = tr("Pricier", "Mahal"))
+                LegendDot(color = colors.redAccent, textColor = colors.redText, label = tr("Trap / Sugar", "Jebakan / Gula"))
             }
 
             if (duplicateMergedCount > 0 || skippedObscuredCount > 0) {
                 val notes = buildList {
-                    if (duplicateMergedCount > 0) add("$duplicateMergedCount duplikat digabung")
-                    if (skippedObscuredCount > 0) add("$skippedObscuredCount buram dilewati")
+                    if (duplicateMergedCount > 0) add(
+                        if (lang == AppLanguage.EN) "$duplicateMergedCount duplicates merged" else "$duplicateMergedCount duplikat digabung"
+                    )
+                    if (skippedObscuredCount > 0) add(
+                        if (lang == AppLanguage.EN) "$skippedObscuredCount obscured skipped" else "$skippedObscuredCount buram dilewati"
+                    )
                 }.joinToString(" • ")
                 Text(
                     text = notes,
@@ -557,7 +566,7 @@ fun SpatialShelfViewer(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Memindai area...",
+                                    text = tr("Scanning area...", "Memindai area..."),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.emeraldText,
                                     maxLines = 1,
@@ -572,7 +581,7 @@ fun SpatialShelfViewer(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Tandai Terlewat",
+                                    text = tr("Mark Missed", "Tandai Terlewat"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.emeraldText,
                                     maxLines = 1,
@@ -601,7 +610,7 @@ fun SpatialShelfViewer(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Tambah Manual",
+                                text = tr("Add Manually", "Tambah Manual"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.inkPrimary,
                                 maxLines = 1,

@@ -74,12 +74,15 @@ import com.example.domain.NutritionGrade
 import com.example.domain.NutritionGradeCalculator
 import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenDetector
+import com.example.model.AppLanguage
 import com.example.model.DietPreferences
 import com.example.model.NetUnit
 import com.example.model.NutritionSource
 import com.example.model.RankedProduct
 import com.example.model.RawShelfProduct
 import com.example.model.ShelfAnalysisResult
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
@@ -268,13 +271,13 @@ fun ProductDetailContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = ShelfMathEngine.unitPriceColumnTitle(product.netContentUnit),
+                            text = ShelfMathEngine.unitPriceColumnTitle(product.netContentUnit, LocalAppLanguage.current),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.inkSecondary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = ShelfMathEngine.formatIdr(item.pricePer100Unit),
+                            text = ShelfMathEngine.formatMoney(item.pricePer100Unit, analysis.currency),
                             style = TabularDisplayStyle,
                             color = when {
                                 item.isWinnerForGoal -> colors.emeraldText
@@ -287,17 +290,17 @@ fun ProductDetailContent(
 
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "Harga Kemasan",
+                            text = tr("Pack Price", "Harga Kemasan"),
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.inkMuted
                         )
                         Text(
-                            text = ShelfMathEngine.formatIdr(product.priceIdr),
+                            text = ShelfMathEngine.formatMoney(product.priceIdr, analysis.currency),
                             style = TabularMetricStyle,
                             color = colors.inkPrimary
                         )
                         Text(
-                            text = "Isi bersih ${ShelfMathEngine.formatNetContent(product.netContentValue, unit)}",
+                            text = "${tr("Net", "Isi bersih")} ${ShelfMathEngine.formatNetContent(product.netContentValue, unit)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.inkSecondary
                         )
@@ -307,10 +310,10 @@ fun ProductDetailContent(
                 HorizontalDivider(thickness = 1.dp, color = colors.borderHairline)
 
                 val priceEvidenceText = when {
-                    product.isUserEdited -> "Diedit manual"
-                    product.isPriceEstimated -> "Estimasi harga pasar"
-                    !product.priceEvidence.isNullOrBlank() -> "Label rak: ${product.priceEvidence}"
-                    else -> "Terbaca dari label rak"
+                    product.isUserEdited -> tr("Manually edited", "Diedit manual")
+                    product.isPriceEstimated -> tr("Market price estimate", "Estimasi harga pasar")
+                    !product.priceEvidence.isNullOrBlank() -> "${tr("Shelf tag", "Label rak")}: ${product.priceEvidence}"
+                    else -> tr("Read from shelf tag", "Terbaca dari label rak")
                 }
                 Text(
                     text = priceEvidenceText,
@@ -321,10 +324,11 @@ fun ProductDetailContent(
                 if (item.isFakePromo || item.isOverpriced || !product.promoLabelSeen.isNullOrBlank()) {
                     val statusBg = if (item.isFakePromo) colors.redBg else if (item.isOverpriced) colors.amberBg else colors.cobaltBg
                     val statusFg = if (item.isFakePromo) colors.redText else if (item.isOverpriced) colors.amberText else colors.cobaltText
+                    val isEn = LocalAppLanguage.current == AppLanguage.EN
                     val statusText = when {
-                        item.isFakePromo -> "Promo jebakan: +${item.percentMoreExpensiveThanBest}% lebih mahal dari termurah."
-                        item.isOverpriced -> "+${item.percentMoreExpensiveThanBest}% lebih mahal dibanding termurah di rak."
-                        else -> "Promo rak: \"${product.promoLabelSeen}\""
+                        item.isFakePromo -> if (isEn) "Promo trap: +${item.percentMoreExpensiveThanBest}% pricier than best." else "Promo jebakan: +${item.percentMoreExpensiveThanBest}% lebih mahal dari termurah."
+                        item.isOverpriced -> if (isEn) "+${item.percentMoreExpensiveThanBest}% pricier than best on shelf." else "+${item.percentMoreExpensiveThanBest}% lebih mahal dibanding termurah di rak."
+                        else -> "${tr("Shelf promo", "Promo rak")}: \"${product.promoLabelSeen}\""
                     }
                     Surface(
                         shape = RakLensRadii.Input,
@@ -521,7 +525,11 @@ fun ProductDetailContent(
                         .testTag("log_consumed_sugar_button")
                 ) {
                     Text(
-                        text = "Catat Dikonsumsi Hari Ini (+${ShelfMathEngine.formatDecimal(product.sugarGPerPack)}g gula)",
+                        text = if (LocalAppLanguage.current == AppLanguage.EN) {
+                            "Log Consumed Today (+${ShelfMathEngine.formatDecimal(product.sugarGPerPack)}g sugar)"
+                        } else {
+                            "Catat Dikonsumsi Hari Ini (+${ShelfMathEngine.formatDecimal(product.sugarGPerPack)}g gula)"
+                        },
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -551,13 +559,17 @@ fun ProductDetailContent(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Produk Non-Makanan / Non-Minuman",
+                            text = tr("Non-Food / Non-Beverage Item", "Produk Non-Makanan / Non-Minuman"),
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.inkPrimary
                         )
                     }
                     Text(
-                        text = "Nilai gizi tidak berlaku untuk produk non-makanan. Perbandingan berfokus pada harga ${ShelfMathEngine.unitPriceDenominatorLabel(product.netContentUnit)}.",
+                        text = if (LocalAppLanguage.current == AppLanguage.EN) {
+                            "Nutrition facts do not apply to non-food items. Comparison focuses on unit price ${ShelfMathEngine.unitPriceDenominatorLabel(product.netContentUnit, AppLanguage.EN)}."
+                        } else {
+                            "Nilai gizi tidak berlaku untuk produk non-makanan. Perbandingan berfokus pada harga ${ShelfMathEngine.unitPriceDenominatorLabel(product.netContentUnit, AppLanguage.ID)}."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
@@ -586,7 +598,7 @@ fun ProductDetailContent(
                     .height(48.dp)
                     .testTag("add_barcode_to_shelf_button")
             ) {
-                Text("Tambahkan ke Perbandingan Rak Aktif")
+                Text(tr("Add to Active Shelf Comparison", "Tambahkan ke Perbandingan Rak Aktif"))
             }
         }
 
@@ -630,13 +642,13 @@ fun ProductDetailContent(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = ShelfMathEngine.formatIdr(product.priceIdr),
+                        text = ShelfMathEngine.formatMoney(product.priceIdr, analysis.currency),
                         style = TabularMetricStyle,
                         color = colors.inkPrimary,
                         maxLines = 1
                     )
                     Text(
-                        text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(product.netContentUnit)}",
+                        text = "${ShelfMathEngine.formatMoney(item.pricePer100Unit, analysis.currency)}${ShelfMathEngine.unitPriceShortSuffix(product.netContentUnit, LocalAppLanguage.current)}",
                         style = TabularSmallStyle,
                         color = colors.inkSecondary,
                         maxLines = 1
@@ -661,7 +673,7 @@ fun ProductDetailContent(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isFavorite) "Tersimpan" else "Simpan",
+                        text = if (isFavorite) tr("Saved", "Tersimpan") else tr("Save", "Simpan"),
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -820,7 +832,7 @@ private fun DataSourceAttributionCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Sumber Data: ${source.displayLabel}",
+                        text = "${tr("Source", "Sumber Data")}: ${source.displayLabel}",
                         style = MaterialTheme.typography.labelLarge,
                         color = fg,
                         maxLines = 1,

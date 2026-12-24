@@ -55,6 +55,7 @@ import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
@@ -121,9 +122,9 @@ fun HeroVerdictCard(
 
                 // Clean consumer status pill ONLY when offline / 0-quota local mode
                 val mlBadgeLabel = when {
-                    analysis.modelUsed == "local-cache" -> "Cache Lokal • 0 Kuota"
-                    analysis.modelUsed == "on-device-ml-offline" -> "ML Offline • 0 Kuota"
-                    analysis.llmCallsMade == 0 && analysis.onDeviceMatchedCount > 0 -> "ML Lokal • 0 Kuota"
+                    analysis.modelUsed == "local-cache" -> tr("Local Cache • 0 Quota", "Cache Lokal • 0 Kuota")
+                    analysis.modelUsed == "on-device-ml-offline" -> tr("Offline ML • 0 Quota", "ML Offline • 0 Kuota")
+                    analysis.llmCallsMade == 0 && analysis.onDeviceMatchedCount > 0 -> tr("On-Device ML • 0 Quota", "ML Lokal • 0 Kuota")
                     else -> null
                 }
                 if (mlBadgeLabel != null) {
@@ -156,7 +157,7 @@ fun HeroVerdictCard(
                         shape = RakLensRadii.Pill
                     ) {
                         Text(
-                            text = "Estimasi",
+                            text = tr("Estimated", "Estimasi"),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -187,7 +188,7 @@ fun HeroVerdictCard(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "${ShelfMathEngine.formatIdr(winner.product.priceIdr)} • ${
+                            text = "${ShelfMathEngine.formatMoney(winner.product.priceIdr, analysis.currency)} • ${
                                 ShelfMathEngine.formatNetContent(winner.product.netContentValue, unit)
                             }",
                             style = TabularSmallStyle,
@@ -197,12 +198,12 @@ fun HeroVerdictCard(
 
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = ShelfMathEngine.formatIdr(winner.pricePer100Unit),
+                            text = ShelfMathEngine.formatMoney(winner.pricePer100Unit, analysis.currency),
                             style = TabularDisplayStyle,
                             color = colors.emeraldText
                         )
                         Text(
-                            text = ShelfMathEngine.unitPriceDenominatorLabel(winner.product.netContentUnit),
+                            text = ShelfMathEngine.unitPriceDenominatorLabel(winner.product.netContentUnit, lang),
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.inkSecondary
                         )
@@ -235,14 +236,14 @@ fun HeroVerdictCard(
                     ) {
                         if (analysis.fakePromoCount > 0) {
                             AlertPill(
-                                text = "${analysis.fakePromoCount} Promo Jebakan",
+                                text = if (lang == AppLanguage.EN) "${analysis.fakePromoCount} Promo Traps" else "${analysis.fakePromoCount} Promo Jebakan",
                                 bgColor = colors.redBg,
                                 textColor = colors.redText
                             )
                         }
                         if (analysis.highSugarCount > 0) {
                             AlertPill(
-                                text = "${analysis.highSugarCount} Gula Tinggi",
+                                text = if (lang == AppLanguage.EN) "${analysis.highSugarCount} High Sugar" else "${analysis.highSugarCount} Gula Tinggi",
                                 bgColor = colors.redBg,
                                 textColor = colors.redText
                             )
@@ -272,9 +273,10 @@ fun HeroVerdictCard(
                             )
                             Text(
                                 text = if (analysis.isAllNonFood) {
-                                    "Produk non-makanan: dibandingkan dari harga satuan."
+                                    tr("Non-food items: compared by unit price.", "Produk non-makanan: dibandingkan dari harga satuan.")
                                 } else {
-                                    "${analysis.nonFoodCount} produk non-makanan tidak dihitung gizinya."
+                                    if (lang == AppLanguage.EN) "${analysis.nonFoodCount} non-food items excluded from nutrition."
+                                    else "${analysis.nonFoodCount} produk non-makanan tidak dihitung gizinya."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.cobaltText
@@ -288,9 +290,9 @@ fun HeroVerdictCard(
                     val totalSku = analysis.rankedProducts.size.coerceAtLeast(1)
                     val mlCount = analysis.onDeviceMatchedCount.coerceIn(0, totalSku)
                     val breakdownText = when {
-                        analysis.modelUsed == "local-cache" -> "Dimuat instan dari cache lokal."
-                        analysis.modelUsed == "on-device-ml-offline" -> "Mode Offline: $mlCount produk dikenali lokal."
-                        else -> "ML Lokal: $mlCount/$totalSku produk, 0 kuota cloud."
+                        analysis.modelUsed == "local-cache" -> tr("Loaded instantly from local cache.", "Dimuat instan dari cache lokal.")
+                        analysis.modelUsed == "on-device-ml-offline" -> tr("Offline Mode: $mlCount items recognized locally.", "Mode Offline: $mlCount produk dikenali lokal.")
+                        else -> tr("On-Device ML: $mlCount/$totalSku items, 0 cloud quota.", "ML Lokal: $mlCount/$totalSku produk, 0 kuota cloud.")
                     }
                     Text(
                         text = breakdownText,
@@ -320,7 +322,7 @@ fun HeroVerdictCard(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (detailsExpanded) "Ringkasan Alasan #1" else "Lihat alasan pilihan #1",
+                                    text = if (detailsExpanded) tr("Why #1 Won", "Ringkasan Alasan #1") else tr("See why #1 won", "Lihat alasan pilihan #1"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.inkPrimary
                                 )
@@ -391,7 +393,7 @@ fun HeroVerdictCard(
                                 )
                                 Spacer(modifier = Modifier.size(6.dp))
                                 Text(
-                                    text = if (isWinnerFavorite) "Di Favorit" else "Simpan ke Favorit",
+                                    text = if (isWinnerFavorite) tr("Saved", "Di Favorit") else tr("Save Favorite", "Simpan ke Favorit"),
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -419,7 +421,7 @@ fun HeroVerdictCard(
                                         color = Color.White
                                     )
                                     Spacer(modifier = Modifier.size(8.dp))
-                                    Text("Menyimpan...", style = MaterialTheme.typography.labelLarge)
+                                    Text(tr("Saving...", "Menyimpan..."), style = MaterialTheme.typography.labelLarge)
                                 } else {
                                     Icon(
                                         imageVector = if (isSavedHistory) Icons.Filled.CloudDone else Icons.Filled.BookmarkAdded,
@@ -428,7 +430,7 @@ fun HeroVerdictCard(
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
                                     Text(
-                                        text = if (isSavedHistory) "Tersimpan" else "Simpan",
+                                        text = if (isSavedHistory) tr("Saved", "Tersimpan") else tr("Save", "Simpan"),
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -455,7 +457,7 @@ fun HeroVerdictCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text("Bagikan", style = MaterialTheme.typography.labelLarge)
+                                Text(tr("Share", "Bagikan"), style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }

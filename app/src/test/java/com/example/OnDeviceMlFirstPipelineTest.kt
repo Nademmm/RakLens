@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -43,6 +44,7 @@ import com.example.model.BoundingBox
 import com.example.model.DetectionConfidence
 import com.example.model.DietPreferences
 import com.example.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.model.NetUnit
 import com.example.model.NutritionSource
 import com.example.model.ProductCategory
@@ -306,22 +308,24 @@ class OnDeviceMlFirstPipelineTest {
         )
 
         composeRule.setContent {
-            RakLensTheme {
-                MlDiagnosticsContent(
-                    telemetryRows = sampleTelemetry,
-                    visualIndexCount = 24,
-                    embedderEngineLabel = "MediaPipe MobileNetV3",
-                    detectorEngineLabel = "ML Kit Tiled Multi-Object + OCR",
-                    geminiNanoStatus = GeminiNanoAvailability.UNAVAILABLE,
-                    shareEmbeddingsOptIn = false,
-                    isSignedIn = true,
-                    isSyncing = false,
-                    onToggleShareEmbeddings = { shareToggled = it },
-                    onSyncCommunityIndex = { syncClicked = true },
-                    onClearVisualIndex = {},
-                    onDismiss = {},
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                )
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ID) {
+                RakLensTheme {
+                    MlDiagnosticsContent(
+                        telemetryRows = sampleTelemetry,
+                        visualIndexCount = 24,
+                        embedderEngineLabel = "MediaPipe MobileNetV3",
+                        detectorEngineLabel = "ML Kit Tiled Multi-Object + OCR",
+                        geminiNanoStatus = GeminiNanoAvailability.UNAVAILABLE,
+                        shareEmbeddingsOptIn = false,
+                        isSignedIn = true,
+                        isSyncing = false,
+                        onToggleShareEmbeddings = { shareToggled = it },
+                        onSyncCommunityIndex = { syncClicked = true },
+                        onClearVisualIndex = {},
+                        onDismiss = {},
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    )
+                }
             }
         }
 
@@ -448,8 +452,10 @@ class OnDeviceMlFirstPipelineTest {
             modelUsed = "on-device-ml"
         )
         composeRule.setContent {
-            RakLensTheme {
-                HeroVerdictCard(analysis = analysis)
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ID) {
+                RakLensTheme {
+                    HeroVerdictCard(analysis = analysis)
+                }
             }
         }
         composeRule.onNodeWithTag("hero_ml_efficiency_badge").assertIsDisplayed()

@@ -75,6 +75,7 @@ import com.example.model.ShelfAnalysisResult
 import com.example.model.ShoppingGoal
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -272,7 +273,7 @@ fun ProductFilterBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "${filter.label} ($count)",
+                        text = AppStrings.filterLabel(filter, LocalAppLanguage.current) + " ($count)",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
@@ -304,7 +305,7 @@ fun ProductFilterBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "${ShelfMathEngine.unitPriceDenominatorLabel(unit)} ($count)",
+                        text = "${ShelfMathEngine.unitPriceDenominatorLabel(unit, LocalAppLanguage.current)} ($count)",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (isUnitSelected) FontWeight.Bold else FontWeight.Medium
                         ),
@@ -330,7 +331,7 @@ fun ShelfProductSearchBar(
         shape = RakLensRadii.Pill,
         placeholder = {
             Text(
-                text = "Cari merek atau varian di rak ini...",
+                text = AppStrings.searchPlaceholder(LocalAppLanguage.current),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
@@ -585,7 +586,7 @@ fun RankedProductCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (item.isWinnerForGoal) {
-                        val winnerText = if (analysis.isAllNonFood && isNutritionGoal) "#1 TERHEMAT" else analysis.goal.winnerBadge
+                        val winnerText = AppStrings.goalWinnerBadge(analysis.goal, analysis.isAllNonFood, LocalAppLanguage.current)
                         BadgePill(
                             text = winnerText,
                             bgColor = colors.emeraldBg,
@@ -597,7 +598,7 @@ fun RankedProductCard(
                         val subLabel = if (item.product.subCategory != ProductSubCategory.OTHER) {
                             item.product.subCategory.displayLabel
                         } else {
-                            "Non-Makanan"
+                            tr("Non-Food", "Non-Makanan")
                         }
                         val formatSuffix = item.product.packFormatLabel?.let { " • $it" }.orEmpty()
                         BadgePill(
@@ -616,14 +617,14 @@ fun RankedProductCard(
                     }
                     if (item.isFakePromo) {
                         BadgePill(
-                            text = "Promo Jebakan +${item.percentMoreExpensiveThanBest}%",
+                            text = AppStrings.promoTrapBadge(item.percentMoreExpensiveThanBest, LocalAppLanguage.current),
                             bgColor = colors.redBg,
                             textColor = colors.redText,
                             borderColor = colors.redAccent.copy(alpha = 0.4f)
                         )
                     } else if (item.isOverpriced) {
                         BadgePill(
-                            text = "+${item.percentMoreExpensiveThanBest}% mahal",
+                            text = AppStrings.overpricedBadge(item.percentMoreExpensiveThanBest, LocalAppLanguage.current),
                             bgColor = colors.amberBg,
                             textColor = colors.amberText,
                             borderColor = colors.amberAccent.copy(alpha = 0.4f)
@@ -631,7 +632,7 @@ fun RankedProductCard(
                     }
                     if (item.isHighSugar) {
                         BadgePill(
-                            text = "Gula Tinggi",
+                            text = AppStrings.highSugarBadge(LocalAppLanguage.current),
                             bgColor = colors.redBg,
                             textColor = colors.redText,
                             borderColor = colors.redAccent.copy(alpha = 0.4f)
@@ -653,7 +654,7 @@ fun RankedProductCard(
                     }
                     if (isCompareMode) {
                         BadgePill(
-                            text = if (isSelectedForCompare) "Dipilih" else "Pilih Bandingkan",
+                            text = if (isSelectedForCompare) tr("Selected", "Dipilih") else tr("Tap to Compare", "Pilih Bandingkan"),
                             bgColor = if (isSelectedForCompare) colors.cobaltBg else colors.surfaceMuted,
                             textColor = if (isSelectedForCompare) colors.cobaltText else colors.inkSecondary,
                             borderColor = if (isSelectedForCompare) colors.cobaltAccent else colors.borderHairline
@@ -685,10 +686,12 @@ fun RankedProductCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 if (supportsNutrition) {
+                    val calUnit = tr("kcal", "kkal")
+                    val sugarWord = tr("Sugar", "Gula")
                     Text(
-                        text = "Gula ${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g • Prot ${
+                        text = "$sugarWord ${ShelfMathEngine.formatDecimal(item.product.sugarGPerPack)}g • Prot ${
                             ShelfMathEngine.formatDecimal(item.product.proteinGPerPack)
-                        }g • ${item.product.caloriesKcalPerPack.toInt()} kkal",
+                        }g • ${item.product.caloriesKcalPerPack.toInt()} $calUnit",
                         style = TabularSmallStyle,
                         color = if (item.isHighSugar) colors.redText else colors.inkSecondary,
                         maxLines = 1,
@@ -701,12 +704,12 @@ fun RankedProductCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Gizi:",
+                            text = tr("Nutrition:", "Gizi:"),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.inkMuted
                         )
                         Text(
-                            text = "Tidak berlaku",
+                            text = tr("Not applicable", "Tidak berlaku"),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.inkMuted
                         )
@@ -727,7 +730,7 @@ fun RankedProductCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Detail",
+                            text = tr("Details", "Detail"),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.emeraldText
                         )
@@ -863,14 +866,14 @@ fun CompactComparisonTable(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TableCell("Produk", 160.dp, isHeader = true)
-                TableCell("Harga", 88.dp, isHeader = true, alignEnd = true)
-                TableCell("Isi", 68.dp, isHeader = true, alignEnd = true)
-                TableCell("Per Unit", 98.dp, isHeader = true, alignEnd = true)
-                TableCell("Gula", 58.dp, isHeader = true, alignEnd = true)
+                TableCell(tr("Product", "Produk"), 160.dp, isHeader = true)
+                TableCell(tr("Price", "Harga"), 88.dp, isHeader = true, alignEnd = true)
+                TableCell(tr("Size", "Isi"), 68.dp, isHeader = true, alignEnd = true)
+                TableCell(tr("Per Unit", "Per Unit"), 98.dp, isHeader = true, alignEnd = true)
+                TableCell(tr("Sugar", "Gula"), 58.dp, isHeader = true, alignEnd = true)
                 TableCell("Prot", 58.dp, isHeader = true, alignEnd = true)
-                TableCell("Kal", 56.dp, isHeader = true, alignEnd = true)
-                TableCell("Detail", 52.dp, isHeader = true, alignEnd = true)
+                TableCell(tr("Cal", "Kal"), 56.dp, isHeader = true, alignEnd = true)
+                TableCell(tr("Info", "Detail"), 52.dp, isHeader = true, alignEnd = true)
                 TableCell("Edit", 52.dp, isHeader = true, alignEnd = true)
             }
 
@@ -901,7 +904,7 @@ fun CompactComparisonTable(
                         )
                         if (item.isFakePromo || item.isHighSugar) {
                             Text(
-                                text = if (item.isFakePromo) "Promo Jebakan" else "Gula Tinggi",
+                                text = if (item.isFakePromo) tr("Promo Trap", "Promo Jebakan") else tr("High Sugar", "Gula Tinggi"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.redText
                             )
@@ -909,7 +912,7 @@ fun CompactComparisonTable(
                     }
 
                     TableCell(
-                        text = ShelfMathEngine.formatIdr(item.product.priceIdr),
+                        text = ShelfMathEngine.formatMoney(item.product.priceIdr, analysis.currency),
                         width = 88.dp,
                         alignEnd = true,
                         isTabular = true,
@@ -923,7 +926,7 @@ fun CompactComparisonTable(
                         color = colors.inkPrimary
                     )
                     TableCell(
-                        text = "${ShelfMathEngine.formatIdr(item.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(item.product.netContentUnit)}",
+                        text = "${ShelfMathEngine.formatMoney(item.pricePer100Unit, analysis.currency)}${ShelfMathEngine.unitPriceShortSuffix(item.product.netContentUnit, LocalAppLanguage.current)}",
                         width = 98.dp,
                         alignEnd = true,
                         isTabular = true,

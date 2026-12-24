@@ -35,7 +35,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.model.NetUnit
+import com.example.model.AppLanguage
 import com.example.model.ProductCategory
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 
@@ -46,6 +49,7 @@ fun ManualAddProductSheet(
     onAdd: (name: String, priceIdr: Double, netValue: Double, unit: NetUnit, category: ProductCategory) -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var nameText by remember { mutableStateOf("") }
@@ -72,12 +76,15 @@ fun ManualAddProductSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Tambah Produk Manual",
+                text = tr("Add Product Manually", "Tambah Produk Manual"),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.inkPrimary
             )
             Text(
-                text = "Tambahkan produk yang terlewat tanpa memakai kuota AI. Gizi akan dicocokkan otomatis dengan katalog BPOM & Open Food Facts.",
+                text = tr(
+                    "Add a missed product without using AI quota. Nutrition is matched automatically against BPOM & Open Food Facts.",
+                    "Tambahkan produk yang terlewat tanpa memakai kuota AI. Gizi akan dicocokkan otomatis dengan katalog BPOM & Open Food Facts."
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
@@ -88,8 +95,8 @@ fun ManualAddProductSheet(
                     nameText = it.take(80)
                     errorMsg = null
                 },
-                label = { Text("Nama produk & varian") },
-                placeholder = { Text("Contoh: Ultra Milk Cokelat 250ml") },
+                label = { Text(tr("Product name & variant", "Nama produk & varian")) },
+                placeholder = { Text(tr("e.g., Ultra Milk Chocolate 250ml", "Contoh: Ultra Milk Cokelat 250ml")) },
                 singleLine = true,
                 shape = RakLensRadii.Input,
                 modifier = Modifier
@@ -107,7 +114,7 @@ fun ManualAddProductSheet(
                         priceText = it.filter(Char::isDigit).take(9)
                         errorMsg = null
                     },
-                    label = { Text("Harga (Rp)") },
+                    label = { Text(tr("Price (Rp)", "Harga (Rp)")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -121,7 +128,7 @@ fun ManualAddProductSheet(
                         netText = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(8)
                         errorMsg = null
                     },
-                    label = { Text("Isi bersih") },
+                    label = { Text(tr("Net content", "Isi bersih")) },
                     singleLine = true,
                     shape = RakLensRadii.Input,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -132,7 +139,7 @@ fun ManualAddProductSheet(
             }
 
             Text(
-                text = "Satuan Isi Bersih",
+                text = tr("Net Content Unit", "Satuan Isi Bersih"),
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.inkSecondary
             )
@@ -149,7 +156,7 @@ fun ManualAddProductSheet(
             }
 
             Text(
-                text = "Kategori Produk",
+                text = tr("Product Category", "Kategori Produk"),
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.inkSecondary
             )
@@ -187,7 +194,7 @@ fun ManualAddProductSheet(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("Batal", color = colors.inkPrimary)
+                    Text(tr("Cancel", "Batal"), color = colors.inkPrimary)
                 }
 
                 Button(
@@ -196,9 +203,21 @@ fun ManualAddProductSheet(
                         val price = priceText.toDoubleOrNull()
                         val net = netText.replace(',', '.').toDoubleOrNull()
                         when {
-                            cleanName.length < 2 -> errorMsg = "Isi nama produk minimal 2 huruf."
-                            price == null || price <= 0.0 -> errorMsg = "Isi harga dengan angka lebih dari 0."
-                            net == null || net <= 0.0 -> errorMsg = "Isi takaran bersih lebih dari 0."
+                            cleanName.length < 2 -> errorMsg = if (lang == AppLanguage.EN) {
+                                "Enter at least 2 characters for the product name."
+                            } else {
+                                "Isi nama produk minimal 2 huruf."
+                            }
+                            price == null || price <= 0.0 -> errorMsg = if (lang == AppLanguage.EN) {
+                                "Enter a price greater than 0."
+                            } else {
+                                "Isi harga dengan angka lebih dari 0."
+                            }
+                            net == null || net <= 0.0 -> errorMsg = if (lang == AppLanguage.EN) {
+                                "Enter a net content greater than 0."
+                            } else {
+                                "Isi takaran bersih lebih dari 0."
+                            }
                             else -> onAdd(cleanName, price, net, selectedUnit, selectedCategory)
                         }
                     },
@@ -212,7 +231,7 @@ fun ManualAddProductSheet(
                         .height(48.dp)
                         .testTag("manual_add_submit_button")
                 ) {
-                    Text("Tambahkan")
+                    Text(tr("Add", "Tambahkan"))
                 }
             }
         }

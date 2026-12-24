@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.example.domain.ShelfMathEngine
 import com.example.model.AllergenOption
+import com.example.model.AppLanguage
 import com.example.model.BoundingBox
 import com.example.model.ComparisonViewMode
 import com.example.model.DietPreferences
@@ -43,6 +45,7 @@ import com.example.ui.components.ProductDetailContent
 import com.example.ui.components.ProductFilterBar
 import com.example.ui.components.RankedProductCard
 import com.example.ui.components.SpatialShelfViewer
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.components.TopControlBar
 import com.example.ui.components.filterRankedProducts
 import com.example.ui.theme.RakLensTheme
@@ -269,13 +272,15 @@ class RakLensUiVerificationTest {
         )
 
         composeRule.setContent {
-            RakLensTheme(darkTheme = false) {
-                HistoryTabScreen(
-                    state = CloudUiState.Success(listOf(historyItem)),
-                    onDeleteHistory = { deletedHistoryId = it },
-                    onRetry = { retriedHistory = true },
-                    onGoToScan = {}
-                )
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ID) {
+                RakLensTheme(darkTheme = false) {
+                    HistoryTabScreen(
+                        state = CloudUiState.Success(listOf(historyItem)),
+                        onDeleteHistory = { deletedHistoryId = it },
+                        onRetry = { retriedHistory = true },
+                        onGoToScan = {}
+                    )
+                }
             }
         }
 
@@ -390,16 +395,18 @@ class RakLensUiVerificationTest {
         )
 
         composeRule.setContent {
-            RakLensTheme(darkTheme = false) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    HeroVerdictCard(analysis = analysis)
-                    RankedProductCard(
-                        item = analysis.rankedProducts.first(),
-                        analysis = analysis,
-                        isSelected = false,
-                        onClick = {},
-                        onEditClick = {}
-                    )
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ID) {
+                RakLensTheme(darkTheme = false) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        HeroVerdictCard(analysis = analysis)
+                        RankedProductCard(
+                            item = analysis.rankedProducts.first(),
+                            analysis = analysis,
+                            isSelected = false,
+                            onClick = {},
+                            onEditClick = {}
+                        )
+                    }
                 }
             }
         }
@@ -437,20 +444,22 @@ class RakLensUiVerificationTest {
         var galleryTargetId: String? = null
 
         composeRule.setContent {
-            RakLensTheme(darkTheme = true) {
-                ProductDetailContent(
-                    item = analysis.rankedProducts.first(),
-                    analysis = analysis,
-                    isFavorite = false,
-                    isScanningNutritionLabel = false,
-                    nutritionScanError = null,
-                    onDismiss = {},
-                    onEditClick = {},
-                    onToggleFavorite = {},
-                    onScanNutritionCamera = { cameraTargetId = it },
-                    onScanNutritionGallery = { galleryTargetId = it },
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                )
+            CompositionLocalProvider(LocalAppLanguage provides AppLanguage.ID) {
+                RakLensTheme(darkTheme = true) {
+                    ProductDetailContent(
+                        item = analysis.rankedProducts.first(),
+                        analysis = analysis,
+                        isFavorite = false,
+                        isScanningNutritionLabel = false,
+                        nutritionScanError = null,
+                        onDismiss = {},
+                        onEditClick = {},
+                        onToggleFavorite = {},
+                        onScanNutritionCamera = { cameraTargetId = it },
+                        onScanNutritionGallery = { galleryTargetId = it },
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    )
+                }
             }
         }
 

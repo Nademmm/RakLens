@@ -166,7 +166,7 @@ fun TopControlBar(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
-                                        text = selectedGoal.title,
+                                        text = AppStrings.goalTitle(selectedGoal, appLanguage),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = colors.onHeaderAccent
                                     )
@@ -188,7 +188,7 @@ fun TopControlBar(
                         containerColor = colors.surfaceCard
                     ) {
                         Text(
-                            text = "Prioritas Analisis",
+                            text = AppStrings.str(appLanguage, "Analysis Priority", "Prioritas Analisis"),
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.inkMuted,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -198,7 +198,7 @@ fun TopControlBar(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = goal.title,
+                                        text = AppStrings.goalTitle(goal, appLanguage),
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                         ),
@@ -335,18 +335,20 @@ fun TopControlBar(
                             ) {
                                 Text(
                                     text = if (isSignedIn) {
-                                        userDisplayName?.takeIf { it.isNotBlank() } ?: "Pengguna RakLens"
+                                        userDisplayName?.takeIf { it.isNotBlank() }
+                                            ?: AppStrings.str(appLanguage, "RakLens User", "Pengguna RakLens")
                                     } else {
-                                        "Mode Tamu"
+                                        AppStrings.str(appLanguage, "Guest Mode", "Mode Tamu")
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = colors.inkPrimary
                                 )
                                 Text(
                                     text = if (isSignedIn) {
-                                        userEmail?.takeIf { it.isNotBlank() } ?: "Sinkronisasi cloud aktif"
+                                        userEmail?.takeIf { it.isNotBlank() }
+                                            ?: AppStrings.str(appLanguage, "Cloud sync active", "Sinkronisasi cloud aktif")
                                     } else {
-                                        "Scan langsung tanpa login"
+                                        AppStrings.str(appLanguage, "Scan instantly without sign-in", "Scan langsung tanpa login")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.inkSecondary
@@ -407,7 +409,7 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Preferensi Gizi & Alergen",
+                                            text = AppStrings.str(appLanguage, "Diet & Allergen Preferences", "Preferensi Gizi & Alergen"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = colors.inkPrimary
                                         )
@@ -431,7 +433,7 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Diary Gula Hari Ini",
+                                            text = AppStrings.str(appLanguage, "Today's Sugar Diary", "Diary Gula Hari Ini"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = colors.inkPrimary
                                         )
@@ -455,7 +457,7 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Riwayat Harga Toko",
+                                            text = AppStrings.str(appLanguage, "Store Price History", "Riwayat Harga Toko"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = colors.inkPrimary
                                         )
@@ -479,7 +481,7 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Kebijakan Privasi",
+                                            text = AppStrings.str(appLanguage, "Privacy Policy", "Kebijakan Privasi"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = colors.inkPrimary
                                         )
@@ -504,7 +506,7 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Pengaturan Pengenalan (Lanjutan)",
+                                            text = AppStrings.str(appLanguage, "ML Diagnostics (Advanced)", "Pengaturan Pengenalan (Lanjutan)"),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = colors.inkSecondary
                                         )
@@ -528,7 +530,11 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = if (isSignedIn) "Hapus Akun & Data" else "Hapus Data Lokal",
+                                            text = if (isSignedIn) {
+                                                AppStrings.str(appLanguage, "Delete Account & Data", "Hapus Akun & Data")
+                                            } else {
+                                                AppStrings.str(appLanguage, "Clear Local Data", "Hapus Data Lokal")
+                                            },
                                             style = MaterialTheme.typography.labelLarge,
                                             color = colors.redText
                                         )
@@ -552,7 +558,7 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Keluar Akun",
+                                            text = AppStrings.str(appLanguage, "Sign Out", "Keluar Akun"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = colors.redText
                                         )
@@ -575,7 +581,7 @@ fun TopControlBar(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            text = "Masuk dengan Google",
+                                            text = AppStrings.str(appLanguage, "Sign In with Google", "Masuk dengan Google"),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = colors.emeraldText
                                         )

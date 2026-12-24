@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.ScanTelemetryRow
 import com.example.data.ml.GeminiNanoAvailability
+import com.example.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -117,6 +120,7 @@ fun MlDiagnosticsContent(
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
     val totalScans = telemetryRows.size
     val totalZeroCloudScans = telemetryRows.count { it.llmCallsMade == 0 }
     val totalOnDeviceProducts = telemetryRows.sumOf { it.onDeviceMatchedCount }
@@ -152,12 +156,12 @@ fun MlDiagnosticsContent(
                 )
                 Column {
                     Text(
-                        text = "Mesin ML Lokal & Hemat Kuota",
+                        text = tr("On-Device ML & Quota Saver", "Mesin ML Lokal & Hemat Kuota"),
                         style = MaterialTheme.typography.titleLarge,
                         color = colors.inkPrimary
                     )
                     Text(
-                        text = "Statistik nyata dari scan di perangkat ini",
+                        text = tr("Real measurements from scans on this device", "Statistik nyata dari scan di perangkat ini"),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
@@ -169,7 +173,7 @@ fun MlDiagnosticsContent(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Tutup statistik ML",
+                    contentDescription = tr("Close ML stats", "Tutup statistik ML"),
                     tint = colors.inkSecondary
                 )
             }
@@ -187,13 +191,16 @@ fun MlDiagnosticsContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Pengukuran Nyata (Fase 0)",
+                    text = tr("Real Measurements (Phase 0)", "Pengukuran Nyata (Fase 0)"),
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.inkPrimary
                 )
                 if (totalScans == 0) {
                     Text(
-                        text = "Belum ada data scan tercatat. Lakukan 1 scan rak terlebih dahulu untuk mulai mengukur penghematan kuota LLM secara nyata.",
+                        text = tr(
+                            "No scan telemetry recorded yet. Scan a shelf first to start measuring real LLM quota savings.",
+                            "Belum ada data scan tercatat. Lakukan 1 scan rak terlebih dahulu untuk mulai mengukur penghematan kuota LLM secara nyata."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
@@ -203,17 +210,17 @@ fun MlDiagnosticsContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StatMetricTile(
-                            label = "Total Scan",
+                            label = tr("Total Scans", "Total Scan"),
                             value = "$totalScans",
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricTile(
-                            label = "Scan 0 Kuota",
+                            label = tr("0-Quota Scans", "Scan 0 Kuota"),
                             value = "$totalZeroCloudScans",
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricTile(
-                            label = "Panggilan LLM",
+                            label = tr("LLM Calls", "Panggilan LLM"),
                             value = "$totalLlmCalls",
                             modifier = Modifier.weight(1f)
                         )
@@ -223,17 +230,17 @@ fun MlDiagnosticsContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StatMetricTile(
-                            label = "Cocok Lokal",
+                            label = tr("Local Hits", "Cocok Lokal"),
                             value = "$totalOnDeviceProducts SKU",
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricTile(
-                            label = "Rata-rata",
-                            value = "${avgDurationSec ?: 0.0} dtk",
+                            label = tr("Average", "Rata-rata"),
+                            value = "${avgDurationSec ?: 0.0} ${tr("s", "dtk")}",
                             modifier = Modifier.weight(1f)
                         )
                         StatMetricTile(
-                            label = "Indeks Visual",
+                            label = tr("Visual Index", "Indeks Visual"),
                             value = "$visualIndexCount",
                             modifier = Modifier.weight(1f)
                         )
@@ -266,27 +273,33 @@ fun MlDiagnosticsContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Pelacak Panggilan AI Hari Ini ($todayKey)",
+                    text = tr("Today's AI Calls ($todayKey)", "Pelacak Panggilan AI Hari Ini ($todayKey)"),
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.inkPrimary
                 )
                 if (todayRows.isEmpty()) {
                     Text(
-                        text = "Belum ada scan hari ini. Setiap panggilan model AI akan tercatat di sini secara lokal.",
+                        text = tr(
+                            "No scans yet today. Every AI model call is tracked here locally.",
+                            "Belum ada scan hari ini. Setiap panggilan model AI akan tercatat di sini secara lokal."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
                 } else {
                     EngineStatusRow(
-                        label = "Scan Tanpa Kuota Cloud (Lokal/Cache)",
-                        value = "$todayZeroQuotaScans scan"
+                        label = tr("Zero-Cloud Scans (Local/Cache)", "Scan Tanpa Kuota Cloud (Lokal/Cache)"),
+                        value = "$todayZeroQuotaScans ${tr("scans", "scan")}"
                     )
                     todayCallsByModel.forEach { (model, calls) ->
                         HorizontalDivider(color = colors.borderHairline)
-                        EngineStatusRow(label = model, value = "$calls panggilan")
+                        EngineStatusRow(label = model, value = "$calls ${tr("calls", "panggilan")}")
                     }
                     Text(
-                        text = "Catatan: ini hitungan lokal perangkat, bukan angka kuota resmi server Google.",
+                        text = tr(
+                            "Note: this is a local device counter, not official Google server quota.",
+                            "Catatan: ini hitungan lokal perangkat, bukan angka kuota resmi server Google."
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.inkSecondary
                     )
@@ -316,19 +329,25 @@ fun MlDiagnosticsContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Rincian Per Scan: ML Lokal vs LLM",
+                    text = tr("Per-Scan Breakdown: Local ML vs LLM", "Rincian Per Scan: ML Lokal vs LLM"),
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.inkPrimary
                 )
                 if (telemetryRows.isEmpty()) {
                     Text(
-                        text = "Belum ada riwayat scan tercatat. Setelah kamu scan rak, porsi ML Lokal vs LLM tiap scan akan muncul di sini.",
+                        text = tr(
+                            "No scan history recorded yet. After scanning a shelf, Local ML vs LLM breakdown appears here.",
+                            "Belum ada riwayat scan tercatat. Setelah kamu scan rak, porsi ML Lokal vs LLM tiap scan akan muncul di sini."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
                 } else {
                     Text(
-                        text = "Akumulasi: $totalOnDeviceProducts dari $totalMeasuredProducts produk ($overallMlSharePct%) dikenali ML Lokal tanpa perlu kirim ulang penuh ke LLM.",
+                        text = tr(
+                            "Cumulative: $totalOnDeviceProducts of $totalMeasuredProducts products ($overallMlSharePct%) matched by Local ML without full LLM re-send.",
+                            "Akumulasi: $totalOnDeviceProducts dari $totalMeasuredProducts produk ($overallMlSharePct%) dikenali ML Lokal tanpa perlu kirim ulang penuh ke LLM."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.emeraldText
                     )
@@ -336,7 +355,7 @@ fun MlDiagnosticsContent(
                         if (idx > 0) HorizontalDivider(color = colors.borderHairline)
                         val denom = row.totalProducts.coerceAtLeast(1)
                         val rowMlPct = ((row.onDeviceMatchedCount.toDouble() / denom.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
-                        val secText = "${((row.durationMs / 100.0).roundToInt() / 10.0)} dtk"
+                        val secText = "${((row.durationMs / 100.0).roundToInt() / 10.0)} ${tr("s", "dtk")}"
                         val timeLabel = timeFmt.format(Date(row.timestampMillis))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
@@ -355,7 +374,10 @@ fun MlDiagnosticsContent(
                                 )
                             }
                             Text(
-                                text = "ML Lokal: ${row.onDeviceMatchedCount}/${row.totalProducts} SKU ($rowMlPct%) • LLM: ${row.llmCallsMade} panggilan • Detektor: ${row.detectorBoxesFound} kotak",
+                                text = tr(
+                                    "Local ML: ${row.onDeviceMatchedCount}/${row.totalProducts} SKU ($rowMlPct%) • LLM: ${row.llmCallsMade} calls • Detector: ${row.detectorBoxesFound} boxes",
+                                    "ML Lokal: ${row.onDeviceMatchedCount}/${row.totalProducts} SKU ($rowMlPct%) • LLM: ${row.llmCallsMade} panggilan • Detektor: ${row.detectorBoxesFound} kotak"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.inkSecondary
                             )
@@ -377,17 +399,23 @@ fun MlDiagnosticsContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Status Mesin ML di Perangkat",
+                    text = tr("On-Device ML Engine Status", "Status Mesin ML di Perangkat"),
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.inkPrimary
                 )
-                EngineStatusRow(label = "Indeks Visual", value = "$embedderEngineLabel ($visualIndexCount entri Int8)")
+                EngineStatusRow(
+                    label = tr("Visual Index", "Indeks Visual"),
+                    value = "$embedderEngineLabel ($visualIndexCount ${tr("Int8 entries", "entri Int8")})"
+                )
                 HorizontalDivider(color = colors.borderHairline)
-                EngineStatusRow(label = "Detektor Kemasan", value = detectorEngineLabel)
+                EngineStatusRow(label = tr("Package Detector", "Detektor Kemasan"), value = detectorEngineLabel)
                 HorizontalDivider(color = colors.borderHairline)
-                EngineStatusRow(label = "Sinergi ML + LLM", value = "Router 4-Jalur + Audit Promo + Auto-Heal")
+                EngineStatusRow(
+                    label = tr("ML + LLM Synergy", "Sinergi ML + LLM"),
+                    value = tr("4-Path Router + Promo Audit + Auto-Heal", "Router 4-Jalur + Audit Promo + Auto-Heal")
+                )
                 HorizontalDivider(color = colors.borderHairline)
-                EngineStatusRow(label = "Gemini Nano (Fase 4)", value = geminiNanoStatus.displayLabel)
+                EngineStatusRow(label = tr("Gemini Nano (Phase 4)", "Gemini Nano (Fase 4)"), value = geminiNanoStatus.displayLabel)
             }
         }
 
@@ -409,15 +437,21 @@ fun MlDiagnosticsContent(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text(
-                            text = "Berbagi Sidik Jari Visual Anonim",
+                            text = tr("Share Anonymous Visual Fingerprints", "Berbagi Sidik Jari Visual Anonim"),
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.inkPrimary
                         )
                         Text(
                             text = if (isSignedIn) {
-                                "Hanya angka vektor kemasan dan nama produk yang dibagikan, tidak pernah foto kamera atau lokasi toko."
+                                tr(
+                                    "Only packaging vector numbers and product names are shared, never camera photos or store locations.",
+                                    "Hanya angka vektor kemasan dan nama produk yang dibagikan, tidak pernah foto kamera atau lokasi toko."
+                                )
                             } else {
-                                "Masuk dengan Google jika ingin ikut berbagi vektor ke komunitas. Unduh indeks komunitas tetap aktif di Mode Tamu."
+                                tr(
+                                    "Sign in with Google to contribute vectors to the community. Downloading the community index stays active in Guest Mode.",
+                                    "Masuk dengan Google jika ingin ikut berbagi vektor ke komunitas. Unduh indeks komunitas tetap aktif di Mode Tamu."
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.inkSecondary
@@ -450,7 +484,11 @@ fun MlDiagnosticsContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isSyncing) "Menyinkronkan indeks..." else "Sinkronkan Indeks ML Cloud",
+                        text = if (isSyncing) {
+                            tr("Syncing index...", "Menyinkronkan indeks...")
+                        } else {
+                            tr("Sync Cloud ML Index", "Sinkronkan Indeks ML Cloud")
+                        },
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -473,7 +511,7 @@ fun MlDiagnosticsContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Reset Indeks Visual Lokal",
+                        text = tr("Reset Local Visual Index", "Reset Indeks Visual Lokal"),
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.redText
                     )

@@ -1,5 +1,7 @@
 package com.example.ui.i18n
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.example.model.AppLanguage
 import com.example.model.ProductFilter
@@ -7,7 +9,14 @@ import com.example.model.ShoppingGoal
 
 val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.EN }
 
+@Composable
+@ReadOnlyComposable
+fun tr(en: String, id: String): String =
+    if (LocalAppLanguage.current == AppLanguage.EN) en else id
+
 object AppStrings {
+    fun str(lang: AppLanguage, en: String, id: String): String =
+        if (lang == AppLanguage.EN) en else id
     fun goalTitle(goal: ShoppingGoal, lang: AppLanguage): String = when (goal) {
         ShoppingGoal.PALING_HEMAT -> if (lang == AppLanguage.EN) "Best Value" else "Paling Hemat"
         ShoppingGoal.RENDAH_GULA -> if (lang == AppLanguage.EN) "Low Sugar" else "Rendah Gula"

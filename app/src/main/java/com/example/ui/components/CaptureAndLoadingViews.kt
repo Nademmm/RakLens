@@ -91,6 +91,7 @@ import com.example.domain.ShelfMathEngine
 import com.example.model.AppLanguage
 import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.NightInk
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
@@ -300,7 +301,7 @@ fun CaptureHomeView(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Cek Cepat",
+                    text = if (lang == AppLanguage.EN) "Quick Check" else "Cek Cepat",
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.inkPrimary
                 )
@@ -331,12 +332,16 @@ fun CaptureHomeView(
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = "Scan Barcode",
+                                text = if (lang == AppLanguage.EN) "Scan Barcode" else "Scan Barcode",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = colors.inkPrimary
                             )
                             Text(
-                                text = "Data gizi BPOM & kalori 1 kemasan instan.",
+                                text = if (lang == AppLanguage.EN) {
+                                    "Instant nutrition facts & calories per pack."
+                                } else {
+                                    "Data gizi BPOM & kalori 1 kemasan instan."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.inkSecondary,
                                 maxLines = 2
@@ -347,7 +352,7 @@ fun CaptureHomeView(
                                 color = colors.ctaContainer
                             ) {
                                 Text(
-                                    text = "Buka Scanner",
+                                    text = if (lang == AppLanguage.EN) "Open Scanner" else "Buka Scanner",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
@@ -403,7 +408,7 @@ fun CaptureHomeView(
                     }
                     val isOverSugar = todaySugarGrams > dailySugarLimitG.toDouble()
                     LiveToolPill(
-                        label = "Diary Gula",
+                        label = if (lang == AppLanguage.EN) "Sugar Diary" else "Diary Gula",
                         meta = sugarStatus,
                         metaColor = if (isOverSugar) colors.redText else colors.inkSecondary,
                         icon = Icons.Filled.LocalDrink,
@@ -416,9 +421,13 @@ fun CaptureHomeView(
                     )
                 }
                 if (onOpenPriceHistory != null) {
-                    val priceMeta = if (priceHistoryCount > 0) "$priceHistoryCount catatan" else "Pantau"
+                    val priceMeta = if (priceHistoryCount > 0) {
+                        if (lang == AppLanguage.EN) "$priceHistoryCount logs" else "$priceHistoryCount catatan"
+                    } else {
+                        if (lang == AppLanguage.EN) "Track" else "Pantau"
+                    }
                     LiveToolPill(
-                        label = "Harga Toko",
+                        label = if (lang == AppLanguage.EN) "Price Log" else "Harga Toko",
                         meta = priceMeta,
                         metaColor = colors.inkSecondary,
                         icon = Icons.AutoMirrored.Filled.TrendingDown,
@@ -432,12 +441,12 @@ fun CaptureHomeView(
                 }
                 if (onOpenDietPreferences != null) {
                     val dietMeta = if (activeAllergenCount > 0) {
-                        "$activeAllergenCount alergen"
+                        if (lang == AppLanguage.EN) "$activeAllergenCount allergens" else "$activeAllergenCount alergen"
                     } else {
-                        "Batas ${dailySugarLimitG}g"
+                        if (lang == AppLanguage.EN) "Limit ${dailySugarLimitG}g" else "Batas ${dailySugarLimitG}g"
                     }
                     LiveToolPill(
-                        label = "Atur Diet",
+                        label = if (lang == AppLanguage.EN) "Diet & Allergens" else "Atur Diet",
                         meta = dietMeta,
                         metaColor = colors.emeraldText,
                         icon = Icons.Filled.HealthAndSafety,
@@ -976,8 +985,13 @@ fun ScanErrorView(
                     tint = if (isEmptyDetection) colors.cobaltText else colors.redText,
                     modifier = Modifier.size(20.dp)
                 )
+                val lang = LocalAppLanguage.current
                 Text(
-                    text = if (isEmptyDetection) "Produk Belum Terdeteksi" else "Analisis Gagal",
+                    text = if (isEmptyDetection) {
+                        if (lang == AppLanguage.EN) "No Products Detected Yet" else "Produk Belum Terdeteksi"
+                    } else {
+                        if (lang == AppLanguage.EN) "Analysis Failed" else "Analisis Gagal"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = if (isEmptyDetection) colors.cobaltText else colors.redText
                 )
@@ -1005,7 +1019,10 @@ fun ScanErrorView(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("Foto Lain", color = colors.inkPrimary)
+                    Text(
+                        tr("Other Photo", "Foto Lain"),
+                        color = colors.inkPrimary
+                    )
                 }
 
                 Button(
@@ -1020,7 +1037,7 @@ fun ScanErrorView(
                         .height(48.dp)
                         .testTag("retry_button")
                 ) {
-                    Text("Coba Lagi")
+                    Text(tr("Retry", "Coba Lagi"))
                 }
             }
 

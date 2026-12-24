@@ -42,7 +42,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AllergenOption
+import com.example.model.AppLanguage
 import com.example.model.DietPreferences
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -55,6 +58,8 @@ fun DietPreferencesSheet(
     onSave: (DietPreferences) -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
+    val isEn = lang == AppLanguage.EN
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var sugarLimitG by remember(currentPreferences) {
@@ -65,9 +70,9 @@ fun DietPreferencesSheet(
     }
 
     val sugarPresets = listOf(
-        Triple(50, "50g / hari", "Standar Kemenkes RI"),
-        Triple(35, "35g / hari", "Diet Sedang"),
-        Triple(25, "25g / hari", "Ketat (WHO)")
+        Triple(50, if (isEn) "50g / day" else "50g / hari", if (isEn) "Standard Limit" else "Standar Kemenkes RI"),
+        Triple(35, if (isEn) "35g / day" else "35g / hari", if (isEn) "Moderate Diet" else "Diet Sedang"),
+        Triple(25, if (isEn) "25g / day" else "25g / hari", if (isEn) "Strict (WHO)" else "Ketat (WHO)")
     )
 
     ModalBottomSheet(
@@ -88,13 +93,16 @@ fun DietPreferencesSheet(
         ) {
             Column {
                 Text(
-                    text = "Preferensi Gizi & Alergen",
+                    text = tr("Diet & Allergen Preferences", "Preferensi Gizi & Alergen"),
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.inkPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Atur batas gula harian pribadi dan bahan yang ingin kamu hindari. Peringatan akan muncul otomatis di kartu dan Detail Gizi.",
+                    text = tr(
+                        "Set your personal daily sugar limit and ingredients to avoid. Alerts appear automatically on product cards and details.",
+                        "Atur batas gula harian pribadi dan bahan yang ingin kamu hindari. Peringatan akan muncul otomatis di kartu dan Detail Gizi."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.inkSecondary
                 )
@@ -102,7 +110,7 @@ fun DietPreferencesSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Target Batas Gula Harian",
+                    text = tr("Daily Sugar Limit Target", "Target Batas Gula Harian"),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.inkPrimary
                 )
@@ -149,7 +157,7 @@ fun DietPreferencesSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Alergen / Bahan yang Dihindari",
+                    text = tr("Allergens / Ingredients to Avoid", "Alergen / Bahan yang Dihindari"),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.inkPrimary
                 )
@@ -214,7 +222,7 @@ fun DietPreferencesSheet(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("Batal", color = colors.inkSecondary)
+                    Text(tr("Cancel", "Batal"), color = colors.inkSecondary)
                 }
 
                 Button(
@@ -236,7 +244,7 @@ fun DietPreferencesSheet(
                         .height(48.dp)
                         .testTag("save_diet_prefs_button")
                 ) {
-                    Text("Simpan Preferensi")
+                    Text(tr("Save Preferences", "Simpan Preferensi"))
                 }
             }
         }

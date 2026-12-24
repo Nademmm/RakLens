@@ -36,6 +36,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DailySugarLogRow
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularDisplayStyle
@@ -51,6 +54,8 @@ fun SugarDiarySheet(
     onDismiss: () -> Unit
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
+    val isEn = lang == AppLanguage.EN
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val totalSugar = logs.sumOf { it.sugarGrams }
     val totalProtein = logs.sumOf { it.proteinGrams }
@@ -82,12 +87,16 @@ fun SugarDiarySheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Diary Gula Hari Ini",
+                text = tr("Today's Sugar Diary", "Diary Gula Hari Ini"),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.inkPrimary
             )
             Text(
-                text = "Pantau total asupan gula harianmu terhadap target batas pribadi (${safeLimit}g/hari). Catatan reset otomatis setiap pergantian hari.",
+                text = if (isEn) {
+                    "Track your daily sugar intake against your personal target (${safeLimit}g/day). Resets automatically each day."
+                } else {
+                    "Pantau total asupan gula harianmu terhadap target batas pribadi (${safeLimit}g/hari). Catatan reset otomatis setiap pergantian hari."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.inkSecondary
             )
@@ -113,7 +122,7 @@ fun SugarDiarySheet(
                             color = if (isOver) colors.redText else colors.inkPrimary
                         )
                         Text(
-                            text = "$percent% batas harian",
+                            text = if (isEn) "$percent% of daily limit" else "$percent% batas harian",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (isOver) colors.redText else colors.inkSecondary
                         )
@@ -134,7 +143,11 @@ fun SugarDiarySheet(
                         )
                     }
                     Text(
-                        text = "Total hari ini: $totalKcal kkal • Protein ${ShelfMathEngine.formatDecimal(totalProtein)}g",
+                        text = if (isEn) {
+                            "Today's total: $totalKcal kcal • Protein ${ShelfMathEngine.formatDecimal(totalProtein)}g"
+                        } else {
+                            "Total hari ini: $totalKcal kkal • Protein ${ShelfMathEngine.formatDecimal(totalProtein)}g"
+                        },
                         style = TabularSmallStyle,
                         color = colors.inkSecondary
                     )
@@ -159,12 +172,15 @@ fun SugarDiarySheet(
                             modifier = Modifier.size(28.dp)
                         )
                         Text(
-                            text = "Belum ada konsumsi dicatat hari ini",
+                            text = tr("No intake logged today yet", "Belum ada konsumsi dicatat hari ini"),
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.inkPrimary
                         )
                         Text(
-                            text = "Buka Detail Gizi pada produk hasil scan lalu ketuk \"Catat Dikonsumsi Hari Ini\".",
+                            text = tr(
+                                "Open Nutrition Details on any scanned product and tap \"Log Consumed Today\".",
+                                "Buka Detail Gizi pada produk hasil scan lalu ketuk \"Catat Dikonsumsi Hari Ini\"."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.inkSecondary
                         )
@@ -196,7 +212,11 @@ fun SugarDiarySheet(
                                         color = colors.inkPrimary
                                     )
                                     Text(
-                                        text = "Gula ${ShelfMathEngine.formatDecimal(entry.sugarGrams)}g • Protein ${ShelfMathEngine.formatDecimal(entry.proteinGrams)}g • ${entry.caloriesKcal.toInt()} kkal",
+                                        text = if (isEn) {
+                                            "Sugar ${ShelfMathEngine.formatDecimal(entry.sugarGrams)}g • Protein ${ShelfMathEngine.formatDecimal(entry.proteinGrams)}g • ${entry.caloriesKcal.toInt()} kcal"
+                                        } else {
+                                            "Gula ${ShelfMathEngine.formatDecimal(entry.sugarGrams)}g • Protein ${ShelfMathEngine.formatDecimal(entry.proteinGrams)}g • ${entry.caloriesKcal.toInt()} kkal"
+                                        },
                                         style = TabularSmallStyle,
                                         color = colors.inkSecondary
                                     )
