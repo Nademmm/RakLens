@@ -95,6 +95,7 @@ import com.example.model.RawShelfProduct
 import com.example.model.ScanHistoryEntity
 import com.example.model.ShelfAnalysisResult
 import com.example.ui.CloudUiState
+import com.example.ui.i18n.AppStrings
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
@@ -115,9 +116,29 @@ private val idDateFormat = ThreadLocal.withInitial {
     SimpleDateFormat("dd MMM yyyy • HH:mm", idLocale)
 }
 
-private fun formatTimestampId(timestamp: Timestamp?): String {
-    val date = timestamp?.toDate() ?: return "Baru saja disinkronkan"
-    return idDateFormat.get()!!.format(date)
+private val enDateFormat = ThreadLocal.withInitial {
+    SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.US)
+}
+
+private fun formatTimestampId(timestamp: Timestamp?, lang: AppLanguage = AppLanguage.ID): String {
+    val date = timestamp?.toDate() ?: return if (lang == AppLanguage.EN) "Just synced" else "Baru saja disinkronkan"
+    return if (lang == AppLanguage.EN) enDateFormat.get()!!.format(date) else idDateFormat.get()!!.format(date)
+}
+
+private fun localizeSavingsBadge(raw: String, lang: AppLanguage): String {
+    if (lang != AppLanguage.EN || raw.isBlank()) return raw
+    return raw
+        .replace(Regex("""(\d+),(\d+)"""), "$1.$2")
+        .replace(Regex("""lebih sedikit gula per (\S+) \((\d+)% lebih rendah\)""", RegexOption.IGNORE_CASE), "less sugar per $1 ($2% lower)")
+        .replace(Regex("""lebih sedikit gula (\S+) \((\d+)% lebih rendah\)""", RegexOption.IGNORE_CASE), "less sugar $1 ($2% lower)")
+        .replace(Regex("""^Hemat\s+""", RegexOption.IGNORE_CASE), "Save ")
+        .replace("lebih murah dari opsi termahal", "cheaper than priciest option")
+        .replace("lebih murah dari rata-rata rak", "cheaper than shelf average")
+        .replace("lebih murah", "cheaper")
+        .replace("lebih rendah", "lower")
+        .replace("lebih banyak protein per Rp 10.000", "more protein per Rp 10k")
+        .replace("Harga unit terbaik:", "Best unit price:")
+        .replace("Kadar gula terendah:", "Lowest sugar:")
 }
 
 enum class FavoriteSortMode(val label: String) {
@@ -305,7 +326,7 @@ fun HistoryTabScreen(
                                                 leadingIcon = {
                                                     Icon(
                                                         imageVector = Icons.Filled.Search,
-                                                        contentDescription = "Cari riwayat",
+                                                        contentDescription = tr("Search history", "Cari riwayat"),
                                                         tint = colors.inkSecondary,
                                                         modifier = Modifier.size(18.dp)
                                                     )
@@ -431,29 +452,27 @@ private fun ScanHistoryCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        val lang = LocalAppLanguage.current
+                        Surface(
+                            color = colors.emeraldBg,
+                            shape = RakLensRadii.Pill
                         ) {
-                            Surface(
-                                color = colors.emeraldBg,
-                                shape = RakLensRadii.Pill
-                            ) {
-                                Text(
-                                    text = goal.title.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.emeraldText,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
-                            }
                             Text(
-                                text = formatTimestampId(entry.createdAt),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkMuted,
+                                text = AppStrings.goalTitle(goal, lang).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.emeraldText,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }
+                        Text(
+                            text = formatTimestampId(entry.createdAt, lang),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
                         Text(
                             text = entry.winnerName,
@@ -492,7 +511,7 @@ private fun ScanHistoryCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = entry.heroSavingsBadge,
+                        text = localizeSavingsBadge(entry.heroSavingsBadge, LocalAppLanguage.current),
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.emeraldText,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -862,7 +881,7 @@ fun FavoritesTabScreen(
                                     shape = RakLensRadii.Pill,
                                     placeholder = {
                                         Text(
-                                            text = "Cari produk atau catatan favorit...",
+                                            text = tr("Search favorite product or note...", "Cari produk atau catatan favorit..."),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.inkSecondary
                                         )
@@ -870,7 +889,7 @@ fun FavoritesTabScreen(
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Filled.Search,
-                                            contentDescription = "Cari favorit",
+                                            contentDescription = tr("Search favorites", "Cari favorit"),
                                             tint = colors.inkSecondary,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -880,7 +899,7 @@ fun FavoritesTabScreen(
                                             IconButton(onClick = { searchQuery = "" }) {
                                                 Icon(
                                                     imageVector = Icons.Filled.Close,
-                                                    contentDescription = "Hapus pencarian",
+                                                    contentDescription = tr("Clear search", "Hapus pencarian"),
                                                     tint = colors.inkSecondary,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -1110,9 +1129,12 @@ fun FavoritesTabScreen(
     val favToDelete = pendingDeleteFav
     if (favToDelete != null) {
         ConfirmDeleteDialog(
-            title = "Hapus dari Favorit?",
-            message = "\"${favToDelete.productName}\" akan dihapus dari daftar belanja favorit kamu.",
-            confirmLabel = "Hapus",
+            title = tr("Remove from Favorites?", "Hapus dari Favorit?"),
+            message = tr(
+                "\"${favToDelete.productName}\" will be removed from your shopping list.",
+                "\"${favToDelete.productName}\" akan dihapus dari daftar belanja favorit kamu."
+            ),
+            confirmLabel = tr("Delete", "Hapus"),
             onDismiss = { pendingDeleteFav = null },
             onConfirm = {
                 onDeleteFavorite(favToDelete.id)

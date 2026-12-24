@@ -44,6 +44,7 @@ import com.example.data.local.PriceHistoryRow
 import com.example.domain.ShelfMathEngine
 import com.example.model.AppLanguage
 import com.example.model.RawShelfProduct
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
@@ -91,8 +92,12 @@ object PriceHistoryAnalyzer {
     }
 }
 
-private val priceDateFormat = ThreadLocal.withInitial {
+private val priceDateFormatId = ThreadLocal.withInitial {
     SimpleDateFormat("dd MMM yyyy", Locale.Builder().setLanguage("id").setRegion("ID").build())
+}
+
+private val priceDateFormatEn = ThreadLocal.withInitial {
+    SimpleDateFormat("dd MMM yyyy", Locale.US)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -214,8 +219,9 @@ fun PriceHistorySheet(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Column {
+                                            val df = if (LocalAppLanguage.current == AppLanguage.EN) priceDateFormatEn.get()!! else priceDateFormatId.get()!!
                                             Text(
-                                                text = "${row.storeName} • ${priceDateFormat.get()!!.format(Date(row.recordedAtMillis))}",
+                                                text = "${row.storeName} • ${df.format(Date(row.recordedAtMillis))}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.inkPrimary
                                             )

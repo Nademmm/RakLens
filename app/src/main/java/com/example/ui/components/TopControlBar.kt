@@ -308,7 +308,7 @@ fun TopControlBar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.AccountCircle,
-                                    contentDescription = "Menu akun & pengaturan",
+                                    contentDescription = AppStrings.str(appLanguage, "Account & settings menu", "Menu akun & pengaturan"),
                                     tint = colors.onHeaderPrimary,
                                     modifier = Modifier.size(24.dp)
                                 )

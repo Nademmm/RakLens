@@ -208,7 +208,7 @@ fun ProductDetailContent(
                     }
                     if (item.isWinnerForGoal) {
                         DetailBadge(
-                            text = analysis.goal.winnerBadge,
+                            text = AppStrings.goalWinnerBadge(analysis.goal, analysis.isAllNonFood, lang),
                             bg = colors.emeraldBg,
                             fg = colors.emeraldText,
                             border = colors.emeraldAccent.copy(alpha = 0.45f)
