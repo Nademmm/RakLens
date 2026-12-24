@@ -141,8 +141,10 @@ import com.example.ui.components.PriceHistorySheet
 import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.ProductDetailSheet
 import com.example.ui.components.ProductFilterBar
+import com.example.ui.components.ProfileSheet
 import com.example.ui.components.RankedProductCard
 import com.example.ui.components.ScanErrorView
+import com.example.ui.components.SettingsSheet
 import com.example.ui.components.ShelfProductSearchBar
 import com.example.ui.components.SpatialShelfViewer
 import com.example.ui.components.StagedLoadingView
@@ -328,6 +330,8 @@ private fun RakLensMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(RakLensTab.SCAN) }
     var showDietPrefsSheet by rememberSaveable { mutableStateOf(false) }
+    var showProfileSheet by rememberSaveable { mutableStateOf(false) }
+    var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var showSugarDiarySheet by rememberSaveable { mutableStateOf(false) }
     var showPriceHistorySheet by rememberSaveable { mutableStateOf(false) }
     var showMlDiagnosticsSheet by rememberSaveable { mutableStateOf(false) }
@@ -805,6 +809,14 @@ private fun RakLensMainShell(
                 onOpenDeleteAccountOrData = {
                     logFlow("OPEN_DELETE_DATA_DIALOG")
                     showDeleteAccountDialog = true
+                },
+                onOpenProfile = {
+                    logFlow("OPEN_PROFILE_SHEET")
+                    showProfileSheet = true
+                },
+                onOpenSettings = {
+                    logFlow("OPEN_SETTINGS_SHEET")
+                    showSettingsSheet = true
                 }
             )
         },
@@ -1680,6 +1692,61 @@ private fun RakLensMainShell(
 
     if (showOnboarding) {
         OnboardingDialog(onFinish = onDismissOnboarding)
+    }
+
+    if (showProfileSheet) {
+        ProfileSheet(
+            isSignedIn = user != null,
+            userDisplayName = user?.displayName,
+            userEmail = user?.email,
+            dietPreferences = dietPreferences,
+            onSignInClick = {
+                logFlow("AUTH_SIGN_IN_CLICK")
+                onRequestSignIn()
+            },
+            onSignOutClick = {
+                logFlow("AUTH_SIGN_OUT")
+                signOut(credentialManager = credentialManager, scope = scope)
+            },
+            onOpenDietPreferences = {
+                logFlow("OPEN_DIET_PREFERENCES")
+                showDietPrefsSheet = true
+            },
+            onOpenDeleteAccountOrData = {
+                logFlow("OPEN_DELETE_DATA_DIALOG")
+                showDeleteAccountDialog = true
+            },
+            onDismiss = { showProfileSheet = false }
+        )
+    }
+
+    if (showSettingsSheet) {
+        SettingsSheet(
+            appLanguage = appLanguage,
+            onChangeLanguage = { lang ->
+                logFlow("LANG_CHANGE lang=${lang.code}")
+                onChangeLanguage(lang)
+            },
+            currencyOverride = currencyOverride,
+            onChangeCurrencyOverride = { cur ->
+                logFlow("CURRENCY_CHANGE code=${cur?.code ?: "AUTO"}")
+                onChangeCurrencyOverride(cur)
+            },
+            darkTheme = darkTheme,
+            onToggleDarkTheme = { enabled ->
+                logFlow("THEME_TOGGLE dark=$enabled")
+                onToggleDarkTheme(enabled)
+            },
+            onOpenMlDiagnostics = {
+                logFlow("OPEN_ML_DIAGNOSTICS")
+                showMlDiagnosticsSheet = true
+            },
+            onOpenPrivacyPolicy = {
+                logFlow("OPEN_PRIVACY_POLICY")
+                showPrivacyPolicyDialog = true
+            },
+            onDismiss = { showSettingsSheet = false }
+        )
     }
 
     if (uiState.showManualAddSheet) {

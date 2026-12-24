@@ -29,13 +29,16 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalDrink
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,6 +101,8 @@ fun TopControlBar(
     onOpenMlDiagnostics: (() -> Unit)? = null,
     onOpenPrivacyPolicy: (() -> Unit)? = null,
     onOpenDeleteAccountOrData: (() -> Unit)? = null,
+    onOpenProfile: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = RakLensThemeTokens.colors
@@ -236,35 +241,8 @@ fun TopControlBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Instant 1-tap Bilingual Toggle (EN / ID)
-                    Surface(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onChangeLanguage(if (appLanguage == AppLanguage.EN) AppLanguage.ID else AppLanguage.EN)
-                        },
-                        shape = RakLensRadii.Pill,
-                        color = colors.headerRaised,
-                        border = BorderStroke(1.dp, colors.headerBorder),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("language_toggle_pill")
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (appLanguage == AppLanguage.EN) "EN" else "ID",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.onHeaderPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
                     if (showRescanButton) {
                         Surface(
                             onClick = onRescanClick,
@@ -369,56 +347,104 @@ fun TopControlBar(
                                 )
                             }
                             HorizontalDivider(color = colors.borderHairline)
+                            if (onOpenProfile != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = AppStrings.str(appLanguage, "Profile & Account", "Profil & Akun"),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Person,
+                                            contentDescription = null,
+                                            tint = colors.emeraldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenProfile()
+                                    },
+                                    modifier = Modifier.testTag("profile_menu_item")
+                                )
+                            }
+                            if (onOpenSettings != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = AppStrings.str(appLanguage, "Settings", "Pengaturan"),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Settings,
+                                            contentDescription = null,
+                                            tint = colors.emeraldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onOpenSettings()
+                                    },
+                                    modifier = Modifier.testTag("settings_menu_item")
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
-                                    val curText = currencyOverride?.displayLabel ?: "Auto (OCR)"
+                                    val nextLabel = if (appLanguage == AppLanguage.EN) "EN -> ID" else "ID -> EN"
                                     Text(
-                                        text = if (appLanguage == AppLanguage.EN) "Currency: $curText" else "Mata Uang: $curText",
+                                        text = AppStrings.str(appLanguage, "Language: $nextLabel", "Bahasa: $nextLabel"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = colors.inkPrimary
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Filled.LocalOffer,
+                                        imageVector = Icons.Filled.Language,
                                         contentDescription = null,
                                         tint = colors.emeraldText,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 },
                                 onClick = {
-                                    val cycle = listOf<RetailCurrency?>(null, RetailCurrency.IDR, RetailCurrency.USD)
-                                    val nextIdx = (cycle.indexOf(currencyOverride).takeIf { it >= 0 } ?: 0)
-                                    onChangeCurrencyOverride(cycle[(nextIdx + 1) % cycle.size])
+                                    onChangeLanguage(if (appLanguage == AppLanguage.EN) AppLanguage.ID else AppLanguage.EN)
                                 },
-                                modifier = Modifier.testTag("currency_cycle_menu_item")
+                                modifier = Modifier.testTag("language_menu_item")
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (darkTheme) {
-                                            if (appLanguage == AppLanguage.EN) "Light Mode" else "Mode Terang"
-                                        } else {
-                                            if (appLanguage == AppLanguage.EN) "Dark Mode" else "Mode Gelap"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                        contentDescription = null,
-                                        tint = colors.emeraldText,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    accountMenuExpanded = false
-                                    onToggleDarkTheme(!darkTheme)
-                                },
-                                modifier = Modifier.testTag("theme_toggle_menu_item")
-                            )
+                            if (onOpenSettings == null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (darkTheme) {
+                                                if (appLanguage == AppLanguage.EN) "Light Mode" else "Mode Terang"
+                                            } else {
+                                                if (appLanguage == AppLanguage.EN) "Dark Mode" else "Mode Gelap"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.inkPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                            contentDescription = null,
+                                            tint = colors.emeraldText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        accountMenuExpanded = false
+                                        onToggleDarkTheme(!darkTheme)
+                                    },
+                                    modifier = Modifier.testTag("theme_toggle_menu_item")
+                                )
+                            }
                             if (onOpenDietPreferences != null) {
                                 DropdownMenuItem(
                                     text = {
@@ -491,129 +517,131 @@ fun TopControlBar(
                                     modifier = Modifier.testTag("price_history_menu_item")
                                 )
                             }
-                            if (onOpenPrivacyPolicy != null) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = AppStrings.str(appLanguage, "Privacy Policy", "Kebijakan Privasi"),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.inkPrimary
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.PrivacyTip,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        accountMenuExpanded = false
-                                        onOpenPrivacyPolicy()
-                                    },
-                                    modifier = Modifier.testTag("privacy_policy_menu_item")
-                                )
-                            }
-                            if (onOpenMlDiagnostics != null) {
-                                HorizontalDivider(color = colors.borderHairline)
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = AppStrings.str(appLanguage, "ML Diagnostics (Advanced)", "Pengaturan Pengenalan (Lanjutan)"),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = colors.inkSecondary
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Memory,
-                                            contentDescription = null,
-                                            tint = colors.inkMuted,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        accountMenuExpanded = false
-                                        onOpenMlDiagnostics()
-                                    },
-                                    modifier = Modifier.testTag("ml_diagnostics_menu_item")
-                                )
-                            }
-                            if (onOpenDeleteAccountOrData != null) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (isSignedIn) {
-                                                AppStrings.str(appLanguage, "Delete Account & Data", "Hapus Akun & Data")
-                                            } else {
-                                                AppStrings.str(appLanguage, "Clear Local Data", "Hapus Data Lokal")
-                                            },
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.redText
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteForever,
-                                            contentDescription = null,
-                                            tint = colors.redText,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        accountMenuExpanded = false
-                                        onOpenDeleteAccountOrData()
-                                    },
-                                    modifier = Modifier.testTag("delete_account_menu_item")
-                                )
-                            }
-                            if (isSignedIn) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = AppStrings.str(appLanguage, "Sign Out", "Keluar Akun"),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.redText
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                                            contentDescription = null,
-                                            tint = colors.redText,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        accountMenuExpanded = false
-                                        onSignOutClick()
-                                    },
-                                    modifier = Modifier.testTag("sign_out_menu_item")
-                                )
-                            } else {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = AppStrings.str(appLanguage, "Sign In with Google", "Masuk dengan Google"),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.emeraldText
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Login,
-                                            contentDescription = null,
-                                            tint = colors.emeraldText,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        accountMenuExpanded = false
-                                        onSignInClick()
-                                    },
-                                    modifier = Modifier.testTag("sign_in_menu_item")
-                                )
+                            if (onOpenProfile == null) {
+                                if (onOpenPrivacyPolicy != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = AppStrings.str(appLanguage, "Privacy Policy", "Kebijakan Privasi"),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = colors.inkPrimary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.PrivacyTip,
+                                                contentDescription = null,
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            accountMenuExpanded = false
+                                            onOpenPrivacyPolicy()
+                                        },
+                                        modifier = Modifier.testTag("privacy_policy_menu_item")
+                                    )
+                                }
+                                if (onOpenMlDiagnostics != null) {
+                                    HorizontalDivider(color = colors.borderHairline)
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = AppStrings.str(appLanguage, "ML Diagnostics (Advanced)", "Pengaturan Pengenalan (Lanjutan)"),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colors.inkSecondary
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.Memory,
+                                                contentDescription = null,
+                                                tint = colors.inkMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            accountMenuExpanded = false
+                                            onOpenMlDiagnostics()
+                                        },
+                                        modifier = Modifier.testTag("ml_diagnostics_menu_item")
+                                    )
+                                }
+                                if (onOpenDeleteAccountOrData != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isSignedIn) {
+                                                    AppStrings.str(appLanguage, "Delete Account & Data", "Hapus Akun & Data")
+                                                } else {
+                                                    AppStrings.str(appLanguage, "Clear Local Data", "Hapus Data Lokal")
+                                                },
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = colors.redText
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteForever,
+                                                contentDescription = null,
+                                                tint = colors.redText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            accountMenuExpanded = false
+                                            onOpenDeleteAccountOrData()
+                                        },
+                                        modifier = Modifier.testTag("delete_account_menu_item")
+                                    )
+                                }
+                                if (isSignedIn) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = AppStrings.str(appLanguage, "Sign Out", "Keluar Akun"),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = colors.redText
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                                contentDescription = null,
+                                                tint = colors.redText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            accountMenuExpanded = false
+                                            onSignOutClick()
+                                        },
+                                        modifier = Modifier.testTag("sign_out_menu_item")
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = AppStrings.str(appLanguage, "Sign In with Google", "Masuk dengan Google"),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = colors.emeraldText
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Login,
+                                                contentDescription = null,
+                                                tint = colors.emeraldText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            accountMenuExpanded = false
+                                            onSignInClick()
+                                        },
+                                        modifier = Modifier.testTag("sign_in_menu_item")
+                                    )
+                                }
                             }
                         }
                     }
