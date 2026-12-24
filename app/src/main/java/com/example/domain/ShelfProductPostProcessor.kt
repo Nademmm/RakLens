@@ -256,12 +256,22 @@ object ShelfProductPostProcessor {
 
         if (!hasSpecificIdentity) return true
 
-        // Only drop low-confidence items if they are truly tiny specks or unanchored single-word guesses
-        // without an identified brand. Preserve real edge/small products when brand is explicitly read.
-        if (item.confidence == DetectionConfidence.LOW && item.isPriceEstimated) {
-            val isTinyBox = boxW < 16 || boxH < 16 || (boxW * boxH) < 400
-            val isUnbrandedWeakSingleToken = specificBrandTokens.isEmpty() && specificNameTokens.size <= 1
-            if (isTinyBox || isUnbrandedWeakSingleToken) {
+        val uncertainHedgeWords = setOf(
+            "mungkin", "mirip", "sepertinya", "kemungkinan", "terpotong", "tertutup",
+            "possibly", "unclear", "blurry", "unreadable", "obscured", "cut", "partial"
+        )
+        if (nameTokens.any { it in uncertainHedgeWords }) return true
+
+        // Strict anti-bias filter for LOW-confidence detections:
+        // Reject tiny specks, heavily cut-off border slivers, or unbranded unverified-price guesses
+        // so unreadable items go to skippedObscuredCount while real branded edge bottles stay preserved.
+        if (item.confidence == DetectionConfidence.LOW) {
+            val isTinyBox = boxW < 16 || boxH < 16 || (boxW * boxH) < 700
+            val isEdgeSliver = ((item.box2d.safeXmin <= 4 || item.box2d.safeXmax >= 996) && boxW < 36) ||
+                ((item.box2d.safeYmin <= 4 || item.box2d.safeYmax >= 996) && boxH < 36)
+            val isWeakUnverifiedGuess = item.isPriceEstimated &&
+                specificBrandTokens.isEmpty() && specificNameTokens.size <= 1
+            if (isTinyBox || isEdgeSliver || isWeakUnverifiedGuess) {
                 return true
             }
         }

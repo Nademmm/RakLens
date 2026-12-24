@@ -57,16 +57,17 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val TAG = "ShelfScannerRepo"
-private const val PRIMARY_TIMEOUT_MS = 20_000L
-private const val SECONDARY_TIMEOUT_MS = 20_000L
-private const val FALLBACK_TIMEOUT_MS = 15_000L
-private const val RESCUE_TIMEOUT_MS = 12_000L
+private const val PRIMARY_TIMEOUT_MS = 32_000L
+private const val SECONDARY_TIMEOUT_MS = 32_000L
+private const val DENSE_TIMEOUT_MS = 48_000L
+private const val FALLBACK_TIMEOUT_MS = 20_000L
+private const val RESCUE_TIMEOUT_MS = 22_000L
 private const val PRIMARY_RETRY_BACKOFF_MS = 600L
 private const val FALLBACK_RETRY_BACKOFF_MS = 900L
 private const val FINAL_OVERLOAD_RETRY_BACKOFF_MS = 1_200L
 private const val MODEL_UNAVAILABLE_COOLDOWN_MS = 30 * 60 * 1_000L
-private const val MODEL_QUOTA_COOLDOWN_MS = 90 * 1_000L
-private const val MODEL_OVERLOAD_COOLDOWN_MS = 45 * 1_000L
+private const val MODEL_QUOTA_COOLDOWN_MS = 60 * 1_000L
+private const val MODEL_OVERLOAD_COOLDOWN_MS = 20 * 1_000L
 private const val MAX_SCAN_CACHE_ENTRIES = 12
 private const val FALLBACK_LOW_RECALL_RESCUE_THRESHOLD = 5
 private const val PRIMARY_MAX_OUTPUT_TOKENS = 20_480
@@ -235,7 +236,7 @@ class ShelfScannerRepository(
         Firebase.ai.generativeModel(
             modelName = "gemini-helium",
             generationConfig = buildConfig(ThinkingLevel.LOW, PRIMARY_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 30_000L)
+            requestOptions = RequestOptions(timeoutInMillis = 40_000L)
         )
     }
 
@@ -243,7 +244,7 @@ class ShelfScannerRepository(
         Firebase.ai.generativeModel(
             modelName = "gemini-helium",
             generationConfig = buildConfig(ThinkingLevel.LOW, DEEP_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 34_000L)
+            requestOptions = RequestOptions(timeoutInMillis = 52_000L)
         )
     }
 
@@ -251,7 +252,7 @@ class ShelfScannerRepository(
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
             generationConfig = buildConfig(ThinkingLevel.LOW, PRIMARY_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 30_000L)
+            requestOptions = RequestOptions(timeoutInMillis = 40_000L)
         )
     }
 
@@ -259,7 +260,7 @@ class ShelfScannerRepository(
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
             generationConfig = buildConfig(ThinkingLevel.LOW, DEEP_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 34_000L)
+            requestOptions = RequestOptions(timeoutInMillis = 52_000L)
         )
     }
 
@@ -267,7 +268,7 @@ class ShelfScannerRepository(
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildConfig(ThinkingLevel.MINIMAL, FALLBACK_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 16_000L)
+            requestOptions = RequestOptions(timeoutInMillis = 22_000L)
         )
     }
 
@@ -623,13 +624,15 @@ class ShelfScannerRepository(
             "Tulis 'shelf_summary' dan 'short_insight' dalam Bahasa Indonesia yang ringkas."
         }
         val promptText = """
-            Global & Indonesian retail shelf auditor and nutritionist. Primary task: DETECT 100% OF VISIBLE UNIQUE PRODUCTS WITHOUT MISSING ANY!
+            Global & Indonesian retail shelf auditor and nutritionist. Primary task: DETECT ALL CLEARLY IDENTIFIABLE UNIQUE PRODUCTS WITHOUT HALLUCINATING OR GUESSING UNREADABLE ITEMS!
             Perform a SYSTEMATIC MATRIX SWEEP across the entire photo:
             - Sweep each shelf row one by one: TOP ROW (left -> center -> right), MIDDLE ROW (left -> center -> right), to BOTTOM ROW (left -> center -> right).
-            - Extract ALL unique SKUs (1-50 products) visible in frame, both 'food_beverage' and 'non_food' (shampoo/soap/detergent/cleaner/tissue/diapers/skincare/pet_food/batteries).
-            - NEVER stop early or skip small, angled, corner/edge items, or bottom-shelf products!
-            Mandatory Rules:
-            1. Zero Missed Items: If a product's brand, shape, or variant color is visible to a human eye, ALWAYS include it in 'products'. NEVER drop a visible front item into 'skipped_obscured_count' just because its price tag is missing/cropped (set price_evidence: null, is_price_estimated: true, visibility_confidence: 'medium' or 'low'). Count 'skipped_obscured_count' ONLY for background silhouettes >90% blocked behind front items.
+            - Extract ALL clearly identifiable unique SKUs (1-50 products) visible in frame, both 'food_beverage' and 'non_food' (shampoo/soap/detergent/cleaner/tissue/diapers/skincare/pet_food/batteries).
+            Mandatory 3-Class Visibility & Anti-Bias Rules:
+            1. Strict Separation (Identifiable vs Unidentifiable vs Non-Product):
+               - CLASS A (Include in 'products'): Front-facing products where the brand or product name/logo is genuinely readable or unmistakably recognizable. If the product is clearly identified but only its price tag is missing/cropped, STILL include it with price_evidence: null, is_price_estimated: true, visibility_confidence: 'medium'.
+               - CLASS B (DO NOT GUESS -> increment 'skipped_obscured_count'): Items >50% blocked, severely blurred, cut-off edge slivers, back-row silhouettes, or packs where you would have to guess the brand/variant from color/shape alone. NEVER hallucinate or invent a product name! Count them in 'skipped_obscured_count' instead so ranking stays 100% bias-free.
+               - CLASS C (Ignore completely): Empty shelf gaps, price rails, promo wobblers without products, reflections, hands, or store fixtures.
             2. Smart Anti-Duplicate vs Distinct Variants: Merge into 1 entry + 'facing_count' ONLY when brand, flavor/variant/color, AND net size are 100% identical. Neighboring items of the same brand with DIFFERENT COLOR, FLAVOR, or SIZE (e.g. 250ml vs 1L, 12 fl oz vs 20 fl oz, Chocolate vs Strawberry) are DISTINCT SKUs!
             3. Price, Currency & Net Content: Copy the exact shelf price tag into 'price_evidence' (including currency symbol like Rp, $, €, £, S$, ¥; use final promo price if crossed out) + 'is_price_estimated': false; if unreadable, set null + true. Support metric & imperial units (ml, L, fl oz, g, kg, oz, lb, pcs, sheets/lembar, roll) and multipacks (e.g. 6 x 200ml = 1200ml). Convert 1L=1000ml, 1kg=1000g.
             4. Category & Nutrition: 'non_food' must have sugar=0, protein=0, calories=0, is_nutrition_estimated=false. 'food_beverage' must report TOTAL nutrition for 1 whole pack (per serving x servings_per_pack; plain water=0).
@@ -2023,9 +2026,9 @@ class ShelfScannerRepository(
                 $alreadyListed
                 $uncoveredSection
                 TASK: Inspect every shelf gap NOT covered above, across top, middle, and bottom rows plus left/right edges.
-                1. Extract ALL OTHER visible unique products (different brand, different packaging color/flavor/variant next to existing items, or different size, both food_beverage and non_food).
-                2. DO NOT repeat products whose brand + variant + size already match the list above.
-                3. If the price tag is missing/cropped or the pack is small/angled at the edge, STILL include it with price_evidence: null and is_price_estimated: true.
+                1. Extract ONLY clearly identifiable OTHER unique products whose brand/label is actually readable (different brand, variant, or size, both food_beverage and non_food).
+                2. DO NOT repeat products whose brand + variant + size already match the list above, and NEVER guess/hallucinate obscured, blurry, or heavily cut-off items (count those in skipped_obscured_count instead).
+                3. If a clearly identified product is only missing its price tag, include it with price_evidence: null and is_price_estimated: true.
                 4. Write 'short_insight' (<= 4 words in $insightLang) or null. Return up to 30 additional products in JSON matching the schema.
             """.trimIndent()
 
@@ -2296,7 +2299,7 @@ class ShelfScannerRepository(
                 baseModelName = "gemini-helium",
                 label = if (useDeepThinking) "gemini-helium-dense" else "gemini-helium",
                 model = if (useDeepThinking) heliumDeepModel else heliumModel,
-                timeoutMs = if (useDeepThinking) 24_000L else PRIMARY_TIMEOUT_MS,
+                timeoutMs = if (useDeepThinking) DENSE_TIMEOUT_MS else PRIMARY_TIMEOUT_MS,
                 isWeakFallback = false,
                 retryBackoffsMs = emptyList()
             ),
@@ -2304,7 +2307,7 @@ class ShelfScannerRepository(
                 baseModelName = "gemini-4-hydrogen",
                 label = if (useDeepThinking) "gemini-4-hydrogen-dense" else "gemini-4-hydrogen",
                 model = if (useDeepThinking) hydrogenDeepModel else hydrogenModel,
-                timeoutMs = if (useDeepThinking) 24_000L else SECONDARY_TIMEOUT_MS,
+                timeoutMs = if (useDeepThinking) DENSE_TIMEOUT_MS else SECONDARY_TIMEOUT_MS,
                 isWeakFallback = false,
                 retryBackoffsMs = emptyList()
             ),
@@ -2340,9 +2343,8 @@ class ShelfScannerRepository(
                 } catch (e: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
                     lastError = e
-                    if (!tier.isWeakFallback) {
-                        markModelCooldown(tier.baseModelName, MODEL_OVERLOAD_COOLDOWN_MS)
-                    }
+                    // Do NOT penalize flagship Helium/Hydrogen with a cooldown after a single dense-shelf timeout
+                    // so the next scan still prioritizes Helium & Hydrogen instead of jumping to 3.5-flash-lite.
                     Log.w(TAG, "Model tier (${tier.label}) timed out after ${tier.timeoutMs}ms", e)
                     if (pendingTiers.isNotEmpty()) {
                         onStatus("${tier.label} butuh waktu lama, beralih ke ${pendingTiers.first().label}...")
