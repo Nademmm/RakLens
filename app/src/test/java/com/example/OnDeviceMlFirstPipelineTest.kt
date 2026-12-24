@@ -1513,9 +1513,19 @@ class OnDeviceMlFirstPipelineTest {
         val shareEn = ShelfMathEngine.buildShareSummaryText(usdEval, AppLanguage.EN)
         assertTrue("Share text must be English & USD, got $shareEn", shareEn.contains("#1 Pick") && shareEn.contains("$2.99"))
 
-        // 6. Currency conversion: 18,000 IDR -> ~$1.13 USD (not $18,000!), and identity conversion returns exact original
+        // 6. Currency conversion & magnitude guard:
+        //    - 18,000 IDR -> ~$1.13 USD (not $18,000!)
+        //    - Indonesian shelf prices (4000, 3100, 3000) MUST NEVER be classified as USD even if hint=USD
         val convertedUsd = RetailCurrency.convert(18_000.0, RetailCurrency.IDR, RetailCurrency.USD)
         assertTrue("18,000 IDR should convert to ~$1.13 USD, got $convertedUsd", convertedUsd in 0.90..1.50)
         assertEquals(18_000.0, RetailCurrency.convert(18_000.0, RetailCurrency.IDR, RetailCurrency.IDR), 0.001)
+        assertEquals(
+            RetailCurrency.IDR,
+            RetailCurrency.inferActualCurrency(listOf(4000.0, 3100.0, 3000.0), listOf(null, null, null), hintCurrency = RetailCurrency.USD)
+        )
+        assertEquals(
+            RetailCurrency.USD,
+            RetailCurrency.inferActualCurrency(listOf(2.99, 3.49), listOf("$2.99", "$3.49"), hintCurrency = RetailCurrency.IDR)
+        )
     }
 }

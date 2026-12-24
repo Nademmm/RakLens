@@ -391,7 +391,7 @@ fun ProductDetailContent(
             }
 
             // Deterministic GGL Grade A-D Card (Honest: Unverified if still AI estimate)
-            val gradeResult = NutritionGradeCalculator.evaluate(product)
+            val gradeResult = NutritionGradeCalculator.evaluate(product, lang)
             val (gBg, gFg, gBorder) = when (gradeResult.grade) {
                 NutritionGrade.A -> Triple(colors.emeraldBg, colors.emeraldText, colors.emeraldAccent.copy(alpha = 0.45f))
                 NutritionGrade.B -> Triple(colors.cobaltBg, colors.cobaltText, colors.cobaltAccent.copy(alpha = 0.45f))

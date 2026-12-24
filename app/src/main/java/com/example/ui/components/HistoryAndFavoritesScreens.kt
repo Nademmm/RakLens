@@ -462,7 +462,7 @@ private fun ScanHistoryCard(
                         )
 
                         Text(
-                            text = "${ShelfMathEngine.formatIdr(entry.winnerPricePer100)}${ShelfMathEngine.unitPriceShortSuffix(entry.winnerUnit)} • ${entry.itemCount} produk" +
+                            text = "${ShelfMathEngine.formatIdr(entry.winnerPricePer100)}${ShelfMathEngine.unitPriceShortSuffix(entry.winnerUnit)} • ${entry.itemCount} ${tr("items", "produk")}" +
                                 if (entry.storeName.isNotBlank()) " • ${entry.storeName}" else "",
                             style = TabularSmallStyle,
                             color = colors.emeraldText
@@ -478,7 +478,7 @@ private fun ScanHistoryCard(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Hapus riwayat ${entry.winnerName}",
+                        contentDescription = tr("Delete history ${entry.winnerName}", "Hapus riwayat ${entry.winnerName}"),
                         tint = colors.inkSecondary
                     )
                 }
@@ -516,7 +516,10 @@ private fun ScanHistoryCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Buka hasil (${entry.summaryItems.size.coerceAtLeast(entry.itemCount)} produk) • Ganti tujuan & edit",
+                        text = tr(
+                            "Open results (${entry.summaryItems.size.coerceAtLeast(entry.itemCount)} items) • Switch goal & edit",
+                            "Buka hasil (${entry.summaryItems.size.coerceAtLeast(entry.itemCount)} produk) • Ganti tujuan & edit"
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.inkPrimary,
                         maxLines = 1,
@@ -773,9 +776,15 @@ fun FavoritesTabScreen(
                                                 }
                                                 Text(
                                                     text = if (isOverBudget) {
-                                                        "Melebihi budget sebesar ${ShelfMathEngine.formatIdr(diff)} (Total daftar: ${ShelfMathEngine.formatIdr(grandTotal)})"
+                                                        tr(
+                                                            "Over budget by ${ShelfMathEngine.formatIdr(diff)} (List total: ${ShelfMathEngine.formatIdr(grandTotal)})",
+                                                            "Melebihi budget sebesar ${ShelfMathEngine.formatIdr(diff)} (Total daftar: ${ShelfMathEngine.formatIdr(grandTotal)})"
+                                                        )
                                                     } else {
-                                                        "Sisa budget: ${ShelfMathEngine.formatIdr(diff)}"
+                                                        tr(
+                                                            "Remaining budget: ${ShelfMathEngine.formatIdr(diff)}",
+                                                            "Sisa budget: ${ShelfMathEngine.formatIdr(diff)}"
+                                                        )
                                                     },
                                                     style = TabularSmallStyle,
                                                     color = if (isOverBudget) colors.redText else colors.emeraldText
@@ -1000,7 +1009,7 @@ fun FavoritesTabScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Belum ada produk pada filter ini.",
+                                            text = tr("No products in this filter.", "Belum ada produk pada filter ini."),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.inkSecondary
                                         )
@@ -1008,7 +1017,7 @@ fun FavoritesTabScreen(
                                             categoryFilter = "ALL"
                                             searchQuery = ""
                                         }) {
-                                            Text("Tampilkan Semua", color = colors.cobaltText)
+                                            Text(tr("Show All", "Tampilkan Semua"), color = colors.cobaltText)
                                         }
                                     }
                                 }
@@ -1115,9 +1124,12 @@ fun FavoritesTabScreen(
     if (showClearPurchasedDialog) {
         val count = (state as? CloudUiState.Success)?.data?.count { it.purchased } ?: 0
         ConfirmDeleteDialog(
-            title = "Bersihkan Item Sudah Dibeli?",
-            message = "$count produk yang sudah dicentang akan dihapus dari daftar belanja kamu.",
-            confirmLabel = "Bersihkan",
+            title = tr("Clear Purchased Items?", "Bersihkan Item Sudah Dibeli?"),
+            message = tr(
+                "$count checked items will be removed from your shopping list.",
+                "$count produk yang sudah dicentang akan dihapus dari daftar belanja kamu."
+            ),
+            confirmLabel = tr("Clear", "Bersihkan"),
             onDismiss = { showClearPurchasedDialog = false },
             onConfirm = {
                 onClearPurchased()

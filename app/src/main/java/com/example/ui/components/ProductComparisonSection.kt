@@ -651,7 +651,7 @@ fun RankedProductCard(
                             else -> Triple(colors.redBg, colors.redText, colors.redAccent.copy(alpha = 0.4f))
                         }
                         BadgePill(
-                            text = "GGL ${ggl.grade.code}",
+                            text = "${tr("Grade", "GGL")} ${ggl.grade.code}",
                             bgColor = gglBg,
                             textColor = gglFg,
                             borderColor = gglBorder

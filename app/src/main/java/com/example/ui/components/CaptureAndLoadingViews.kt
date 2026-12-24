@@ -519,7 +519,7 @@ fun CaptureHomeView(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Foto #${idx + 1}",
+                                        text = if (lang == AppLanguage.EN) "Photo #${idx + 1}" else "Foto #${idx + 1}",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = colors.inkPrimary,
                                         modifier = Modifier.weight(1f)
@@ -536,7 +536,7 @@ fun CaptureHomeView(
                                             .height(40.dp)
                                             .testTag("process_offline_${item.id}")
                                     ) {
-                                        Text("Analisis", style = MaterialTheme.typography.labelMedium)
+                                        Text(if (lang == AppLanguage.EN) "Analyze" else "Analisis", style = MaterialTheme.typography.labelMedium)
                                     }
                                     if (onRemoveOfflineItem != null) {
                                         IconButton(onClick = { onRemoveOfflineItem(item) }) {

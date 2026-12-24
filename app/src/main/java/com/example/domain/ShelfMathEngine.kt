@@ -793,7 +793,10 @@ object ShelfMathEngine {
                 val lowestProt = foodPeers.minByOrNull { it.proteinPer10kIdr }
                 if (lowestProt != null && lowestProt.product.id != winner.product.id && winner.proteinPer10kIdr > lowestProt.proteinPer10kIdr) {
                     val diff = winner.proteinPer10kIdr - lowestProt.proteinPer10kIdr
-                    val badge = if (isEn) "+${formatDecimal(diff)}g more protein per 10k spend"
+                    val spendUnit = if (currency.decimals > 0) 10.0 else 10_000.0
+                    val spendScale = spendUnit / 10_000.0
+                    val diffScaled = diff * spendScale
+                    val badge = if (isEn) "+${formatDecimal(diffScaled)}g more protein per ${formatMoney(spendUnit, currency)}"
                     else "+${formatDecimal(diff)}g protein lebih banyak per Rp 10.000"
                     val reason = if (isEn) "Delivers ${formatDecimal(winner.product.proteinGPerPack)}g protein/pack at ${formatMoney(winner.pricePer100Unit, currency)}$suffix."
                     else "Menghasilkan ${formatDecimal(winner.proteinPer10kIdr)}g protein/Rp 10rb (${formatDecimal(winner.product.proteinGPerPack)}g per kemasan)."

@@ -404,10 +404,15 @@ class ShelfScannerRepository(
         getCachedShelfResponse(fingerprint)?.let { cached ->
             Log.d(TAG, "Cache hit for shelf photo ($fingerprint); skipping API call to save quota.")
             onStageText(if (isEn) "Loading verified results from local cache..." else "Memuat hasil terverifikasi dari cache lokal...")
+            val trueCachedCurrency = RetailCurrency.inferActualCurrency(
+                prices = cached.products.map { it.priceIdr },
+                priceEvidences = cached.products.map { it.priceEvidence },
+                hintCurrency = cached.detectedCurrency
+            )
             return cached.copy(
                 llmCallsMade = 0,
                 modelUsed = "local-cache",
-                detectedCurrency = currencyOverride ?: cached.detectedCurrency
+                detectedCurrency = trueCachedCurrency
             )
         }
 
@@ -417,7 +422,8 @@ class ShelfScannerRepository(
             .asSequence()
             .mapNotNull { RetailCurrency.detectFromText(it.text) }
             .firstOrNull()
-        val resolvedCurrency = currencyOverride ?: ocrCurrency ?: RetailCurrency.IDR
+        // Never treat display currencyOverride as the shelf's actual native currency during OCR/scanning!
+        val resolvedCurrency = ocrCurrency ?: RetailCurrency.IDR
 
         // Phase 1-4: On-Device ML First Pass (Visual Embeddings + Detector + Optional Gemini Nano)
         val hybridPass = hybridRecognizer?.let { recognizer ->
@@ -744,11 +750,11 @@ class ShelfScannerRepository(
         // Cross-verify LLM prices & net content against full-resolution 1920px ML Kit OCR (with 10x zero-drop & pack-size auto-correction)
         val crossVerifiedProducts = crossVerifyProductsWithLocalOcr(rescuedResponse.products, ocrHints, cloudProfiles)
 
-        val evidenceCurrency = crossVerifiedProducts
-            .asSequence()
-            .mapNotNull { it.priceEvidence?.let(RetailCurrency::detectFromText) }
-            .firstOrNull()
-        val finalCurrency = currencyOverride ?: ocrCurrency ?: evidenceCurrency ?: RetailCurrency.IDR
+        val finalCurrency = RetailCurrency.inferActualCurrency(
+            prices = crossVerifiedProducts.map { it.priceIdr },
+            priceEvidences = crossVerifiedProducts.map { it.priceEvidence },
+            hintCurrency = ocrCurrency
+        )
 
         val finalResponse = rescuedResponse.copy(
             products = crossVerifiedProducts,

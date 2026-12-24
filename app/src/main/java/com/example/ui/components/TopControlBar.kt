@@ -118,15 +118,15 @@ fun TopControlBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 // Interactive Top-Left Identity + Live Goal Switcher when goal bar is tucked away
-                Box(modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)) {
+                Box(modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .clip(RakLensRadii.Input)
                             .then(
@@ -139,11 +139,11 @@ fun TopControlBar(
                                     Modifier
                                 }
                             )
-                            .padding(end = 6.dp, top = 2.dp, bottom = 2.dp)
+                            .padding(end = 4.dp, top = 2.dp, bottom = 2.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(colors.ctaContainer),
                             contentAlignment = Alignment.Center
@@ -152,7 +152,7 @@ fun TopControlBar(
                                 imageVector = Icons.Filled.CenterFocusStrong,
                                 contentDescription = AppStrings.str(appLanguage, "RakLens icon", "Ikon RakLens"),
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -160,7 +160,8 @@ fun TopControlBar(
                                 text = "RakLens",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = colors.onHeaderPrimary,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
                             )
                             if (!showGoalBar) {
                                 Row(
@@ -251,7 +252,7 @@ fun TopControlBar(
                             .testTag("language_toggle_pill")
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 11.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -272,13 +273,13 @@ fun TopControlBar(
                             border = BorderStroke(1.dp, colors.headerBorder),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .height(40.dp)
+                                .height(38.dp)
                                 .testTag("rescan_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,

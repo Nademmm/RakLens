@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.model.AppLanguage
 import com.example.model.NetUnit
 import com.example.model.RawShelfProduct
 
@@ -24,22 +25,26 @@ data class NutritionGradeResult(
  */
 object NutritionGradeCalculator {
 
-    fun evaluate(product: RawShelfProduct): NutritionGradeResult {
+    fun evaluate(product: RawShelfProduct, lang: AppLanguage = AppLanguage.ID): NutritionGradeResult {
+        val isEn = lang == AppLanguage.EN
         if (!product.category.supportsNutrition) {
             return NutritionGradeResult(
                 grade = NutritionGrade.NOT_APPLICABLE,
-                reason = "Produk non-makanan/non-minuman."
+                reason = if (isEn) "Non-food / household product." else "Produk non-makanan/non-minuman."
             )
         }
         if (!product.isNutritionVerified) {
             return NutritionGradeResult(
                 grade = NutritionGrade.UNVERIFIED,
-                reason = "Perlu data gizi terverifikasi (Katalog BPOM, Open Food Facts, atau foto label gizi) sebelum diberi skor GGL."
+                reason = if (isEn) {
+                    "Requires verified nutrition facts (Catalog, Open Food Facts, or scanned label) before assigning a Nutri-Score."
+                } else {
+                    "Perlu data gizi terverifikasi (Katalog BPOM, Open Food Facts, atau foto label gizi) sebelum diberi skor GGL."
+                }
             )
         }
 
         val safeContent = product.netContentValue.coerceAtLeast(1.0)
-        val factorTo100 = 100.0 / safeContent
         val details = product.nutritionDetails
 
         if (product.netContentUnit == NetUnit.PCS) {
@@ -52,11 +57,17 @@ object NutritionGradeCalculator {
             }
             return NutritionGradeResult(
                 grade = grade,
-                reason = "Gula ${ShelfMathEngine.formatDecimal(sugar)}g per kemasan."
+                reason = if (isEn) {
+                    "Sugar ${ShelfMathEngine.formatDecimal(sugar)}g per pack."
+                } else {
+                    "Gula ${ShelfMathEngine.formatDecimal(sugar)}g per kemasan."
+                }
             )
         }
 
-        val isDrink = product.netContentUnit == NetUnit.ML
+        val isDrink = product.netContentUnit.compatibleMetricUnit() == NetUnit.ML
+        val metricContent = product.netContentUnit.toMetricMlOrG(safeContent).coerceAtLeast(1.0)
+        val factorTo100 = 100.0 / metricContent
         val sugarPer100 = product.sugarGPerPack.coerceAtLeast(0.0) * factorTo100
         val satFatPer100 = details.saturatedFatGPerPack?.coerceAtLeast(0.0)?.times(factorTo100)
         val sodiumPer100 = details.sodiumMgPerPack?.coerceAtLeast(0.0)?.times(factorTo100)
@@ -80,7 +91,10 @@ object NutritionGradeCalculator {
         val drivers = mutableListOf<String>()
         val unitLabel = if (isDrink) "100ml" else "100g"
         if (rank >= 2) {
-            drivers.add("gula ${ShelfMathEngine.formatDecimal(sugarPer100)}g/$unitLabel")
+            drivers.add(
+                if (isEn) "sugar ${ShelfMathEngine.formatDecimal(sugarPer100)}g/$unitLabel"
+                else "gula ${ShelfMathEngine.formatDecimal(sugarPer100)}g/$unitLabel"
+            )
         }
 
         if (satFatPer100 != null) {
@@ -103,7 +117,10 @@ object NutritionGradeCalculator {
                 rank = satRank
             }
             if (satRank >= 2) {
-                drivers.add("lemak jenuh ${ShelfMathEngine.formatDecimal(satFatPer100)}g/$unitLabel")
+                drivers.add(
+                    if (isEn) "saturated fat ${ShelfMathEngine.formatDecimal(satFatPer100)}g/$unitLabel"
+                    else "lemak jenuh ${ShelfMathEngine.formatDecimal(satFatPer100)}g/$unitLabel"
+                )
             }
         }
 
@@ -120,8 +137,11 @@ object NutritionGradeCalculator {
             if (sodRank > rank) {
                 rank = sodRank
             }
-            if ((!isDrink && sodiumPer100 > 300.0) || (isDrink && sodiumPer100 > 300.0)) {
-                drivers.add("natrium ${sodiumPer100.toInt()}mg/$unitLabel")
+            if (sodiumPer100 > 300.0) {
+                drivers.add(
+                    if (isEn) "sodium ${sodiumPer100.toInt()}mg/$unitLabel"
+                    else "natrium ${sodiumPer100.toInt()}mg/$unitLabel"
+                )
             }
         }
 
@@ -133,9 +153,17 @@ object NutritionGradeCalculator {
         }
 
         val reason = when {
-            drivers.isNotEmpty() -> "Dipengaruhi ${drivers.joinToString(", ")}."
-            finalGrade == NutritionGrade.A -> "Rendah gula, lemak jenuh, dan natrium per $unitLabel."
-            else -> "Kadar gula ${ShelfMathEngine.formatDecimal(sugarPer100)}g per $unitLabel tergolong moderat."
+            drivers.isNotEmpty() -> if (isEn) "Driven by ${drivers.joinToString(", ")}." else "Dipengaruhi ${drivers.joinToString(", ")}."
+            finalGrade == NutritionGrade.A -> if (isEn) {
+                "Low sugar, saturated fat, and sodium per $unitLabel."
+            } else {
+                "Rendah gula, lemak jenuh, dan natrium per $unitLabel."
+            }
+            else -> if (isEn) {
+                "Sugar level (${ShelfMathEngine.formatDecimal(sugarPer100)}g per $unitLabel) is moderate."
+            } else {
+                "Kadar gula ${ShelfMathEngine.formatDecimal(sugarPer100)}g per $unitLabel tergolong moderat."
+            }
         }
 
         return NutritionGradeResult(grade = finalGrade, reason = reason)

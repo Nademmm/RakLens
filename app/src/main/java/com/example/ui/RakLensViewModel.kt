@@ -285,13 +285,19 @@ class RakLensViewModel(
 
     fun confirmBarcodeProduct(priceIdr: Double, netValue: Double, unit: NetUnit) {
         val draft = (_uiState.value.barcode as? BarcodeUiState.NeedsInput)?.draft ?: return
-        val product = buildBarcodeProduct(draft, priceIdr, netValue, unit, repository::applyOpenFoodFacts)
+        val basePrice = RetailCurrency.convert(priceIdr, resolvedCurrency(), lastDetectedCurrency)
+        val product = buildBarcodeProduct(draft, basePrice, netValue, unit, repository::applyOpenFoodFacts)
         if (product == null) {
+            val isEn = activeLanguage == AppLanguage.EN
             _uiState.update {
                 it.copy(
                     barcode = BarcodeUiState.Message(
-                        title = "Data belum valid",
-                        body = "Harga dan isi bersih harus lebih dari 0 dan satuannya sesuai data gizi produk."
+                        title = if (isEn) "Invalid input" else "Data belum valid",
+                        body = if (isEn) {
+                            "Price and net content must be greater than 0 and the unit must match the product nutrition."
+                        } else {
+                            "Harga dan isi bersih harus lebih dari 0 dan satuannya sesuai data gizi produk."
+                        }
                     )
                 )
             }
@@ -508,7 +514,11 @@ class RakLensViewModel(
             lastOnDeviceMatchedCount = response.onDeviceMatchedCount
             lastLlmCallsMade = response.llmCallsMade
             lastModelUsed = response.modelUsed
-            lastDetectedCurrency = response.detectedCurrency ?: RetailCurrency.IDR
+            lastDetectedCurrency = RetailCurrency.inferActualCurrency(
+                prices = response.products.map { it.priceIdr },
+                priceEvidences = response.products.map { it.priceEvidence },
+                hintCurrency = response.detectedCurrency
+            )
             val currentGoal = _uiState.value.selectedGoal
             val evaluated = ShelfMathEngine.evaluate(
                 products = displayProductsForCurrency(rawProducts),
@@ -823,6 +833,7 @@ class RakLensViewModel(
             }
         }
 
+        val baseNewPrice = RetailCurrency.convert(newPriceIdr, resolvedCurrency(), lastDetectedCurrency)
         rawProducts = rawProducts.map { item ->
             if (item.id == productId) {
                 val resolvedCategory = newCategory ?: item.category
@@ -834,7 +845,7 @@ class RakLensViewModel(
 
                 val edited = item.copy(
                     name = resolvedName,
-                    priceIdr = newPriceIdr,
+                    priceIdr = baseNewPrice,
                     isPriceEstimated = false,
                     netContentValue = newNetValue,
                     netContentUnit = newUnit,
@@ -1006,10 +1017,11 @@ class RakLensViewModel(
         }
         val brandGuess = cleanName.split(Regex("\\s+")).firstOrNull().orEmpty()
         val id = "manual_${System.currentTimeMillis()}"
+        val basePrice = RetailCurrency.convert(priceIdr, resolvedCurrency(), lastDetectedCurrency)
         val draft = RawShelfProduct(
             id = id,
             name = cleanName,
-            priceIdr = priceIdr,
+            priceIdr = basePrice,
             isPriceEstimated = false,
             netContentValue = netValue,
             netContentUnit = unit,
@@ -1019,7 +1031,7 @@ class RakLensViewModel(
             caloriesKcalPerPack = 0.0,
             isNutritionEstimated = category.supportsNutrition,
             box2d = BoundingBox(ymin = 420, xmin = 320, ymax = 580, xmax = 680),
-            shortInsight = "Ditambahkan manual oleh pengguna.",
+            shortInsight = if (activeLanguage == AppLanguage.EN) "Added manually by user." else "Ditambahkan manual oleh pengguna.",
             isUserEdited = true,
             brand = brandGuess,
             category = category

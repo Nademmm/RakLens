@@ -40,6 +40,45 @@ enum class RetailCurrency(
             }
         }
 
+        /**
+         * Infers the TRUE native currency of raw shelf product prices using price tag evidence,
+         * OCR hint, and price magnitude sanity checks (e.g. a shelf with median price >= 500
+         * without Yen symbol is always IDR, never USD/EUR/GBP/SGD).
+         */
+        fun inferActualCurrency(
+            prices: List<Double>,
+            priceEvidences: List<String?>,
+            hintCurrency: RetailCurrency? = null
+        ): RetailCurrency {
+            val evidenceCurrencies = priceEvidences.mapNotNull { it?.let(::detectFromText) }
+            val dominantEvidence = evidenceCurrencies
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+            val positivePrices = prices.filter { it.isFinite() && it > 0.0 }.sorted()
+            val medianPrice = if (positivePrices.isNotEmpty()) {
+                positivePrices[positivePrices.size / 2]
+            } else {
+                0.0
+            }
+
+            if (dominantEvidence == IDR) return IDR
+            if (dominantEvidence == JPY) return JPY
+
+            // Magnitude guard: Indonesian Rupiah shelf prices (>= 500) must NEVER be misclassified as USD/EUR/GBP/SGD
+            if (medianPrice >= 500.0) {
+                return if (hintCurrency == JPY) JPY else IDR
+            }
+
+            if (dominantEvidence != null) return dominantEvidence
+            if (hintCurrency != null && (hintCurrency.decimals == 0 || medianPrice == 0.0 || medianPrice < 300.0)) {
+                return hintCurrency
+            }
+            if (medianPrice > 0.0 && medianPrice < 150.0) return USD
+            return IDR
+        }
+
         fun fromCodeOrSymbol(raw: String?): RetailCurrency? {
             val clean = raw?.trim()?.uppercase(Locale.ROOT).orEmpty()
             if (clean.isBlank()) return null
