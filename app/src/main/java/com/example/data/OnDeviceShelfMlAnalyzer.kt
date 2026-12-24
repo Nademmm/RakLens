@@ -75,11 +75,11 @@ data class ShelfOcrHints(
 object OnDeviceShelfMlAnalyzer {
 
     private val priceOrPromoRegex = Regex(
-        """(?:rp\.?\s*\d|\b\d{1,3}[.,]\d{3}\b|\bdiskon\b|\bhemat\b|\bpromo\b|\bspecial\b|\bbeli\s*\d|\bgratis\b|\bmember\b|\btebus\b|\btambah\s*rp|\d+\s*%)""",
+        """(?:rp\.?\s*\d|us\$\s*\d|s\$\s*\d|[\$€£¥]\s*\d|\d\s*€|\b\d{1,3}[.,]\d{3}\b|\b\d{1,4}\.\d{2}\b|\bdiskon\b|\bhemat\b|\bpromo\b|\bspecial\b|\bbeli\s*\d|\bgratis\b|\bmember\b|\btebus\b|\btambah\s*rp|\bsave\b|\bbogo\b|\bbuy\s*\d|\boff\b|\d+\s*%)""",
         RegexOption.IGNORE_CASE
     )
     private val alphaWordRegex = Regex("""[a-zA-Z]{3,}""")
-    private val netSizeRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:ml|l|liter|g|gr|gram|kg|pcs)\b""", RegexOption.IGNORE_CASE)
+    private val netSizeRegex = Regex("""\b\d+(?:[.,]\d+)?\s*(?:fl\s*\.?\s*oz|oz|lb|lbs|ml|l|liter|g|gr|gram|kg|lembar|lbr|sheets?|roll|rolls?|gulung|pcs|ct)\b""", RegexOption.IGNORE_CASE)
 
     /**
      * Evaluates photo brightness and focus sharpness using a fast downsampled grayscale pass

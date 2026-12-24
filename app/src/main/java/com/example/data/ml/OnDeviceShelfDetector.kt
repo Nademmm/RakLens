@@ -407,12 +407,19 @@ class OnDeviceShelfDetector(
         }
 
         private val realIdrPriceRegex = Regex("""(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,6})""", RegexOption.IGNORE_CASE)
+        private val intlPriceRegex = Regex("""(?:us\$\s*|s\$\s*|[\$€£¥]\s*)(\d{1,5}(?:[.,]\d{1,2})?)|(\d{1,4}[.,]\d{2})\s*€""", RegexOption.IGNORE_CASE)
 
         internal fun hasValidIdrPriceText(text: String): Boolean {
             val cleaned = text.replace(Regex("""\d+(?:[.,]\d+)?\s*%"""), " ")
-            return realIdrPriceRegex.findAll(cleaned).any { m ->
+            val hasIdr = realIdrPriceRegex.findAll(cleaned).any { m ->
                 val v = m.groupValues[1].replace(".", "").replace(",", "").toDoubleOrNull()
                 v != null && v in 500.0..2_000_000.0
+            }
+            if (hasIdr) return true
+            return intlPriceRegex.findAll(cleaned).any { m ->
+                val raw = (m.groupValues[1].ifBlank { m.groupValues[2] }).replace(",", ".")
+                val v = raw.toDoubleOrNull()
+                v != null && v in 0.10..50_000.0
             }
         }
 

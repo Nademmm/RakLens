@@ -1412,6 +1412,8 @@ private fun RakLensMainShell(
 
     val editingItem = uiState.editingProduct
     if (editingItem != null) {
+        val activeCurrency = (uiState.screenState as? ScanScreenState.Success)?.analysis?.currency
+            ?: currencyOverride ?: RetailCurrency.IDR
         EditProductSheet(
             product = editingItem,
             onDismiss = scannerViewModel::dismissEditor,
@@ -1429,9 +1431,13 @@ private fun RakLensMainShell(
             onDelete = { id ->
                 scannerViewModel.removeProduct(id)
                 scope.launch {
-                    snackbarHostState.showSnackbar("Produk dihapus dari perbandingan rak.")
+                    snackbarHostState.showSnackbar(
+                        if (appLanguage == AppLanguage.EN) "Product removed from shelf comparison."
+                        else "Produk dihapus dari perbandingan rak."
+                    )
                 }
-            }
+            },
+            currency = activeCurrency
         )
     }
 

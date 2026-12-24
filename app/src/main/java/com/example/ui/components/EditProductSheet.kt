@@ -47,9 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShelfMathEngine
+import com.example.model.AppLanguage
 import com.example.model.NetUnit
 import com.example.model.ProductCategory
 import com.example.model.RawShelfProduct
+import com.example.model.RetailCurrency
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
 import com.example.ui.theme.TabularMetricStyle
@@ -62,14 +65,23 @@ fun EditProductSheet(
     onDismiss: () -> Unit,
     onSave: (productId: String, newPriceIdr: Double, newNetValue: Double, newUnit: NetUnit) -> Unit,
     onSaveDetailed: ((productId: String, newPriceIdr: Double, newNetValue: Double, newUnit: NetUnit, newCategory: ProductCategory, newName: String) -> Unit)? = null,
-    onDelete: ((productId: String) -> Unit)? = null
+    onDelete: ((productId: String) -> Unit)? = null,
+    currency: RetailCurrency = RetailCurrency.IDR
 ) {
     val colors = RakLensThemeTokens.colors
+    val lang = LocalAppLanguage.current
+    val isEn = lang == AppLanguage.EN
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var nameInput by remember(product.id) { mutableStateOf(product.name) }
-    var priceInput by remember(product.id) {
-        mutableStateOf(product.priceIdr.roundToInt().toString())
+    var priceInput by remember(product.id, currency) {
+        val formatted = if (currency.decimals > 0) {
+            if (product.priceIdr % 1.0 == 0.0) product.priceIdr.toInt().toString()
+            else String.format(java.util.Locale.US, "%.2f", product.priceIdr)
+        } else {
+            product.priceIdr.roundToInt().toString()
+        }
+        mutableStateOf(formatted)
     }
     var netInput by remember(product.id) {
         val clean = if (product.netContentValue % 1.0 == 0.0) {
@@ -83,7 +95,11 @@ fun EditProductSheet(
     var selectedCategory by remember(product.id) { mutableStateOf(product.category) }
     var showDeleteConfirm by remember(product.id) { mutableStateOf(false) }
 
-    val parsedPrice = priceInput.replace(".", "").replace(",", "").toDoubleOrNull()
+    val parsedPrice = if (currency.decimals > 0) {
+        priceInput.replace(",", ".").toDoubleOrNull()
+    } else {
+        priceInput.replace(".", "").replace(",", "").toDoubleOrNull()
+    }
     val parsedNet = netInput.replace(",", ".").toDoubleOrNull()
     val validPrice = parsedPrice?.takeIf { it.isFinite() && it > 0.0 }
     val validNet = parsedNet?.takeIf { it.isFinite() && it > 0.0 }
@@ -155,18 +171,24 @@ fun EditProductSheet(
             OutlinedTextField(
                 value = priceInput,
                 onValueChange = { input ->
-                    priceInput = input.filter { it.isDigit() }.take(9)
+                    priceInput = if (currency.decimals > 0) {
+                        input.filter { it.isDigit() || it == '.' || it == ',' }.take(10)
+                    } else {
+                        input.filter { it.isDigit() }.take(9)
+                    }
                 },
-                label = { Text("Harga Produk (Rp)") },
-                prefix = { Text("Rp ") },
+                label = { Text(if (isEn) "Product Price (${currency.code})" else "Harga Produk (${currency.symbol})") },
+                prefix = { Text("${currency.symbol} ") },
                 isError = validPrice == null,
                 supportingText = if (validPrice == null) {
-                    { Text("Masukkan harga lebih dari Rp 0", color = colors.redText) }
+                    { Text(if (isEn) "Enter a price > 0" else "Masukkan harga lebih dari 0", color = colors.redText) }
                 } else null,
                 singleLine = true,
                 shape = RakLensRadii.Input,
                 colors = fieldColors,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (currency.decimals > 0) KeyboardType.Decimal else KeyboardType.Number
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("edit_price_input")

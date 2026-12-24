@@ -1058,8 +1058,9 @@ class OnDeviceHybridShelfRecognizer(
         const val MIN_PURE_VISUAL_MARGIN = 0.10
         private const val MAX_VIEWS_PER_SKU = 5
 
-        private val priceDigitsRegex = Regex("""(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,6})""", RegexOption.IGNORE_CASE)
-        private val netContentRegex = Regex("""\b(\d+(?:[.,]\d+)?)\s*(ml|l|liter|g|gr|gram|kg|lembar|lbr|sheets?|roll|rol|gulung)\b""", RegexOption.IGNORE_CASE)
+        private val priceDigitsRegex = Regex("""(?:rp\.?\s*|us\$\s*|s\$\s*|[\$€£¥]\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{1,6}(?:[.,]\d{1,2})?)""", RegexOption.IGNORE_CASE)
+        private val intlCurrencySignalRegex = Regex("""us\$|s\$|[\$€£¥]|\b(?:usd|eur|gbp|sgd|jpy)\b""", RegexOption.IGNORE_CASE)
+        private val netContentRegex = Regex("""\b(\d+(?:[.,]\d+)?)\s*(fl\s*\.?\s*oz|oz|lb|lbs|ml|l|liter|g|gr|gram|kg|lembar|lbr|sheets?|roll|rol|rolls?|gulung)\b""", RegexOption.IGNORE_CASE)
         private val complexPromoKeywordRegex = Regex(
             """\b(member|tebus|gratis|free|beli\s*[234]|tambah\s*rp|hemat|diskon|potongan|khusus|special|coret|promo|paket|bundling|buy\s*[123])\b""",
             RegexOption.IGNORE_CASE
@@ -1182,13 +1183,16 @@ class OnDeviceHybridShelfRecognizer(
             val match = netContentRegex.find(text) ?: return null
             val rawVal = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
             if (!rawVal.isFinite() || rawVal <= 0.0) return null
-            val unitRaw = match.groupValues[2].lowercase(Locale.ROOT)
-            return when (unitRaw) {
-                "l", "liter" -> (if (rawVal < 25.0) rawVal * 1000.0 else rawVal) to NetUnit.ML
-                "ml" -> rawVal to NetUnit.ML
-                "kg" -> (if (rawVal < 25.0) rawVal * 1000.0 else rawVal) to NetUnit.G
-                "lembar", "lbr", "sheet", "sheets" -> rawVal to NetUnit.SHEET
-                "roll", "rol", "gulung" -> rawVal to NetUnit.ROLL
+            val unitRaw = match.groupValues[2].lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+            return when {
+                unitRaw == "l" || unitRaw == "liter" -> (if (rawVal < 25.0) rawVal * 1000.0 else rawVal) to NetUnit.ML
+                unitRaw == "ml" -> rawVal to NetUnit.ML
+                unitRaw == "kg" -> (if (rawVal < 25.0) rawVal * 1000.0 else rawVal) to NetUnit.G
+                unitRaw.startsWith("fl") -> rawVal to NetUnit.FL_OZ
+                unitRaw == "oz" -> rawVal to NetUnit.OZ
+                unitRaw == "lb" || unitRaw == "lbs" -> rawVal to NetUnit.LB
+                unitRaw in setOf("lembar", "lbr", "sheet", "sheets") -> rawVal to NetUnit.SHEET
+                unitRaw in setOf("roll", "rol", "rolls", "gulung") -> rawVal to NetUnit.ROLL
                 else -> rawVal to NetUnit.G
             }
         }
@@ -1209,10 +1213,23 @@ class OnDeviceHybridShelfRecognizer(
                     val dy = hint.box2d.safeYmin - box2d.safeYmax
                     if (dy !in -35..175 || abs(hCx - boxCx) > max(boxW * 0.85, 80.0)) return@mapNotNull null
                     val cleaned = hint.text.replace(Regex("""\d+(?:[.,]\d+)?\s*%"""), " ")
+                    val isIntl = intlCurrencySignalRegex.containsMatchIn(hint.text)
                     val validPrices = priceDigitsRegex.findAll(cleaned)
                         .mapNotNull { m ->
-                            val digits = m.groupValues[1].replace(".", "").replace(",", "")
-                            digits.toDoubleOrNull()?.takeIf { it in 500.0..2_000_000.0 }
+                            val rawDigits = m.groupValues[1]
+                            val normalized = when {
+                                rawDigits.matches(Regex("""^\d{1,3}(?:\.\d{3})+$""")) && !isIntl -> rawDigits.replace(".", "")
+                                rawDigits.matches(Regex("""^\d{1,3}(?:,\d{3})+$""")) -> rawDigits.replace(",", "")
+                                rawDigits.matches(Regex("""^\d+,\d{1,2}$""")) && isIntl -> rawDigits.replace(",", ".")
+                                else -> rawDigits
+                            }
+                            val v = normalized.toDoubleOrNull()
+                            when {
+                                v == null -> null
+                                isIntl && v in 0.10..50_000.0 -> v
+                                !isIntl && v in 500.0..2_000_000.0 -> v
+                                else -> null
+                            }
                         }
                         .toList()
                     val priceVal = validPrices.lastOrNull() ?: return@mapNotNull null

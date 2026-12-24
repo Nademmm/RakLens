@@ -1404,5 +1404,19 @@ class OnDeviceMlFirstPipelineTest {
         )
         assertEquals(RetailCurrency.USD, enAnalysis.currency)
         assertTrue(enAnalysis.heroSavingsBadge.contains("$"))
+
+        // 4. International OCR price tags ($3.49, €2,99) & imperial single-item size (12 fl oz)
+        assertTrue(OnDeviceShelfDetector.hasValidIdrPriceText("$3.49"))
+        assertTrue(OnDeviceShelfDetector.hasValidIdrPriceText("€2,99"))
+        assertTrue(OnDeviceShelfDetector.hasValidIdrPriceText("£1.80"))
+        assertEquals(12.0 to NetUnit.FL_OZ, OnDeviceHybridShelfRecognizer.parseNetContentFromOcr("Soda 12 fl oz"))
+        assertEquals(16.0 to NetUnit.OZ, OnDeviceHybridShelfRecognizer.parseNetContentFromOcr("Chips 16 oz"))
+
+        val alignedUsd = OnDeviceHybridShelfRecognizer.findAlignedPriceBelowBox(
+            BoundingBox(100, 100, 400, 350),
+            listOf(OcrTextHint("$3.49", BoundingBox(420, 150, 470, 300), isPriceOrPromo = true))
+        )
+        assertNotNull(alignedUsd)
+        assertEquals(3.49, alignedUsd!!.first, 0.001)
     }
 }
