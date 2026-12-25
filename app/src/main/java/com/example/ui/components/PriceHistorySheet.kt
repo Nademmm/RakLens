@@ -174,9 +174,17 @@ fun PriceHistorySheet(
                     }
                 }
             } else {
+                val lang = LocalAppLanguage.current
+                fun displayStoreName(name: String): String =
+                    if (lang == AppLanguage.EN && name.equals("Hasil Scan", ignoreCase = true)) {
+                        "Scan Result"
+                    } else {
+                        name
+                    }
                 grouped.values.forEach { entries ->
                     val latest = entries.first()
                     val lowest = entries.minBy { it.priceIdr }
+                    val lowestStore = displayStoreName(lowest.storeName)
                     Surface(
                         shape = RakLensRadii.Card,
                         color = colors.surfaceSubtle,
@@ -194,8 +202,8 @@ fun PriceHistorySheet(
                             )
                             Text(
                                 text = tr(
-                                    "Lowest recorded: ${ShelfMathEngine.formatIdr(lowest.priceIdr)} at ${lowest.storeName}",
-                                    "Termurah tercatat: ${ShelfMathEngine.formatIdr(lowest.priceIdr)} di ${lowest.storeName}"
+                                    "Lowest recorded: ${ShelfMathEngine.formatIdr(lowest.priceIdr)} at $lowestStore",
+                                    "Termurah tercatat: ${ShelfMathEngine.formatIdr(lowest.priceIdr)} di $lowestStore"
                                 ),
                                 style = TabularSmallStyle,
                                 color = colors.emeraldText
@@ -219,14 +227,14 @@ fun PriceHistorySheet(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Column {
-                                            val df = if (LocalAppLanguage.current == AppLanguage.EN) priceDateFormatEn.get()!! else priceDateFormatId.get()!!
+                                            val df = if (lang == AppLanguage.EN) priceDateFormatEn.get()!! else priceDateFormatId.get()!!
                                             Text(
-                                                text = "${row.storeName} • ${df.format(Date(row.recordedAtMillis))}",
+                                                text = "${displayStoreName(row.storeName)} • ${df.format(Date(row.recordedAtMillis))}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.inkPrimary
                                             )
                                             Text(
-                                                text = "${ShelfMathEngine.formatIdr(row.priceIdr)} (${ShelfMathEngine.formatIdr(row.pricePer100Unit)} ${ShelfMathEngine.unitPriceShortSuffix(row.netContentUnit)})",
+                                                text = "${ShelfMathEngine.formatIdr(row.priceIdr)} (${ShelfMathEngine.formatIdr(row.pricePer100Unit)}${ShelfMathEngine.unitPriceShortSuffix(row.netContentUnit)})",
                                                 style = TabularSmallStyle,
                                                 color = colors.inkSecondary
                                             )

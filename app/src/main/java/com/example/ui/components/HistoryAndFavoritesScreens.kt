@@ -1294,11 +1294,12 @@ private fun FavoriteChecklistCard(
 
                     Text(
                         text = if (item.isNonFood()) {
-                            "Non-Makanan • Komposisi gizi tidak berlaku"
+                            tr("Non-Food • Nutrition facts do not apply", "Non-Makanan • Komposisi gizi tidak berlaku")
                         } else {
-                            "Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Protein ${
-                                ShelfMathEngine.formatDecimal(item.proteinGPerPack)
-                            }g • ${item.caloriesKcalPerPack.toInt()} kkal"
+                            tr(
+                                "Sugar ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Protein ${ShelfMathEngine.formatDecimal(item.proteinGPerPack)}g • ${item.caloriesKcalPerPack.toInt()} kcal",
+                                "Gula ${ShelfMathEngine.formatDecimal(item.sugarGPerPack)}g • Protein ${ShelfMathEngine.formatDecimal(item.proteinGPerPack)}g • ${item.caloriesKcalPerPack.toInt()} kkal"
+                            )
                         },
                         style = TabularSmallStyle,
                         color = colors.inkMuted
@@ -1315,7 +1316,7 @@ private fun FavoriteChecklistCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (item.purchased) {
                             SmallTagPill(
-                                text = "SUDAH DIBELI",
+                                text = tr("BOUGHT", "SUDAH DIBELI"),
                                 bg = colors.emeraldBg,
                                 textColor = colors.emeraldText,
                                 border = colors.emeraldAccent.copy(alpha = 0.45f)
@@ -1323,7 +1324,7 @@ private fun FavoriteChecklistCard(
                         }
                         if (item.priceEstimated) {
                             SmallTagPill(
-                                text = "Estimasi harga",
+                                text = tr("Estimated price", "Estimasi harga"),
                                 bg = colors.surfaceMuted,
                                 textColor = colors.inkSecondary,
                                 border = colors.borderHairline

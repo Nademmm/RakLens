@@ -880,27 +880,35 @@ fun EditFavoriteSheet(
                 )
             }
 
-            // Unit selector pills
+            // Unit selector pills (horizontally scrollable so labels like "lembar" / "fl oz" never wrap or clip)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 NetUnit.entries.forEach { unit ->
                     val active = unit == selectedUnit
+                    val unitLabel = if (unit == NetUnit.SHEET && lang == AppLanguage.EN) "sheet" else unit.symbol
                     Surface(
                         onClick = { selectedUnit = unit },
                         shape = RakLensRadii.Pill,
                         color = if (active) colors.emeraldBg else colors.surfaceSubtle,
                         border = BorderStroke(1.dp, if (active) colors.emeraldAccent else colors.borderHairline),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
+                        modifier = Modifier.height(38.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
-                                text = unit.symbol,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) colors.emeraldText else colors.inkSecondary
+                                text = unitLabel,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) colors.emeraldText else colors.inkSecondary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
