@@ -60,23 +60,34 @@ private const val TAG = "ShelfScannerRepo"
 private const val PRIMARY_TIMEOUT_MS = 32_000L
 private const val SECONDARY_TIMEOUT_MS = 32_000L
 private const val DENSE_TIMEOUT_MS = 48_000L
-private const val FALLBACK_TIMEOUT_MS = 20_000L
-private const val RESCUE_TIMEOUT_MS = 22_000L
+private const val FALLBACK_TIMEOUT_MS = 32_000L
+private const val RESCUE_TIMEOUT_MS = 28_000L
 private const val PRIMARY_RETRY_BACKOFF_MS = 600L
 private const val FALLBACK_RETRY_BACKOFF_MS = 900L
 private const val FINAL_OVERLOAD_RETRY_BACKOFF_MS = 1_200L
 private const val MODEL_UNAVAILABLE_COOLDOWN_MS = 30 * 60 * 1_000L
 private const val MODEL_QUOTA_COOLDOWN_MS = 60 * 1_000L
+private const val MODEL_DAILY_QUOTA_COOLDOWN_MS = 60 * 60 * 1_000L
+private const val MODEL_MAX_QUOTA_COOLDOWN_MS = 6 * 60 * 60 * 1_000L
 private const val MODEL_OVERLOAD_COOLDOWN_MS = 20 * 1_000L
 private const val MAX_SCAN_CACHE_ENTRIES = 12
-private const val FALLBACK_LOW_RECALL_RESCUE_THRESHOLD = 5
+private const val FALLBACK_LOW_RECALL_RESCUE_THRESHOLD = 10
 private const val PRIMARY_MAX_OUTPUT_TOKENS = 20_480
 private const val DEEP_MAX_OUTPUT_TOKENS = 24_576
-private const val FALLBACK_MAX_OUTPUT_TOKENS = 8_192
+private const val FALLBACK_MAX_OUTPUT_TOKENS = 16_384
 private const val DENSE_SHELF_DETECTOR_BOX_THRESHOLD = 14
 private const val DENSE_SHELF_OCR_HINT_THRESHOLD = 18
 
 private val QUOTA_HTTP_STATUS_REGEX = Regex("\\b429\\b")
+private val QUOTA_RETRY_IN_REGEX = Regex(
+    """please retry in\s+(?:(\d+)h)?(?:(\d+)m)?([\d.]+)s""",
+    RegexOption.IGNORE_CASE
+)
+private val DAILY_QUOTA_PHRASES = listOf(
+    "per day",
+    "daily",
+    "requests per day"
+)
 private val QUOTA_ERROR_PHRASES = listOf(
     "resource exhausted",
     "resource_exhausted",
@@ -267,8 +278,8 @@ class ShelfScannerRepository(
     private val fallbackLiteModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL, FALLBACK_MAX_OUTPUT_TOKENS),
-            requestOptions = RequestOptions(timeoutInMillis = 22_000L)
+            generationConfig = buildConfig(ThinkingLevel.LOW, FALLBACK_MAX_OUTPUT_TOKENS),
+            requestOptions = RequestOptions(timeoutInMillis = 36_000L)
         )
     }
 
@@ -708,12 +719,12 @@ class ShelfScannerRepository(
             detectedProducts = baseResponse.products,
             ocrHints = ocrHints
         )
-        // Do not let leftover empty ML detector boxes force a slow 2nd LLM call when the primary scan
-        // already returned a full shelf; trigger detector-based gap-fill only if recall looks genuinely low.
-        val meaningfulDetectorGapCount = if (baseResponse.products.size <= 8 && uncoveredDetectorRegions.size >= 3) {
-            uncoveredDetectorRegions.size
-        } else {
-            0
+        // Trigger detector-based gap-fill rescue whenever ML detector found >= 3 uncovered packaging
+        // boxes on a sparse primary result (<= 10) OR when the weaker fallback model missed >= 4 boxes.
+        val meaningfulDetectorGapCount = when {
+            baseResponse.products.size <= 10 && uncoveredDetectorRegions.size >= 3 -> uncoveredDetectorRegions.size
+            usedFallback && uncoveredDetectorRegions.size >= 4 -> uncoveredDetectorRegions.size
+            else -> 0
         }
         val uncoveredSignalCount = maxOf(
             uncoveredHints.size,
@@ -1971,10 +1982,16 @@ class ShelfScannerRepository(
         resolvedCurrency: RetailCurrency = RetailCurrency.IDR
     ): GeminiShelfResponse {
         val isEn = language == AppLanguage.EN
-        val rescueModels = buildList {
-            if (!isModelOnCooldown("gemini-helium")) add(heliumModel)
-            if (!isModelOnCooldown("gemini-4-hydrogen")) add(hydrogenModel)
-            add(fallbackLiteModel)
+        val rescueModels = if (useFallbackModel) {
+            // Primary Helium & Hydrogen already timed out or hit quota in this scan;
+            // go straight to fallbackLiteModel to avoid stalling another 28s+28s before rescuing.
+            listOf(fallbackLiteModel)
+        } else {
+            buildList {
+                if (!isModelOnCooldown("gemini-helium")) add(heliumModel)
+                if (!isModelOnCooldown("gemini-4-hydrogen")) add(hydrogenModel)
+                add(fallbackLiteModel)
+            }
         }
         val focusedCropRegion = computeFocusedRescueCrop(uncoveredOcrHints, uncoveredDetectorBoxes, uncoveredPriceTags)
         val (targetBitmap, actualCropBox) = if (focusedCropRegion != null) {
@@ -2229,6 +2246,34 @@ class ShelfScannerRepository(
         }
     }
 
+    internal fun parseQuotaCooldownMs(e: Exception): Long {
+        val chain = generateSequence<Throwable>(e) { it.cause }.toList()
+        var isDailyLimit = false
+        var bestParsedMs = 0L
+        for (t in chain) {
+            val msg = t.message.orEmpty()
+            val msgLower = msg.lowercase()
+            if (DAILY_QUOTA_PHRASES.any { it in msgLower }) {
+                isDailyLimit = true
+            }
+            val match = QUOTA_RETRY_IN_REGEX.find(msg)
+            if (match != null) {
+                val hours = match.groupValues[1].toLongOrNull() ?: 0L
+                val minutes = match.groupValues[2].toLongOrNull() ?: 0L
+                val seconds = match.groupValues[3].toDoubleOrNull()?.roundToInt()?.toLong() ?: 0L
+                val parsedMs = ((hours * 3600L) + (minutes * 60L) + seconds) * 1000L
+                if (parsedMs > bestParsedMs) {
+                    bestParsedMs = parsedMs
+                }
+            }
+        }
+        return when {
+            bestParsedMs > MODEL_QUOTA_COOLDOWN_MS -> bestParsedMs.coerceAtMost(MODEL_MAX_QUOTA_COOLDOWN_MS)
+            isDailyLimit -> MODEL_DAILY_QUOTA_COOLDOWN_MS
+            else -> MODEL_QUOTA_COOLDOWN_MS
+        }
+    }
+
     internal fun isTransientAiFailure(e: Exception): Boolean {
         val chain = generateSequence<Throwable>(e) { it.cause }.toList()
         // Never silently retry permanent auth/App Check/bad-request failures
@@ -2360,7 +2405,9 @@ class ShelfScannerRepository(
                     if (isUnavailable) {
                         markModelCooldown(tier.baseModelName, MODEL_UNAVAILABLE_COOLDOWN_MS)
                     } else if (isQuota) {
-                        markModelCooldown(tier.baseModelName, MODEL_QUOTA_COOLDOWN_MS)
+                        val quotaCooldownMs = parseQuotaCooldownMs(e)
+                        markModelCooldown(tier.baseModelName, quotaCooldownMs)
+                        Log.i(TAG, "Marking ${tier.baseModelName} on quota cooldown for ${quotaCooldownMs / 1000L}s")
                     } else if (!tier.isWeakFallback) {
                         markModelCooldown(tier.baseModelName, MODEL_OVERLOAD_COOLDOWN_MS)
                     }

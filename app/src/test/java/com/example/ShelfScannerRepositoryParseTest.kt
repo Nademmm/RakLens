@@ -373,4 +373,42 @@ class ShelfScannerRepositoryParseTest {
         assertTrue(repository.isModelOnCooldown("gemini-helium", nowMs = 30_000L))
         assertFalse(repository.isModelOnCooldown("gemini-helium", nowMs = 62_000L))
     }
+
+    @Test
+    fun parseQuotaCooldownMs_parsesRetryDelayAndDailyLimit() {
+        val dailyErr = RuntimeException(
+            "Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, " +
+                "Generate content requests per day limit exceeded on Free Tier. Please retry in 2h30m15.5s."
+        )
+        assertEquals((2 * 3600L + 30 * 60L + 16L) * 1000L, repository.parseQuotaCooldownMs(dailyErr))
+
+        val dailyNoDelay = RuntimeException("Requests per day limit exceeded on Free Tier")
+        assertEquals(60 * 60 * 1000L, repository.parseQuotaCooldownMs(dailyNoDelay))
+
+        val rpmErr = RuntimeException("HTTP 429 Too Many Requests")
+        assertEquals(60 * 1000L, repository.parseQuotaCooldownMs(rpmErr))
+
+        val fallbackDense = GeminiShelfResponse(
+            products = (1..8).map { i ->
+                RawShelfProduct(
+                    id = "p_$i",
+                    name = "Produk $i",
+                    brand = "Brand $i",
+                    netContentValue = 250.0,
+                    netContentUnit = NetUnit.ML,
+                    priceIdr = 5000.0,
+                    isPriceEstimated = false,
+                    promoLabelSeen = null,
+                    sugarGPerPack = 5.0,
+                    proteinGPerPack = 1.0,
+                    caloriesKcalPerPack = 100.0,
+                    isNutritionEstimated = false,
+                    box2d = BoundingBox(100, (i - 1) * 100, 300, i * 100),
+                    shortInsight = ""
+                )
+            },
+            shelfSummary = "8 produk."
+        )
+        assertTrue(repository.shouldTriggerLowRecallRescue(fallbackDense, usedFallback = true, uncoveredOcrClusterCount = 0))
+    }
 }
