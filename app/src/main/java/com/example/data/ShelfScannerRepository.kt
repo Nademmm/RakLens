@@ -160,16 +160,22 @@ class ShelfScannerRepository(
     private val authFailedProviders = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     fun clearProviderAuthFailure(provider: ExternalVisionProvider) {
-        authFailedProviders.remove(provider.id)
-        provider.models.forEach { modelCooldownUntilMs.remove(it.label) }
+        authFailedProviders.removeIf { it.startsWith("${provider.id}:") || it == provider.id }
+        provider.models.forEach { model ->
+            modelCooldownUntilMs.keys.removeIf { it == model.label || it.startsWith("${model.label}#") }
+        }
     }
 
     fun getProviderRuntimeStatus(provider: ExternalVisionProvider): ProviderRuntimeStatus {
         val cfg = providerConfig ?: return ProviderRuntimeStatus.NOT_CONFIGURED
-        if (!cfg.isConfigured(provider)) return ProviderRuntimeStatus.NOT_CONFIGURED
-        if (provider.id in authFailedProviders) return ProviderRuntimeStatus.INVALID_KEY
-        val allCooling = provider.models.all { isModelOnCooldown(it.label) }
-        return if (allCooling) ProviderRuntimeStatus.COOLDOWN else ProviderRuntimeStatus.ACTIVE
+        val keys = cfg.getApiKeys(provider)
+        if (keys.isEmpty()) return ProviderRuntimeStatus.NOT_CONFIGURED
+        val validKeyIndexes = keys.indices.filter { idx -> "${provider.id}:$idx" !in authFailedProviders }
+        if (validKeyIndexes.isEmpty()) return ProviderRuntimeStatus.INVALID_KEY
+        val hasHealthySlot = validKeyIndexes.any { idx ->
+            provider.models.any { model -> !isModelOnCooldown("${model.label}#${idx + 1}") }
+        }
+        return if (hasHealthySlot) ProviderRuntimeStatus.ACTIVE else ProviderRuntimeStatus.COOLDOWN
     }
 
     internal fun recordTimeoutAndMaybeCooldown(modelName: String, nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -2490,23 +2496,28 @@ class ShelfScannerRepository(
         return response.copy(products = repaired)
     }
 
-    private fun findFirstHealthyGroqTier(): Pair<ExternalVisionModel, String>? {
+    private fun findFirstHealthyGroqTier(): Triple<ExternalVisionModel, String, Int>? {
         val cfg = providerConfig ?: return null
         val provider = ExternalVisionProvider.GROQ
-        if (provider.id in authFailedProviders) return null
-        val apiKey = cfg.getApiKey(provider)
-        if (apiKey.isEmpty()) return null
-        val model = provider.models.firstOrNull { !isModelOnCooldown(it.label) } ?: return null
-        return model to apiKey
+        val keys = cfg.getApiKeys(provider)
+        if (keys.isEmpty()) return null
+        for ((idx, apiKey) in keys.withIndex()) {
+            if ("${provider.id}:$idx" in authFailedProviders) continue
+            val model = provider.models.firstOrNull { !isModelOnCooldown("${it.label}#${idx + 1}") }
+            if (model != null) return Triple(model, apiKey, idx)
+        }
+        return null
     }
 
     private suspend fun <T> executeSingleExternalModel(
         provider: ExternalVisionProvider,
         model: ExternalVisionModel,
         apiKey: String,
+        keyIndex: Int,
         imageBase64: String,
         spec: ExternalVisionSpec<T>
     ): ScanExecutionResult<T> {
+        val slotLabel = "${model.label}#${keyIndex + 1}"
         val start = System.currentTimeMillis()
         val rawJson = externalVisionClient.generateVisionJson(
             provider = provider,
@@ -2518,11 +2529,11 @@ class ShelfScannerRepository(
             timeoutMs = model.timeoutMs
         )
         val parsed = spec.parseJson(rawJson)
-        Log.i(TAG, "External Vision tier (${model.label}) succeeded in ${System.currentTimeMillis() - start}ms")
+        Log.i(TAG, "External Vision tier ($slotLabel) succeeded in ${System.currentTimeMillis() - start}ms")
         return ScanExecutionResult(
             value = parsed,
             usedWeakFallback = false,
-            modelLabel = model.label
+            modelLabel = slotLabel
         )
     }
 
@@ -2533,43 +2544,53 @@ class ShelfScannerRepository(
         preEncodedBase64: String? = null
     ): ScanExecutionResult<T>? {
         val cfg = providerConfig ?: return null
+        data class CandidateSlot(
+            val provider: ExternalVisionProvider,
+            val model: ExternalVisionModel,
+            val apiKey: String,
+            val keyIndex: Int,
+            val slotLabel: String
+        )
         val candidates = buildList {
             for (provider in ExternalVisionProvider.entries) {
-                if (provider.id in authFailedProviders) continue
-                val apiKey = cfg.getApiKey(provider)
-                if (apiKey.isEmpty()) continue
+                val keys = cfg.getApiKeys(provider)
+                if (keys.isEmpty()) continue
                 for (model in provider.models) {
-                    if (model.label in skipLabels) continue
-                    if (isModelOnCooldown(model.label)) continue
-                    add(Triple(provider, model, apiKey))
+                    for ((idx, apiKey) in keys.withIndex()) {
+                        if ("${provider.id}:$idx" in authFailedProviders) continue
+                        val slotLabel = "${model.label}#${idx + 1}"
+                        if (slotLabel in skipLabels) continue
+                        if (isModelOnCooldown(slotLabel)) continue
+                        add(CandidateSlot(provider, model, apiKey, idx, slotLabel))
+                    }
                 }
             }
         }
         if (candidates.isEmpty()) return null
 
         val imageBase64 = preEncodedBase64 ?: ImageUtils.encodeJpegBase64ForVision(spec.bitmap)
-        for ((provider, model, apiKey) in candidates) {
+        for (slot in candidates) {
             try {
-                onStatus("Menggunakan ${model.label}...")
-                return executeSingleExternalModel(provider, model, apiKey, imageBase64, spec)
+                onStatus("Menggunakan ${slot.slotLabel}...")
+                return executeSingleExternalModel(slot.provider, slot.model, slot.apiKey, slot.keyIndex, imageBase64, spec)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ExternalVisionHttpException) {
                 if (e.isAuthError) {
-                    authFailedProviders.add(provider.id)
-                    Log.w(TAG, "External provider ${provider.id} returned auth error (${e.httpCode}); skipping for session")
+                    authFailedProviders.add("${slot.provider.id}:${slot.keyIndex}")
+                    Log.w(TAG, "External provider ${slot.provider.id}#${slot.keyIndex + 1} auth error (${e.httpCode}); skipping key for session")
                 } else if (e.isRateLimit) {
                     val cooldownMs = e.retryAfterSeconds?.times(1_000L) ?: parseQuotaCooldownMs(e)
-                    markModelCooldown(model.label, cooldownMs.coerceAtLeast(MODEL_QUOTA_COOLDOWN_MS))
-                    Log.w(TAG, "External tier (${model.label}) rate-limited (HTTP 429); cooldown ${cooldownMs / 1000L}s")
+                    markModelCooldown(slot.slotLabel, cooldownMs.coerceAtLeast(MODEL_QUOTA_COOLDOWN_MS))
+                    Log.w(TAG, "External tier (${slot.slotLabel}) rate-limited (HTTP 429); cooldown ${cooldownMs / 1000L}s")
                 } else if (e.isTransientServer) {
-                    markModelCooldown(model.label, MODEL_OVERLOAD_COOLDOWN_MS)
-                    Log.w(TAG, "External tier (${model.label}) server error (HTTP ${e.httpCode})")
+                    markModelCooldown(slot.slotLabel, MODEL_OVERLOAD_COOLDOWN_MS)
+                    Log.w(TAG, "External tier (${slot.slotLabel}) server error (HTTP ${e.httpCode})")
                 } else {
-                    Log.w(TAG, "External tier (${model.label}) failed: ${e.message}")
+                    Log.w(TAG, "External tier (${slot.slotLabel}) failed: ${e.message}")
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "External tier (${model.label}) failed (${e.javaClass.simpleName}): ${e.message}")
+                Log.w(TAG, "External tier (${slot.slotLabel}) failed (${e.javaClass.simpleName}): ${e.message}")
             }
         }
         return null
@@ -2635,7 +2656,8 @@ class ShelfScannerRepository(
             }
 
             if (hedgeGroq != null && externalSpec != null) {
-                val (groqModel, groqKey) = hedgeGroq
+                val (groqModel, groqKey, groqKeyIndex) = hedgeGroq
+                val groqSlotLabel = "${groqModel.label}#${groqKeyIndex + 1}"
                 val hedgeDelayMs = if (useDeepThinking) HEDGE_DELAY_DENSE_MS else HEDGE_DELAY_NORMAL_MS
                 val raced = try {
                     coroutineScope {
@@ -2666,8 +2688,8 @@ class ShelfScannerRepository(
                         }
                         val hedgeJob = launch {
                             withTimeoutOrNull(hedgeDelayMs) { triggerHedgeNow.await() }
-                            onStatus("${tier.label} lambat/penuh, beralih cepat ke ${groqModel.label}...")
-                            alreadyTriedExternal.add(groqModel.label)
+                            onStatus("${tier.label} lambat/penuh, beralih cepat ke $groqSlotLabel...")
+                            alreadyTriedExternal.add(groqSlotLabel)
                             val b64 = cachedBase64 ?: ImageUtils.encodeJpegBase64ForVision(externalSpec.bitmap).also {
                                 cachedBase64 = it
                             }
@@ -2676,26 +2698,27 @@ class ShelfScannerRepository(
                                     provider = ExternalVisionProvider.GROQ,
                                     model = groqModel,
                                     apiKey = groqKey,
+                                    keyIndex = groqKeyIndex,
                                     imageBase64 = b64,
                                     spec = externalSpec
                                 )
-                                Log.i(TAG, "Hedged Groq (${groqModel.label}) beat ${tier.label}!")
+                                Log.i(TAG, "Hedged Groq ($groqSlotLabel) beat ${tier.label}!")
                                 results.send(RaceOutcome(false, Result.success(res)))
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: ExternalVisionHttpException) {
                                 if (e.isAuthError) {
-                                    authFailedProviders.add(ExternalVisionProvider.GROQ.id)
+                                    authFailedProviders.add("${ExternalVisionProvider.GROQ.id}:$groqKeyIndex")
                                 } else if (e.isRateLimit) {
                                     val cd = e.retryAfterSeconds?.times(1_000L) ?: parseQuotaCooldownMs(e)
-                                    markModelCooldown(groqModel.label, cd.coerceAtLeast(MODEL_QUOTA_COOLDOWN_MS))
+                                    markModelCooldown(groqSlotLabel, cd.coerceAtLeast(MODEL_QUOTA_COOLDOWN_MS))
                                 } else if (e.isTransientServer) {
-                                    markModelCooldown(groqModel.label, MODEL_OVERLOAD_COOLDOWN_MS)
+                                    markModelCooldown(groqSlotLabel, MODEL_OVERLOAD_COOLDOWN_MS)
                                 }
-                                Log.w(TAG, "Hedged Groq (${groqModel.label}) failed: ${e.message}")
+                                Log.w(TAG, "Hedged Groq ($groqSlotLabel) failed: ${e.message}")
                                 results.send(RaceOutcome(false, Result.failure(e)))
                             } catch (e: Exception) {
-                                Log.w(TAG, "Hedged Groq (${groqModel.label}) failed: ${e.message}")
+                                Log.w(TAG, "Hedged Groq ($groqSlotLabel) failed: ${e.message}")
                                 results.send(RaceOutcome(false, Result.failure(e)))
                             }
                         }

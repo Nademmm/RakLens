@@ -58,6 +58,12 @@ class OpenAiCompatibleVisionClientTest {
     }
 
     @Test
+    fun parseKeyPool_splitsTrimsAndDeduplicates() {
+        val parsed = AiProviderConfig.parseKeyPool(" key_one , key_two;\nkey_one\n\"key_three\" ")
+        assertEquals(listOf("key_one", "key_two", "key_three"), parsed)
+    }
+
+    @Test
     fun parseRawProductsFromJson_autoScalesNormalizedZeroToOneBoxes() {
         val repo = ShelfScannerRepository()
         val json = """

@@ -100,7 +100,7 @@ class OpenAiCompatibleVisionClient(
         provider: ExternalVisionProvider,
         apiKey: String
     ): ProviderPingResult = withContext(Dispatchers.IO) {
-        val cleanedKey = apiKey.trim()
+        val cleanedKey = AiProviderConfig.parseKeyPool(apiKey).firstOrNull().orEmpty()
         if (cleanedKey.isEmpty()) {
             return@withContext ProviderPingResult(ok = false, latencyMs = 0L, message = "API key empty")
         }

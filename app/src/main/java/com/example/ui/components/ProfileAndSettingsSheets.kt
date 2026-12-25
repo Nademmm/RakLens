@@ -849,7 +849,7 @@ private fun AiProvidersSettingsCard(
                                 )
                                 Text(
                                     text = if (savedKey.isNotEmpty()) {
-                                        AiProviderConfig.maskApiKey(savedKey)
+                                        providerConfig.getMaskedDisplay(provider)
                                     } else {
                                         provider.signupHint
                                     },

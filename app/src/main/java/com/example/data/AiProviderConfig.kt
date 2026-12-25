@@ -89,10 +89,21 @@ class AiProviderConfig(context: Context? = null) {
         Context.MODE_PRIVATE
     )
 
+    fun getApiKeys(provider: ExternalVisionProvider): List<String> {
+        val localRaw = prefs?.getString(prefKeyFor(provider), "").orEmpty().trim()
+        val source = if (localRaw.isNotEmpty()) localRaw else readBuildConfigKey(provider)
+        return parseKeyPool(source)
+    }
+
     fun getApiKey(provider: ExternalVisionProvider): String {
-        val localKey = prefs?.getString(prefKeyFor(provider), "").orEmpty().trim()
-        if (localKey.isNotEmpty()) return localKey
-        return readBuildConfigKey(provider)
+        return getApiKeys(provider).firstOrNull().orEmpty()
+    }
+
+    fun getMaskedDisplay(provider: ExternalVisionProvider): String {
+        val keys = getApiKeys(provider)
+        if (keys.isEmpty()) return ""
+        val first = maskApiKey(keys.first())
+        return if (keys.size > 1) "$first (+${keys.size - 1})" else first
     }
 
     fun hasUserOverrideKey(provider: ExternalVisionProvider): Boolean {
@@ -144,6 +155,13 @@ class AiProviderConfig(context: Context? = null) {
     companion object {
         private const val PREFS_NAME = "raklens_ai_providers"
         private const val KEY_FAST_HEDGED = "fast_hedged_fallback"
+
+        fun parseKeyPool(raw: String): List<String> {
+            return raw.split(',', ';', '\n', '\r')
+                .map { it.trim().trim('"', '\'') }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        }
 
         fun maskApiKey(key: String): String {
             val trimmed = key.trim()
