@@ -36,11 +36,9 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -59,15 +57,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val TAG = "ShelfScannerRepo"
-private const val PRIMARY_TIMEOUT_MS = 16_000L
-private const val SECONDARY_TIMEOUT_MS = 16_000L
-private const val DENSE_TIMEOUT_MS = 22_000L
-private const val HEDGE_DELAY_NORMAL_MS = 12_000L
-private const val HEDGE_DELAY_DENSE_MS = 15_000L
-private const val TIMEOUT_SOFT_COOLDOWN_MS = 3 * 60 * 1_000L
-private const val TIMEOUT_WINDOW_MS = 5 * 60 * 1_000L
-private const val FALLBACK_TIMEOUT_MS = 28_000L
-private const val RESCUE_TIMEOUT_MS = 22_000L
+private const val PRIMARY_TIMEOUT_MS = 32_000L
+private const val SECONDARY_TIMEOUT_MS = 32_000L
+private const val DENSE_TIMEOUT_MS = 48_000L
+private const val FALLBACK_TIMEOUT_MS = 32_000L
+private const val RESCUE_TIMEOUT_MS = 28_000L
 private const val PRIMARY_RETRY_BACKOFF_MS = 600L
 private const val FALLBACK_RETRY_BACKOFF_MS = 900L
 private const val FINAL_OVERLOAD_RETRY_BACKOFF_MS = 1_200L
@@ -132,19 +126,10 @@ data class ScannedNutritionLabel(
     val details: NutritionDetails
 )
 
-enum class ProviderRuntimeStatus {
-    NOT_CONFIGURED,
-    ACTIVE,
-    COOLDOWN,
-    INVALID_KEY
-}
-
 class ShelfScannerRepository(
     private val openFoodFactsClient: OpenFoodFactsClient = OpenFoodFactsClient(),
     private val hybridRecognizer: OnDeviceHybridShelfRecognizer? = null,
-    private val localRepository: LocalRakLensRepository? = null,
-    private val providerConfig: AiProviderConfig? = null,
-    private val externalVisionClient: OpenAiCompatibleVisionClient = OpenAiCompatibleVisionClient()
+    private val localRepository: LocalRakLensRepository? = null
 ) {
     // LRU cache keyed by lightweight bitmap fingerprint so repeated scans / sample tests never waste API quota.
     private val shelfScanCache = object : LinkedHashMap<String, GeminiShelfResponse>(16, 0.75f, true) {
@@ -156,37 +141,6 @@ class ShelfScannerRepository(
     // Per-model health cooldown so 404/unavailable or quota-limited tiers (e.g. unavailable helium or 429)
     // skip instantaneously with 0ms delay to the next healthy tier instead of stalling every scan.
     private val modelCooldownUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val recentTimeoutAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val authFailedProviders = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-
-    fun clearProviderAuthFailure(provider: ExternalVisionProvider) {
-        authFailedProviders.removeIf { it.startsWith("${provider.id}:") || it == provider.id }
-        provider.models.forEach { model ->
-            modelCooldownUntilMs.keys.removeIf { it == model.label || it.startsWith("${model.label}#") }
-        }
-    }
-
-    fun getProviderRuntimeStatus(provider: ExternalVisionProvider): ProviderRuntimeStatus {
-        val cfg = providerConfig ?: return ProviderRuntimeStatus.NOT_CONFIGURED
-        val keys = cfg.getApiKeys(provider)
-        if (keys.isEmpty()) return ProviderRuntimeStatus.NOT_CONFIGURED
-        val validKeyIndexes = keys.indices.filter { idx -> "${provider.id}:$idx" !in authFailedProviders }
-        if (validKeyIndexes.isEmpty()) return ProviderRuntimeStatus.INVALID_KEY
-        val hasHealthySlot = validKeyIndexes.any { idx ->
-            provider.models.any { model -> !isModelOnCooldown("${model.label}#${idx + 1}") }
-        }
-        return if (hasHealthySlot) ProviderRuntimeStatus.ACTIVE else ProviderRuntimeStatus.COOLDOWN
-    }
-
-    internal fun recordTimeoutAndMaybeCooldown(modelName: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val previous = recentTimeoutAtMs[modelName]
-        recentTimeoutAtMs[modelName] = nowMs
-        if (previous != null && (nowMs - previous) <= TIMEOUT_WINDOW_MS) {
-            markModelCooldown(modelName, TIMEOUT_SOFT_COOLDOWN_MS, nowMs)
-            return true
-        }
-        return false
-    }
 
     internal fun isModelOnCooldown(modelName: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val until = modelCooldownUntilMs[modelName] ?: return false
@@ -702,23 +656,10 @@ class ShelfScannerRepository(
         }
 
         val preDedupRawProducts = mutableListOf<RawShelfProduct>()
-        val externalVisionSpec = ExternalVisionSpec(
-            bitmap = optimizedBitmap,
-            promptText = promptText + buildOpenAiJsonContractSuffix(),
-            maxTokens = 8_192,
-            parseJson = { jsonText ->
-                val parsedRaw = parseRawProductsFromJson(jsonText)
-                preDedupRawProducts.clear()
-                preDedupRawProducts.addAll(parsedRaw.rawProducts)
-                val parsed = parseResponse(jsonText, cloudProfiles)
-                repairExternalBoxesWithLocalAnchors(parsed, ocrHints, hybridPass?.detectorBoxes.orEmpty())
-            }
-        )
         val execution = try {
             executeShelfScanWithFallback(
                 onStatus = onStageText,
-                useDeepThinking = useDeepThinking,
-                externalSpec = externalVisionSpec
+                useDeepThinking = useDeepThinking
             ) { model ->
                 onStageText(if (isEn) "Detecting all unique products on shelf..." else "Mendeteksi semua produk unik di rak...")
                 val jsonText = coroutineScope {
@@ -1454,18 +1395,7 @@ class ShelfScannerRepository(
                 image(collage.bitmap)
                 text(prompt)
             }
-            val execution = executeShelfScanWithFallback(
-                onStatus = onStageText,
-                externalSpec = ExternalVisionSpec(
-                    bitmap = collage.bitmap,
-                    promptText = prompt + buildOpenAiJsonContractSuffix(),
-                    maxTokens = 4_096,
-                    parseJson = { raw ->
-                        if (raw.isBlank()) throw IOException("Respons kosong untuk kolase produk baru.")
-                        raw
-                    }
-                )
-            ) { model ->
+            val execution = executeShelfScanWithFallback(onStatus = onStageText) { model ->
                 val raw = generateJsonRecoveringStopped(model, input)
                 if (raw.isBlank()) throw IOException("Respons kosong untuk kolase produk baru.")
                 raw
@@ -1690,16 +1620,10 @@ class ShelfScannerRepository(
 
             val boxArr = obj.optJSONArray("box_2d")
             val box = if (boxArr != null && boxArr.length() >= 4) {
-                val rawY1 = boxArr.optDouble(0, 100.0)
-                val rawX1 = boxArr.optDouble(1, 100.0)
-                val rawY2 = boxArr.optDouble(2, 400.0)
-                val rawX2 = boxArr.optDouble(3, 400.0)
-                val maxCoord = maxOf(rawY1, rawX1, rawY2, rawX2)
-                val scale = if (maxCoord in 0.001..1.0) 1000.0 else 1.0
-                val y1 = (rawY1 * scale).roundToInt().coerceIn(0, 1000)
-                val x1 = (rawX1 * scale).roundToInt().coerceIn(0, 1000)
-                val y2 = (rawY2 * scale).roundToInt().coerceIn(0, 1000)
-                val x2 = (rawX2 * scale).roundToInt().coerceIn(0, 1000)
+                val y1 = boxArr.optInt(0, 100)
+                val x1 = boxArr.optInt(1, 100)
+                val y2 = boxArr.optInt(2, 400)
+                val x2 = boxArr.optInt(3, 400)
                 BoundingBox(
                     ymin = minOf(y1, y2),
                     xmin = minOf(x1, x2),
@@ -2131,40 +2055,18 @@ class ShelfScannerRepository(
             }
 
             var rescueJson = ""
-            // Fast path: if primary fell back or Google flagship is on cooldown, try fast external Vision (Groq/OpenRouter/Mistral) first!
-            if (useFallbackModel && providerConfig?.hasAnyExternalProvider() == true) {
-                val extRescue = runCatching {
-                    executeExternalVisionPool(
-                        spec = ExternalVisionSpec(
-                            bitmap = targetBitmap,
-                            promptText = rescuePrompt + buildOpenAiJsonContractSuffix(),
-                            maxTokens = 6_144,
-                            parseJson = { it }
-                        ),
-                        onStatus = {}
-                    )?.value.orEmpty()
+            for (candidateModel in rescueModels) {
+                val attempt = runCatching {
+                    withTimeout(RESCUE_TIMEOUT_MS) {
+                        generateJsonRecoveringStopped(candidateModel, rescueContent)
+                    }
                 }.onFailure { err ->
                     if (err is CancellationException) throw err
-                    Log.w(TAG, "External rescue attempt failed: ${err.message}")
+                    Log.w(TAG, "Rescue model attempt failed: ${err.message}")
                 }.getOrDefault("")
-                if (extRescue.isNotBlank()) {
-                    rescueJson = extRescue
-                }
-            }
-            if (rescueJson.isBlank()) {
-                for (candidateModel in rescueModels) {
-                    val attempt = runCatching {
-                        withTimeout(RESCUE_TIMEOUT_MS) {
-                            generateJsonRecoveringStopped(candidateModel, rescueContent)
-                        }
-                    }.onFailure { err ->
-                        if (err is CancellationException) throw err
-                        Log.w(TAG, "Rescue model attempt failed: ${err.message}")
-                    }.getOrDefault("")
-                    if (attempt.isNotBlank()) {
-                        rescueJson = attempt
-                        break
-                    }
+                if (attempt.isNotBlank()) {
+                    rescueJson = attempt
+                    break
                 }
             }
             if (rescueJson.isBlank()) return baseResponse
@@ -2423,183 +2325,9 @@ class ShelfScannerRepository(
         val modelLabel: String
     )
 
-    private data class ExternalVisionSpec<T>(
-        val bitmap: Bitmap,
-        val promptText: String,
-        val maxTokens: Int,
-        val parseJson: (String) -> T
-    )
-
-    internal fun buildOpenAiJsonContractSuffix(): String = """
-
-        OUTPUT FORMAT CONTRACT (STRICT JSON ONLY, NO MARKDOWN):
-        Return ONE valid JSON object with exact keys:
-        {
-          "shelf_summary": "short 1-sentence summary",
-          "skipped_obscured_count": 0,
-          "products": [
-            {
-              "id": "prod_1",
-              "brand": "Exact brand",
-              "name": "Full retail name + variant + size",
-              "product_category": "food_beverage or non_food",
-              "price_idr": 12500,
-              "price_evidence": "Rp 12.500 or null",
-              "is_price_estimated": false,
-              "promo_label_seen": null,
-              "net_content_value": 250,
-              "net_content_unit": "ml|g|pcs|lembar|roll|fl oz|oz|lb",
-              "facing_count": 1,
-              "visibility_confidence": "high|medium|low",
-              "sugar_g_per_pack": 0,
-              "protein_g_per_pack": 0,
-              "calories_kcal_per_pack": 0,
-              "is_nutrition_estimated": false,
-              "box_2d": [100, 100, 400, 300],
-              "short_insight": "short insight or null"
-            }
-          ]
-        }
-        IMPORTANT: box_2d MUST be integer coordinates [ymin, xmin, ymax, xmax] scaled 0..1000.
-    """.trimIndent()
-
-    internal fun repairExternalBoxesWithLocalAnchors(
-        response: GeminiShelfResponse,
-        ocrHints: ShelfOcrHints,
-        detectorBoxes: List<DetectedShelfRegion>
-    ): GeminiShelfResponse {
-        if (response.products.isEmpty()) return response
-        val wordRegex = Regex("""[a-zA-Z0-9]{3,}""")
-        val repaired = response.products.map { product ->
-            val b = product.box2d
-            val area = (b.safeXmax - b.safeXmin) * (b.safeYmax - b.safeYmin)
-            val isDegenerate = area < 400 || (b.safeXmax == 0 && b.safeYmax == 0)
-            if (!isDegenerate) return@map product
-
-            val skuTokens = wordRegex.findAll("${product.brand} ${product.name}".lowercase())
-                .map { it.value }.toSet()
-            val matchedOcr = ocrHints.productHints.firstOrNull { h ->
-                val hTokens = wordRegex.findAll(h.text.lowercase()).map { it.value }.toSet()
-                hTokens.any { it in skuTokens }
-            }
-            if (matchedOcr != null) {
-                val matchedDetector = detectorBoxes.firstOrNull { det ->
-                    val cy = (matchedOcr.box2d.safeYmin + matchedOcr.box2d.safeYmax) / 2
-                    val cx = (matchedOcr.box2d.safeXmin + matchedOcr.box2d.safeXmax) / 2
-                    cy in det.box2d.safeYmin..det.box2d.safeYmax && cx in det.box2d.safeXmin..det.box2d.safeXmax
-                }
-                product.copy(box2d = matchedDetector?.box2d ?: matchedOcr.box2d)
-            } else {
-                product
-            }
-        }
-        return response.copy(products = repaired)
-    }
-
-    private fun findFirstHealthyGroqTier(): Triple<ExternalVisionModel, String, Int>? {
-        val cfg = providerConfig ?: return null
-        val provider = ExternalVisionProvider.GROQ
-        val keys = cfg.getApiKeys(provider)
-        if (keys.isEmpty()) return null
-        for ((idx, apiKey) in keys.withIndex()) {
-            if ("${provider.id}:$idx" in authFailedProviders) continue
-            val model = provider.models.firstOrNull { !isModelOnCooldown("${it.label}#${idx + 1}") }
-            if (model != null) return Triple(model, apiKey, idx)
-        }
-        return null
-    }
-
-    private suspend fun <T> executeSingleExternalModel(
-        provider: ExternalVisionProvider,
-        model: ExternalVisionModel,
-        apiKey: String,
-        keyIndex: Int,
-        imageBase64: String,
-        spec: ExternalVisionSpec<T>
-    ): ScanExecutionResult<T> {
-        val slotLabel = "${model.label}#${keyIndex + 1}"
-        val start = System.currentTimeMillis()
-        val rawJson = externalVisionClient.generateVisionJson(
-            provider = provider,
-            modelId = model.modelId,
-            apiKey = apiKey,
-            promptText = spec.promptText,
-            imageBase64Jpeg = imageBase64,
-            maxTokens = spec.maxTokens,
-            timeoutMs = model.timeoutMs
-        )
-        val parsed = spec.parseJson(rawJson)
-        Log.i(TAG, "External Vision tier ($slotLabel) succeeded in ${System.currentTimeMillis() - start}ms")
-        return ScanExecutionResult(
-            value = parsed,
-            usedWeakFallback = false,
-            modelLabel = slotLabel
-        )
-    }
-
-    private suspend fun <T> executeExternalVisionPool(
-        spec: ExternalVisionSpec<T>,
-        onStatus: (String) -> Unit,
-        skipLabels: Set<String> = emptySet(),
-        preEncodedBase64: String? = null
-    ): ScanExecutionResult<T>? {
-        val cfg = providerConfig ?: return null
-        data class CandidateSlot(
-            val provider: ExternalVisionProvider,
-            val model: ExternalVisionModel,
-            val apiKey: String,
-            val keyIndex: Int,
-            val slotLabel: String
-        )
-        val candidates = buildList {
-            for (provider in ExternalVisionProvider.entries) {
-                val keys = cfg.getApiKeys(provider)
-                if (keys.isEmpty()) continue
-                for (model in provider.models) {
-                    for ((idx, apiKey) in keys.withIndex()) {
-                        if ("${provider.id}:$idx" in authFailedProviders) continue
-                        val slotLabel = "${model.label}#${idx + 1}"
-                        if (slotLabel in skipLabels) continue
-                        if (isModelOnCooldown(slotLabel)) continue
-                        add(CandidateSlot(provider, model, apiKey, idx, slotLabel))
-                    }
-                }
-            }
-        }
-        if (candidates.isEmpty()) return null
-
-        val imageBase64 = preEncodedBase64 ?: ImageUtils.encodeJpegBase64ForVision(spec.bitmap)
-        for (slot in candidates) {
-            try {
-                onStatus("Menggunakan ${slot.slotLabel}...")
-                return executeSingleExternalModel(slot.provider, slot.model, slot.apiKey, slot.keyIndex, imageBase64, spec)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ExternalVisionHttpException) {
-                if (e.isAuthError) {
-                    authFailedProviders.add("${slot.provider.id}:${slot.keyIndex}")
-                    Log.w(TAG, "External provider ${slot.provider.id}#${slot.keyIndex + 1} auth error (${e.httpCode}); skipping key for session")
-                } else if (e.isRateLimit) {
-                    val cooldownMs = e.retryAfterSeconds?.times(1_000L) ?: parseQuotaCooldownMs(e)
-                    markModelCooldown(slot.slotLabel, cooldownMs.coerceAtLeast(MODEL_QUOTA_COOLDOWN_MS))
-                    Log.w(TAG, "External tier (${slot.slotLabel}) rate-limited (HTTP 429); cooldown ${cooldownMs / 1000L}s")
-                } else if (e.isTransientServer) {
-                    markModelCooldown(slot.slotLabel, MODEL_OVERLOAD_COOLDOWN_MS)
-                    Log.w(TAG, "External tier (${slot.slotLabel}) server error (HTTP ${e.httpCode})")
-                } else {
-                    Log.w(TAG, "External tier (${slot.slotLabel}) failed: ${e.message}")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "External tier (${slot.slotLabel}) failed (${e.javaClass.simpleName}): ${e.message}")
-            }
-        }
-        return null
-    }
-
     private suspend fun <T> executeShelfScanWithFallback(
         onStatus: (String) -> Unit,
         useDeepThinking: Boolean = false,
-        externalSpec: ExternalVisionSpec<T>? = null,
         block: suspend (GenerativeModel) -> T
     ): ScanExecutionResult<T> {
         data class ModelTier(
@@ -2611,7 +2339,7 @@ class ShelfScannerRepository(
             val retryBackoffsMs: List<Long>
         )
 
-        val flagshipTiers = listOf(
+        val allTiers = listOf(
             ModelTier(
                 baseModelName = "gemini-helium",
                 label = if (useDeepThinking) "gemini-helium-dense" else "gemini-helium",
@@ -2627,210 +2355,86 @@ class ShelfScannerRepository(
                 timeoutMs = if (useDeepThinking) DENSE_TIMEOUT_MS else SECONDARY_TIMEOUT_MS,
                 isWeakFallback = false,
                 retryBackoffsMs = emptyList()
+            ),
+            ModelTier(
+                baseModelName = "gemini-3.5-flash-lite",
+                label = "gemini-3.5-flash-lite",
+                model = fallbackLiteModel,
+                timeoutMs = FALLBACK_TIMEOUT_MS,
+                isWeakFallback = true,
+                retryBackoffsMs = listOf(FALLBACK_RETRY_BACKOFF_MS)
             )
         )
-        val emergencyFallbackTier = ModelTier(
-            baseModelName = "gemini-3.5-flash-lite",
-            label = "gemini-3.5-flash-lite",
-            model = fallbackLiteModel,
-            timeoutMs = FALLBACK_TIMEOUT_MS,
-            isWeakFallback = true,
-            retryBackoffsMs = listOf(FALLBACK_RETRY_BACKOFF_MS)
-        )
 
-        val activeFlagships = flagshipTiers.filter { !isModelOnCooldown(it.baseModelName) }
+        // Never skip gemini-4-hydrogen before trying it; skip only tiers currently in cooldown,
+        // keeping gemini-3.5-flash-lite as safety net if every flagship tier is on cooldown.
+        val activeTiers = allTiers.filter { it.isWeakFallback || !isModelOnCooldown(it.baseModelName) }
+        val pendingTiers = ArrayDeque(activeTiers.ifEmpty { allTiers })
         var lastError: Exception? = null
-        val alreadyTriedExternal = mutableSetOf<String>()
-        var cachedBase64: String? = null
 
-        // Phase 1: Try healthy Google Flagship tiers (with optional Adaptive Hedged Racing against Groq LPU!)
-        for ((idx, tier) in activeFlagships.withIndex()) {
-            val hedgeGroq = if (
-                idx == 0 &&
-                externalSpec != null &&
-                providerConfig?.isFastHedgedEnabled() == true
-            ) {
-                findFirstHealthyGroqTier()
-            } else {
-                null
-            }
-
-            if (hedgeGroq != null && externalSpec != null) {
-                val (groqModel, groqKey, groqKeyIndex) = hedgeGroq
-                val groqSlotLabel = "${groqModel.label}#${groqKeyIndex + 1}"
-                val hedgeDelayMs = if (useDeepThinking) HEDGE_DELAY_DENSE_MS else HEDGE_DELAY_NORMAL_MS
-                val raced = try {
-                    coroutineScope {
-                        data class RaceOutcome(val fromPrimary: Boolean, val result: Result<ScanExecutionResult<T>>)
-                        val results = Channel<RaceOutcome>(2)
-                        val triggerHedgeNow = CompletableDeferred<Unit>()
-                        val primaryJob = launch {
-                            val start = System.currentTimeMillis()
-                            try {
-                                val res = withTimeout(tier.timeoutMs) { block(tier.model) }
-                                Log.i(TAG, "Model tier (${tier.label}) won hedged race in ${System.currentTimeMillis() - start}ms")
-                                results.send(RaceOutcome(true, Result.success(ScanExecutionResult(res, false, tier.label))))
-                            } catch (e: CancellationException) {
-                                if (e is TimeoutCancellationException) {
-                                    currentCoroutineContext().ensureActive()
-                                    recordTimeoutAndMaybeCooldown(tier.baseModelName)
-                                    Log.w(TAG, "Model tier (${tier.label}) timed out after ${tier.timeoutMs}ms (hedged)")
-                                    triggerHedgeNow.complete(Unit)
-                                    results.send(RaceOutcome(true, Result.failure(e)))
-                                } else {
-                                    throw e
-                                }
-                            } catch (e: Exception) {
-                                handleGoogleTierFailureCooldown(tier.baseModelName, e)
-                                triggerHedgeNow.complete(Unit)
-                                results.send(RaceOutcome(true, Result.failure(e)))
-                            }
-                        }
-                        val hedgeJob = launch {
-                            withTimeoutOrNull(hedgeDelayMs) { triggerHedgeNow.await() }
-                            onStatus("${tier.label} lambat/penuh, beralih cepat ke $groqSlotLabel...")
-                            alreadyTriedExternal.add(groqSlotLabel)
-                            val b64 = cachedBase64 ?: ImageUtils.encodeJpegBase64ForVision(externalSpec.bitmap).also {
-                                cachedBase64 = it
-                            }
-                            try {
-                                val res = executeSingleExternalModel(
-                                    provider = ExternalVisionProvider.GROQ,
-                                    model = groqModel,
-                                    apiKey = groqKey,
-                                    keyIndex = groqKeyIndex,
-                                    imageBase64 = b64,
-                                    spec = externalSpec
-                                )
-                                Log.i(TAG, "Hedged Groq ($groqSlotLabel) beat ${tier.label}!")
-                                results.send(RaceOutcome(false, Result.success(res)))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: ExternalVisionHttpException) {
-                                if (e.isAuthError) {
-                                    authFailedProviders.add("${ExternalVisionProvider.GROQ.id}:$groqKeyIndex")
-                                } else if (e.isRateLimit) {
-                                    val cd = e.retryAfterSeconds?.times(1_000L) ?: parseQuotaCooldownMs(e)
-                                    markModelCooldown(groqSlotLabel, cd.coerceAtLeast(MODEL_QUOTA_COOLDOWN_MS))
-                                } else if (e.isTransientServer) {
-                                    markModelCooldown(groqSlotLabel, MODEL_OVERLOAD_COOLDOWN_MS)
-                                }
-                                Log.w(TAG, "Hedged Groq ($groqSlotLabel) failed: ${e.message}")
-                                results.send(RaceOutcome(false, Result.failure(e)))
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Hedged Groq ($groqSlotLabel) failed: ${e.message}")
-                                results.send(RaceOutcome(false, Result.failure(e)))
-                            }
-                        }
-
-                        var winner: ScanExecutionResult<T>? = null
-                        repeat(2) {
-                            val outcome = results.receive()
-                            if (outcome.result.isSuccess) {
-                                winner = outcome.result.getOrNull()
-                                primaryJob.cancel()
-                                hedgeJob.cancel()
-                                return@coroutineScope winner
-                            } else {
-                                val err = outcome.result.exceptionOrNull()
-                                if (err is Exception) {
-                                    lastError = err
-                                }
-                            }
-                        }
-                        primaryJob.cancel()
-                        hedgeJob.cancel()
-                        winner
+        while (pendingTiers.isNotEmpty()) {
+            val tier = pendingTiers.removeFirst()
+            val hasNextTier = pendingTiers.isNotEmpty()
+            for (attempt in 0..tier.retryBackoffsMs.size) {
+                val tierStart = System.currentTimeMillis()
+                try {
+                    val result = withTimeout(tier.timeoutMs) { block(tier.model) }
+                    Log.i(TAG, "Model tier (${tier.label}) succeeded (attempt ${attempt + 1}) in ${System.currentTimeMillis() - tierStart}ms")
+                    return ScanExecutionResult(
+                        value = result,
+                        usedWeakFallback = tier.isWeakFallback,
+                        modelLabel = tier.label
+                    )
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastError = e
+                    // Do NOT penalize flagship Helium/Hydrogen with a cooldown after a single dense-shelf timeout
+                    // so the next scan still prioritizes Helium & Hydrogen instead of jumping to 3.5-flash-lite.
+                    Log.w(TAG, "Model tier (${tier.label}) timed out after ${tier.timeoutMs}ms", e)
+                    if (pendingTiers.isNotEmpty()) {
+                        onStatus("${tier.label} butuh waktu lama, beralih ke ${pendingTiers.first().label}...")
                     }
+                    break
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: Exception) {
+                    if (!isTransientAiFailure(e)) throw e
+                    lastError = e
+                    val isUnavailable = isModelUnavailableFailure(e)
+                    val isQuota = isQuotaLimitFailure(e)
+                    if (isUnavailable) {
+                        markModelCooldown(tier.baseModelName, MODEL_UNAVAILABLE_COOLDOWN_MS)
+                    } else if (isQuota) {
+                        val quotaCooldownMs = parseQuotaCooldownMs(e)
+                        markModelCooldown(tier.baseModelName, quotaCooldownMs)
+                        Log.i(TAG, "Marking ${tier.baseModelName} on quota cooldown for ${quotaCooldownMs / 1000L}s")
+                    } else if (!tier.isWeakFallback) {
+                        markModelCooldown(tier.baseModelName, MODEL_OVERLOAD_COOLDOWN_MS)
+                    }
+                    val skipRetry = isQuota || isUnavailable
+                    Log.w(
+                        TAG,
+                        "Model tier (${tier.label}) error (${e.javaClass.simpleName}, attempt ${attempt + 1}, skipRetry=$skipRetry) after ${System.currentTimeMillis() - tierStart}ms",
+                        e
+                    )
+                    if (skipRetry || attempt >= tier.retryBackoffsMs.size) {
+                        if (hasNextTier) {
+                            val reason = when {
+                                isQuota -> "Kuota ${tier.label} penuh"
+                                isUnavailable -> "Model ${tier.label} belum tersedia"
+                                else -> "Server ${tier.label} sedang padat"
+                            }
+                            onStatus("$reason, beralih ke ${pendingTiers.first().label}...")
+                        }
+                        break
+                    }
+                    val waitMs = tier.retryBackoffsMs[attempt]
+                    onStatus("Server AI Google sedang padat, mencoba ulang otomatis...")
+                    delay(waitMs)
                 }
-                if (raced != null) return raced
-                continue
-            }
-
-            // Standard sequential attempt for flagship tier
-            val tierStart = System.currentTimeMillis()
-            try {
-                val result = withTimeout(tier.timeoutMs) { block(tier.model) }
-                Log.i(TAG, "Model tier (${tier.label}) succeeded (attempt 1) in ${System.currentTimeMillis() - tierStart}ms")
-                return ScanExecutionResult(
-                    value = result,
-                    usedWeakFallback = false,
-                    modelLabel = tier.label
-                )
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                val cooled = recordTimeoutAndMaybeCooldown(tier.baseModelName)
-                Log.w(TAG, "Model tier (${tier.label}) timed out after ${tier.timeoutMs}ms (softCooldown=$cooled)", e)
-                onStatus("${tier.label} butuh waktu lama, beralih ke tier cepat...")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientAiFailure(e)) throw e
-                lastError = e
-                handleGoogleTierFailureCooldown(tier.baseModelName, e)
-                Log.w(TAG, "Model tier (${tier.label}) error (${e.javaClass.simpleName}) after ${System.currentTimeMillis() - tierStart}ms", e)
-                onStatus("${tier.label} sedang penuh/padat, beralih ke cadangan cepat...")
-            }
-        }
-
-        // Phase 2: Fast External Vision Pool (Groq -> OpenRouter Free VLM -> Mistral Small)
-        // Replaces slow gemini-3.5-flash-lite whenever any external API key is configured!
-        if (externalSpec != null && providerConfig?.hasAnyExternalProvider() == true) {
-            val externalWinner = executeExternalVisionPool(
-                spec = externalSpec,
-                onStatus = onStatus,
-                skipLabels = alreadyTriedExternal,
-                preEncodedBase64 = cachedBase64
-            )
-            if (externalWinner != null) return externalWinner
-        }
-
-        // Phase 3: Last-Resort Emergency Safety Net (gemini-3.5-flash-lite)
-        val tier = emergencyFallbackTier
-        for (attempt in 0..tier.retryBackoffsMs.size) {
-            val tierStart = System.currentTimeMillis()
-            try {
-                val result = withTimeout(tier.timeoutMs) { block(tier.model) }
-                Log.i(TAG, "Model tier (${tier.label}) succeeded (attempt ${attempt + 1}) in ${System.currentTimeMillis() - tierStart}ms")
-                return ScanExecutionResult(
-                    value = result,
-                    usedWeakFallback = true,
-                    modelLabel = tier.label
-                )
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                Log.w(TAG, "Model tier (${tier.label}) timed out after ${tier.timeoutMs}ms", e)
-                break
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isTransientAiFailure(e)) throw e
-                lastError = e
-                val skipRetry = isQuotaLimitFailure(e) || isModelUnavailableFailure(e)
-                Log.w(TAG, "Model tier (${tier.label}) error (${e.javaClass.simpleName}, attempt ${attempt + 1}, skipRetry=$skipRetry) after ${System.currentTimeMillis() - tierStart}ms", e)
-                if (skipRetry || attempt >= tier.retryBackoffsMs.size) break
-                val waitMs = tier.retryBackoffsMs[attempt]
-                onStatus("Server AI Google sedang padat, mencoba ulang otomatis...")
-                delay(waitMs)
             }
         }
         throw lastError ?: IllegalStateException("Semua model AI sedang sibuk.")
-    }
-
-    private fun handleGoogleTierFailureCooldown(baseModelName: String, e: Exception) {
-        if (isModelUnavailableFailure(e)) {
-            markModelCooldown(baseModelName, MODEL_UNAVAILABLE_COOLDOWN_MS)
-        } else if (isQuotaLimitFailure(e)) {
-            val quotaCooldownMs = parseQuotaCooldownMs(e)
-            markModelCooldown(baseModelName, quotaCooldownMs)
-            Log.i(TAG, "Marking $baseModelName on quota cooldown for ${quotaCooldownMs / 1000L}s")
-        } else {
-            markModelCooldown(baseModelName, MODEL_OVERLOAD_COOLDOWN_MS)
-        }
     }
 
     private suspend fun <T> runWithModelChain(

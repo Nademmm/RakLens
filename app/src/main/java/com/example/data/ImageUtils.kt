@@ -16,14 +16,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.util.Base64
 import android.util.Log
 import androidx.annotation.DrawableRes
 import com.example.R
 import com.example.model.BoundingBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.max
 
@@ -170,35 +168,6 @@ object ImageUtils {
 
     fun compressForTransport(bitmap: Bitmap): Bitmap {
         return downscaleIfNeeded(bitmap, MAX_TRANSPORT_DIMENSION_PX)
-    }
-
-    /**
-     * Encodes a shelf bitmap to a base64 JPEG payload safely bounded under external Vision API limits
-     * (e.g. Groq 4 MB base64 cap) while keeping brand labels and shelf tags crisp.
-     */
-    fun encodeJpegBase64ForVision(
-        bitmap: Bitmap,
-        maxDimensionPx: Int = 1280,
-        maxRawBytes: Int = 1_400_000,
-        initialQuality: Int = 82
-    ): String {
-        val scaled = downscaleIfNeeded(bitmap, maxDimensionPx)
-        try {
-            val out = ByteArrayOutputStream()
-            val qualities = listOf(initialQuality, 72, 62, 52, 42)
-            var bytes = ByteArray(0)
-            for (q in qualities) {
-                out.reset()
-                scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
-                bytes = out.toByteArray()
-                if (bytes.size <= maxRawBytes) break
-            }
-            return Base64.encodeToString(bytes, Base64.NO_WRAP)
-        } finally {
-            if (scaled !== bitmap && !scaled.isRecycled) {
-                scaled.recycle()
-            }
-        }
     }
 
     /**

@@ -98,8 +98,6 @@ import com.example.data.ImageUtils
 import com.example.data.ProductCatalogRepository
 import com.example.data.ShareCardRenderer
 import com.example.data.ShelfCloudRepository
-import com.example.data.AiProviderConfig
-import com.example.data.OpenAiCompatibleVisionClient
 import com.example.data.ShelfScannerRepository
 import com.example.data.local.LocalRakLensRepository
 import com.example.data.local.RakLensDatabase
@@ -284,16 +282,6 @@ private fun RakLensMainShell(
         )
     }
     val communityVisualSync = remember(context) { CommunityVisualIndexSyncRepository(context) }
-    val aiProviderConfig = remember(context) { AiProviderConfig(context) }
-    val externalVisionClient = remember { OpenAiCompatibleVisionClient() }
-    val shelfScannerRepository = remember(hybridRecognizer, localRepository, aiProviderConfig, externalVisionClient) {
-        ShelfScannerRepository(
-            hybridRecognizer = hybridRecognizer,
-            localRepository = localRepository,
-            providerConfig = aiProviderConfig,
-            externalVisionClient = externalVisionClient
-        )
-    }
 
     DisposableEffect(visualEmbedder, shelfDetector) {
         onDispose {
@@ -307,7 +295,10 @@ private fun RakLensMainShell(
         factory = viewModelFactory {
             initializer {
                 RakLensViewModel(
-                    repository = shelfScannerRepository,
+                    repository = ShelfScannerRepository(
+                        hybridRecognizer = hybridRecognizer,
+                        localRepository = localRepository
+                    ),
                     catalogRepository = catalogRepository,
                     localRepository = localRepository
                 )
@@ -1745,16 +1736,6 @@ private fun RakLensMainShell(
             onToggleDarkTheme = { enabled ->
                 logFlow("THEME_TOGGLE dark=$enabled")
                 onToggleDarkTheme(enabled)
-            },
-            aiProviderConfig = aiProviderConfig,
-            getProviderStatus = { provider -> shelfScannerRepository.getProviderRuntimeStatus(provider) },
-            onProviderKeyUpdated = { provider ->
-                logFlow("AI_PROVIDER_KEY_UPDATE provider=${provider.id}")
-                shelfScannerRepository.clearProviderAuthFailure(provider)
-            },
-            onTestProvider = { provider, key ->
-                logFlow("AI_PROVIDER_TEST provider=${provider.id}")
-                externalVisionClient.testConnection(provider, key)
             },
             onOpenMlDiagnostics = {
                 logFlow("OPEN_ML_DIAGNOSTICS")

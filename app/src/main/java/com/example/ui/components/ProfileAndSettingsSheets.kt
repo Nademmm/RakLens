@@ -21,22 +21,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HealthAndSafety
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,19 +39,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,13 +51,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.AiProviderConfig
-import com.example.data.ExternalVisionProvider
-import com.example.data.ProviderPingResult
-import com.example.data.ProviderRuntimeStatus
 import com.example.model.AppLanguage
 import com.example.model.DietPreferences
 import com.example.model.RetailCurrency
@@ -79,7 +61,6 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.tr
 import com.example.ui.theme.RakLensRadii
 import com.example.ui.theme.RakLensThemeTokens
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -370,10 +351,6 @@ fun SettingsSheet(
     onChangeCurrencyOverride: (RetailCurrency?) -> Unit,
     darkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
-    aiProviderConfig: AiProviderConfig? = null,
-    getProviderStatus: (ExternalVisionProvider) -> ProviderRuntimeStatus = { ProviderRuntimeStatus.NOT_CONFIGURED },
-    onProviderKeyUpdated: (ExternalVisionProvider) -> Unit = {},
-    onTestProvider: (suspend (ExternalVisionProvider, String) -> ProviderPingResult)? = null,
     onOpenMlDiagnostics: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onDismiss: () -> Unit
@@ -601,16 +578,6 @@ fun SettingsSheet(
                 }
             }
 
-            // AI Providers & Fast Hedged Fallback (Optional BYOK backup keys)
-            if (aiProviderConfig != null) {
-                AiProvidersSettingsCard(
-                    providerConfig = aiProviderConfig,
-                    getProviderStatus = getProviderStatus,
-                    onProviderKeyUpdated = onProviderKeyUpdated,
-                    onTestProvider = onTestProvider
-                )
-            }
-
             // Advanced & Legal Links
             Surface(
                 shape = RakLensRadii.Card,
@@ -683,327 +650,5 @@ private fun SettingsNavRow(
             contentDescription = null,
             tint = colors.inkMuted
         )
-    }
-}
-
-@Composable
-private fun AiProvidersSettingsCard(
-    providerConfig: AiProviderConfig,
-    getProviderStatus: (ExternalVisionProvider) -> ProviderRuntimeStatus,
-    onProviderKeyUpdated: (ExternalVisionProvider) -> Unit,
-    onTestProvider: (suspend (ExternalVisionProvider, String) -> ProviderPingResult)?
-) {
-    val colors = RakLensThemeTokens.colors
-    val scope = rememberCoroutineScope()
-    var fastHedged by remember { mutableStateOf(providerConfig.isFastHedgedEnabled()) }
-    var expandedProvider by remember { mutableStateOf<ExternalVisionProvider?>(null) }
-    var refreshTick by remember { mutableStateOf(0) }
-    val draftKeys = remember { mutableStateMapOf<ExternalVisionProvider, String>() }
-    val testingProviders = remember { mutableStateMapOf<ExternalVisionProvider, Boolean>() }
-    val pingResults = remember { mutableStateMapOf<ExternalVisionProvider, ProviderPingResult>() }
-
-    Surface(
-        shape = RakLensRadii.Card,
-        color = colors.surfaceSubtle,
-        border = BorderStroke(1.dp, colors.borderHairline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Bolt,
-                    contentDescription = null,
-                    tint = colors.emeraldText,
-                    modifier = Modifier.size(19.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = tr("AI Providers & Speed", "Provider AI & Kecepatan"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.inkPrimary
-                    )
-                    Text(
-                        text = tr(
-                            "Add free backup keys (Groq, OpenRouter, Mistral) to avoid daily limits & slow scans.",
-                            "Tambah API key cadangan gratis (Groq, OpenRouter, Mistral) agar scan cepat & anti-limit."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkSecondary
-                    )
-                }
-            }
-
-            // Fast Hedged Fallback Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = tr("Fast Hedged Fallback", "Fallback Paralel Cepat"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.inkPrimary
-                    )
-                    Text(
-                        text = tr(
-                            "Race Groq automatically if Gemini takes >12s",
-                            "Balapan otomatis ke Groq jika Gemini >12 detik"
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkSecondary
-                    )
-                }
-                Switch(
-                    checked = fastHedged,
-                    onCheckedChange = { enabled ->
-                        fastHedged = enabled
-                        providerConfig.setFastHedgedEnabled(enabled)
-                    }
-                )
-            }
-
-            HorizontalDivider(color = colors.borderHairline)
-
-            // Primary Google Gemini indicator
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Google Gemini (Helium / Hydrogen)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.inkPrimary
-                    )
-                    Text(
-                        text = tr("Built-in primary via Firebase AI Logic", "Utama bawaan via Firebase AI Logic"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkSecondary
-                    )
-                }
-                Surface(
-                    shape = RakLensRadii.Pill,
-                    color = colors.emeraldBg
-                ) {
-                    Text(
-                        text = tr("Primary", "Utama"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.emeraldText,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            // External Vision Providers (Groq, OpenRouter, Mistral)
-            @Suppress("UNUSED_EXPRESSION")
-            refreshTick
-            ExternalVisionProvider.entries.forEach { provider ->
-                val savedKey = providerConfig.getApiKey(provider)
-                val status = getProviderStatus(provider)
-                val isExpanded = expandedProvider == provider
-                val isTesting = testingProviders[provider] == true
-                val ping = pingResults[provider]
-
-                HorizontalDivider(color = colors.borderHairline)
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                expandedProvider = if (isExpanded) null else provider
-                                if (!isExpanded && draftKeys[provider] == null) {
-                                    draftKeys[provider] = ""
-                                }
-                            }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Key,
-                                contentDescription = null,
-                                tint = if (savedKey.isNotEmpty()) colors.emeraldText else colors.inkMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = provider.displayName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = colors.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (savedKey.isNotEmpty()) {
-                                        providerConfig.getMaskedDisplay(provider)
-                                    } else {
-                                        provider.signupHint
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary
-                                )
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            val (badgeText, badgeBg, badgeFg) = when (status) {
-                                ProviderRuntimeStatus.ACTIVE -> Triple(
-                                    tr("Active", "Aktif"),
-                                    colors.emeraldBg,
-                                    colors.emeraldText
-                                )
-                                ProviderRuntimeStatus.COOLDOWN -> Triple(
-                                    tr("Cooldown", "Jeda"),
-                                    colors.amberBg,
-                                    colors.amberText
-                                )
-                                ProviderRuntimeStatus.INVALID_KEY -> Triple(
-                                    tr("Invalid", "Salah"),
-                                    colors.redBg,
-                                    colors.redText
-                                )
-                                ProviderRuntimeStatus.NOT_CONFIGURED -> Triple(
-                                    tr("Not set", "Kosong"),
-                                    colors.surfaceCard,
-                                    colors.inkMuted
-                                )
-                            }
-                            Surface(
-                                shape = RakLensRadii.Pill,
-                                color = badgeBg
-                            ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeFg,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                contentDescription = null,
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    if (isExpanded) {
-                        val draft = draftKeys[provider].orEmpty()
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draftKeys[provider] = it },
-                            label = { Text(provider.keyPrefixHint) },
-                            placeholder = {
-                                Text(
-                                    if (savedKey.isNotEmpty()) tr("Paste new key to replace", "Tempel key baru untuk ganti")
-                                    else provider.keyPrefixHint
-                                )
-                            },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (draft.isNotBlank()) {
-                                        providerConfig.setApiKey(provider, draft)
-                                        onProviderKeyUpdated(provider)
-                                        draftKeys[provider] = ""
-                                        pingResults.remove(provider)
-                                        refreshTick++
-                                    }
-                                },
-                                enabled = draft.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.ctaContainer),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(tr("Save", "Simpan"), maxLines = 1, softWrap = false)
-                            }
-
-                            if (onTestProvider != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val keyToTest = draft.trim().ifEmpty { savedKey }
-                                        if (keyToTest.isNotEmpty() && !isTesting) {
-                                            testingProviders[provider] = true
-                                            scope.launch {
-                                                val res = onTestProvider(provider, keyToTest)
-                                                pingResults[provider] = res
-                                                testingProviders[provider] = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !isTesting && (draft.isNotBlank() || savedKey.isNotEmpty()),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    if (isTesting) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Text(tr("Test", "Tes"), maxLines = 1, softWrap = false)
-                                    }
-                                }
-                            }
-
-                            if (savedKey.isNotEmpty()) {
-                                TextButton(
-                                    onClick = {
-                                        providerConfig.clearApiKey(provider)
-                                        onProviderKeyUpdated(provider)
-                                        draftKeys[provider] = ""
-                                        pingResults.remove(provider)
-                                        refreshTick++
-                                    }
-                                ) {
-                                    Text(
-                                        tr("Clear", "Hapus"),
-                                        color = colors.redText,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-
-                        if (ping != null) {
-                            Text(
-                                text = if (ping.ok) {
-                                    tr("Connected (${ping.latencyMs}ms)", "Terhubung (${ping.latencyMs}ms)")
-                                } else {
-                                    ping.message
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (ping.ok) colors.emeraldText else colors.redText
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
